@@ -529,6 +529,39 @@ export interface EncodeOptions {
   out?: string;
 }
 
+/** The video encoder arguments of the encode stage. */
+export function videoArgs(e: Pick<EncodeOptions, 'encoder' | 'quality' | 'preset' | 'x264'>): string[] {
+  return e.encoder === 'nvenc'
+    ? ['-c:v', 'h264_nvenc', '-preset', 'p7', '-tune', 'hq', '-rc', 'vbr', '-cq', e.quality, '-b:v', '0', '-spatial-aq', '1', '-temporal-aq', '1', '-bf', '3', '-profile:v', 'high']
+    : ['-c:v', 'libx264', '-preset', e.preset, '-crf', e.quality, '-tune', 'grain', '-x264-params', e.x264];
+}
+
+/** The ffmpeg encoder of each `--encoder` value. */
+export const ENCODER_NAME: Record<Encoder, string> = { nvenc: 'h264_nvenc', x264: 'libx264' };
+
+/** The result of `probeEncoder`: ok, or the first lines that ffmpeg wrote to stderr. */
+export interface EncoderProbe { encoder: Encoder; ok: boolean; detail: string }
+
+/**
+ * Encodes 3 black frames (256x144) with the arguments of the encode stage to the null muxer. An encoder that ffmpeg
+ * lists can still fail here: NVENC without an NVIDIA GPU or driver ("Cannot load libcuda.so.1"). About 0.1 to 0.5 s.
+ * `ffmpeg` is the command that starts ffmpeg (a test gives another one).
+ */
+export function probeEncoder(e: Pick<EncodeOptions, 'encoder'> & Partial<Pick<EncodeOptions, 'quality' | 'preset' | 'x264'>>, ffmpeg: readonly string[] = ['ffmpeg']): EncoderProbe {
+  const args = [
+    ...ffmpeg, '-hide_banner', '-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=256x144:r=30', '-frames:v', '3', '-pix_fmt', 'yuv420p',
+    ...videoArgs({ encoder: e.encoder, quality: e.quality ?? '16', preset: e.preset ?? 'slow', x264: e.x264 ?? 'aq-mode=3' }), '-f', 'null', '-',
+  ];
+  try {
+    const r = Bun.spawnSync(args, { stdout: 'ignore', stderr: 'pipe', timeout: 30_000 });
+    if (r.exitCode === 0) return { encoder: e.encoder, ok: true, detail: `${ENCODER_NAME[e.encoder]} encodes` };
+    const lines = r.stderr.toString().split('\n').map((l) => l.replace(/^\[[^\]]*\]\s*/, '').replace(/\.+$/, '').trim()).filter(Boolean);
+    return { encoder: e.encoder, ok: false, detail: `${ENCODER_NAME[e.encoder]} does not encode: ${lines.slice(0, 2).join(' | ') || `ffmpeg exit code ${r.exitCode}`}` };
+  } catch (err) {
+    return { encoder: e.encoder, ok: false, detail: `ffmpeg does not start: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
 /**
  * The encode stage: the segments of the render in `dir`, joined, to H.264 (BT.709, yuv420p) with the AAC
  * audio of the range. Throws when a segment is not complete. Returns the MP4 path and the wall time.
@@ -547,9 +580,7 @@ export function encodeVideo(dir: string, framesDir: string, e: EncodeOptions): {
   if (m.webcodecs) {
     args.push('-c:v', 'copy', '-movflags', '+faststart', out);
   } else {
-    const video = e.encoder === 'nvenc'
-      ? ['-c:v', 'h264_nvenc', '-preset', 'p7', '-tune', 'hq', '-rc', 'vbr', '-cq', e.quality, '-b:v', '0', '-spatial-aq', '1', '-temporal-aq', '1', '-bf', '3', '-profile:v', 'high']
-      : ['-c:v', 'libx264', '-preset', e.preset, '-crf', e.quality, '-tune', 'grain', '-x264-params', e.x264];
+    const video = videoArgs(e);
     args.push(
       '-frames:v', String(Math.round(m.to * m.fps) - Math.round(m.from * m.fps)), '-pix_fmt', 'yuv420p', ...video,
       '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',

@@ -6,7 +6,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, 
 import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { runBench } from './bench';
-import { readServe, ROOT, withPage, type FigureCallInfo } from './browser';
+import { angleOf, readServe, ROOT, serveMatches, withPage, type FigureCallInfo, type ServeState } from './browser';
+import { chromeId } from './chrome';
 import { addBoard, BOARD_T0, renderBoard } from './board';
 import { checkProject } from './check';
 import { importAup } from './aup';
@@ -21,7 +22,7 @@ import { PROJECTS } from '@pve/core/projects';
 import { renderName } from '@pve/core';
 import { runPerf } from './perf';
 import { formatLive, liveAngle, runLive } from './live';
-import { encodeVideo, parseSamples, renderFrames, renderRecord, sheet, stills, type SegmentCodec, type SheetTile } from './render';
+import { encodeVideo, parseSamples, probeEncoder, readManifest as readRenderManifest, renderFrames, renderRecord, sheet, stills, type SegmentCodec, type SheetTile } from './render';
 import { camStep, cropStrip, frameState, framesAt, judgeSyllable, jumps, JUMP_FLOOR, mainCamera, marksAt, nameMatcher, sungSyllables, union, type LyricCheck, type Rect } from './probe';
 import { audioLanes, audioSummary, candidates, drawGraph, selectTracks, summarize, type FeatureData, type Track } from './motion';
 import type { CamRecord } from '@pve/engine/marks';
@@ -205,6 +206,11 @@ async function runCheck(ref: ProjectRef, json: boolean, compact: boolean): Promi
     console.log(`${errors ? 'FAIL' : 'ok'}  ${ref.id}: ${clips}${r.sceneFiles} scene files, ${fmtCounts(r.problems)} (${ms} ms)`);
   }
   return errors;
+}
+
+/** One line of `serve start` and `serve status`. */
+function serveLine(s: ServeState): string {
+  return `render server pid ${s.pid}: ${s.url}, Chrome ${s.cdp} (${s.angle}, ${s.chrome ?? 'chrome'}), since ${s.since}, stops after ${s.idleMin} min idle`;
 }
 
 /** --golden, --skip, --only, --quick and --keep-going of `gate` and `commit`. */
@@ -1283,6 +1289,13 @@ const COMMANDS: Record<string, Command> = {
       const encode = { mix: a.values.noaudio ? null : p.song.prompt.mixPath, encoder, quality: str(a, 'quality', '16'), preset: str(a, 'preset', 'slow'), x264: str(a, 'x264', 'aq-mode=3'), out: typeof a.values.out === 'string' ? path.resolve(a.values.out) : undefined } as const;
       const root = typeof a.values.frames === 'string' ? a.values.frames : process.env.PVE_FRAMES;
       const framesDir = root ? path.resolve(root, id, name) : path.join(dir, 'frames');
+      // the encoder of the encode stage must work before the frames render, not at the end of a long render. The
+      // command keeps the encoder that it gets (no fallback to another one): the error names the other choice.
+      if (!a.values['no-encode']) {
+        const copies = mode === 'new' && !a.values['encode-only'] ? a.values.webcodecs === true : existsSync(path.join(dir, 'render.json')) && readRenderManifest(dir).webcodecs === true;
+        const probe = copies ? null : probeEncoder(encode);
+        if (probe && !probe.ok) throw new Error(`--encoder ${encoder}: ${probe.detail}. ${encoder === 'nvenc' ? 'Render with --encoder x264 (H.264 on the CPU), or run' : 'Run'} pve doctor --encoder ${encoder}`);
+      }
 
       if (!a.values['encode-only']) {
         const { commit, dirty } = gitState();
@@ -1434,11 +1447,13 @@ const COMMANDS: Record<string, Command> = {
   },
   doctor: {
     args: '',
-    summary: 'Bun, ffmpeg, Chrome, GPU, timer query support, Lyric-Sync link, Vite',
-    options: JSON_OPT,
+    summary: 'Bun, ffmpeg and a short encode with the encoder of pve render, ffprobe, Chrome (PVE_CHROME), GPU, timer query support, Lyric-Sync link, Vite and the command that starts it',
+    options: { ...JSON_OPT, encoder: sOpt('the encoder to check: nvenc (default, as pve render) or x264') },
     async run(a) {
       const t0 = performance.now();
-      const found = await doctor();
+      const encoder = str(a, 'encoder', 'nvenc');
+      if (encoder !== 'nvenc' && encoder !== 'x264') throw new UsageError('--encoder takes nvenc or x264');
+      const found = await doctor({ encoder });
       if (a.values.json) print(found);
       else {
         console.log(table(found.map((f) => [f.name, f.ok ? 'ok' : 'FAIL', f.detail]), undefined, ''));
@@ -1602,7 +1617,7 @@ const COMMANDS: Record<string, Command> = {
   },
   serve: {
     args: 'start | stop | status | run',
-    summary: 'the render server: keeps a dev server and a headless Chrome running between commands. While it runs, every command opens its pages in that Chrome (no start of Vite and Chrome), and still, look, probe, seam and nan reuse a warm page of the same clips (no page boot). A warm page with older sources than the files closes and boots again. start: in the background, prints the state (and returns at once when one runs); stop; status: the state and the pages; run: in this process. It serves the commands of its ANGLE backend only (PVE_ANGLE). PVE_NO_SERVE=1 makes a command start its own',
+    summary: 'the render server: keeps a dev server and a headless Chrome running between commands. While it runs, every command opens its pages in that Chrome (no start of Vite and Chrome), and still, look, probe, seam and nan reuse a warm page of the same clips (no page boot). A warm page with older sources than the files closes and boots again. start: in the background, prints the state (and returns at once when one runs); stop; status: the state and the pages; run: in this process. It serves the commands of its ANGLE backend (PVE_ANGLE) and Chrome binary (PVE_CHROME) only. PVE_NO_SERVE=1 makes a command start its own',
     options: {
       ...JSON_OPT,
       idle: sOpt('minutes without a command, then the server stops (default 30)'),
@@ -1615,7 +1630,8 @@ const COMMANDS: Record<string, Command> = {
       if (sub === 'run') { await runServe(idle); return EXIT.ok; }
       if (sub === 'start') {
         const s = await startServe(idle);
-        console.log(a.values.json ? JSON.stringify(s) : `render server pid ${s.pid}: ${s.url}, Chrome ${s.cdp} (${s.angle}), since ${s.since}, stops after ${s.idleMin} min idle`);
+        console.log(a.values.json ? JSON.stringify(s) : serveLine(s));
+        if (!a.values.json && !serveMatches(s)) console.error(`note: the render server runs ${s.chrome ?? 'chrome'} (${s.angle}), this shell selects ${chromeId()} (${angleOf()}): commands of this shell start their own Chrome. Stop the server with pve serve stop, then start it again`);
         return EXIT.ok;
       }
       if (sub === 'stop') {
@@ -1628,7 +1644,7 @@ const COMMANDS: Record<string, Command> = {
         if (!s) { console.log(a.values.json ? 'null' : 'no render server runs (start one with pve serve start)'); return EXIT.ok; }
         const ps = await servePages(s);
         if (a.values.json) { console.log(JSON.stringify({ ...s, pages: ps })); return EXIT.ok; }
-        console.log(`render server pid ${s.pid}: ${s.url}, Chrome ${s.cdp} (${s.angle}), since ${s.since}, stops after ${s.idleMin} min idle`);
+        console.log(serveLine(s));
         for (const pg of ps) console.log(`  ${pg.project}  clips ${pg.only}  ${pg.leased ? `in use by pid ${pg.leased}` : pg.warm ? `warm, idle ${pg.idleS} s` : 'in use (not warm)'}`);
         return EXIT.ok;
       }
