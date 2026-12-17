@@ -70,9 +70,9 @@ export interface RenderOutput {
 
 const RUN_ID_RE = /^[A-Za-z0-9-]+$/;
 
-/** A new run id: the time and a random part, such as `m4k2x9a-3f9c1d`. */
+/** A new run id: the time and a random part from crypto.randomUUID, such as `m4k2x9a-3f9c1d2e`. */
 export function newRunId(): string {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
 /**

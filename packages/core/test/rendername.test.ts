@@ -1,6 +1,6 @@
 // The destination of a render output (rendername.ts): a preview never gets the path of a master.
 import { describe, expect, test } from 'bun:test';
-import { isMasterName, isMasterScale, parseRate, rationalRate, renderOutput, tempOutput } from '../src/rendername';
+import { isMasterName, isMasterScale, newRunId, parseRate, rationalRate, renderOutput, tempOutput } from '../src/rendername';
 
 const base = { project: 'song', f0: 0, f1: 60, frames: 60 };
 
@@ -67,4 +67,14 @@ test('rationalRate and parseRate give the rate as num/den in lowest terms (R8)',
   expect(parseRate(null)).toBeNull();
   expect(parseRate('0/1')).toBeNull();
   expect(parseRate('1.5/2')).toBeNull();
+});
+
+describe('newRunId', () => {
+  test('a run id is safe in a file name, and two ids are different', () => {
+    const a = newRunId();
+    const b = newRunId();
+    expect(a).toMatch(/^[a-z0-9]+-[0-9a-f]{8}$/);
+    expect(a).not.toBe(b);
+    expect(() => renderOutput({ ...base, purpose: 'preview', scale: 1, runId: a })).not.toThrow();
+  });
 });
