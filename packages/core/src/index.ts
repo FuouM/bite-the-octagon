@@ -52,4 +52,16 @@ export {
   type RawLyrics,
 } from './lyricmap.ts';
 export { validateNotes, type Note, type NotesJson, type NotesResult } from './notes.ts';
-export { renderMp4Name, renderName, segmentName } from './rendername.ts';
+export {
+  isMasterName,
+  isMasterScale,
+  newRunId,
+  renderMp4Name,
+  renderName,
+  renderOutput,
+  segmentName,
+  tempOutput,
+  type OutputRequest,
+  type RenderOutput,
+  type RenderPurpose,
+} from './rendername.ts';

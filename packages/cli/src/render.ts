@@ -6,7 +6,8 @@ import type { Page } from 'playwright-core';
 import type { AdaptiveSampling } from '@pve/engine/engine';
 import type { BenchRecord } from '@pve/engine/bench/types';
 import { chromeVersion, deadline, FRAME_MS, gpuInfo, withPages, type FigureCallInfo, type PveWindow, type StreamFrame } from './browser';
-import { segmentName } from '@pve/core';
+import { newRunId, segmentName, tempOutput } from '@pve/core';
+import { clearSegments, promoteOutput } from '@pve/core/renderfiles';
 import { encodePngAsync } from './png';
 
 export type Samples = number | AdaptiveSampling;
@@ -273,11 +274,10 @@ export async function renderFrames(o: FramesOptions): Promise<RenderResult> {
   };
   let manifest: RenderManifest;
   let todo: Segment[];
+  // the segments of the folder are not for this job: remove them once the pages run (never the MP4 or other files)
+  let clear = false;
   if (o.mode === 'new' || !existsSync(path.join(o.dir, 'render.json'))) {
-    if (o.mode === 'new') {
-      rmSync(o.dir, { recursive: true, force: true });
-      rmSync(o.framesDir, { recursive: true, force: true });
-    }
+    clear = o.mode === 'new';
     manifest = currentManifest;
     todo = o.mode === 'clips'
       ? manifest.clips.filter((s) => o.redo!.includes(s.clip))
@@ -286,31 +286,34 @@ export async function renderFrames(o: FramesOptions): Promise<RenderResult> {
       : manifest.clips;
   } else {
     const oldManifest = readManifest(o.dir);
-    const sameFormat = oldManifest.fps === o.fps && oldManifest.scale === o.scale;
-    if (!sameFormat) {
-      rmSync(o.framesDir, { recursive: true, force: true });
-    }
+    clear = !(oldManifest.fps === o.fps && oldManifest.scale === o.scale);
     manifest = currentManifest;
     if (o.mode === 'clips') {
       todo = manifest.clips.filter((s) => o.redo!.includes(s.clip));
       if (!todo.length) throw new Error(`--clips: no segment of ${o.redo!.join(', ')} in ${o.dir} (clips: ${[...new Set(manifest.clips.map((s) => s.clip))].join(', ')})`);
     } else {
-      todo = manifest.clips.filter((s) => !existsSync(segmentFile(o.framesDir, s)));
+      todo = clear ? manifest.clips : manifest.clips.filter((s) => !existsSync(segmentFile(o.framesDir, s)));
     }
   }
-  mkdirSync(o.dir, { recursive: true });
-  mkdirSync(o.framesDir, { recursive: true });
-  writeFileSync(path.join(o.dir, 'render.json'), JSON.stringify(manifest, null, 2) + '\n');
+  // The manifest and the folders change only when the job starts: once the pages are open, or now when there is nothing to
+  // render. A failed start (no browser, no page) leaves the earlier job as it was.
+  const start = () => {
+    mkdirSync(o.dir, { recursive: true });
+    mkdirSync(o.framesDir, { recursive: true });
+    if (clear) clearSegments(o.framesDir);
+    writeFileSync(path.join(o.dir, 'render.json'), JSON.stringify(manifest, null, 2) + '\n');
+  };
+  if (!todo.length) start();
 
   const stats: FrameLine[] = [];
   const t0 = performance.now();
-  const page = todo.length ? await streamFrames(o, todo, stats) : null;
+  const page = todo.length ? await streamFrames(o, todo, stats, start) : null;
   const wallS = (performance.now() - t0) / 1000;
 
   // frames.jsonl: the lines of the frames not rendered now stay
   stats.sort((a, b) => a.n - b.n);
   const now = new Set(stats.map((f) => f.n));
-  const kept: FrameLine[] = o.mode !== 'new' && existsSync(framesFile)
+  const kept: FrameLine[] = !clear && existsSync(framesFile)
     ? readFileSync(framesFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as FrameLine).filter((f) => !now.has(f.n))
     : [];
   const all = [...kept, ...stats].sort((a, b) => a.n - b.n);
@@ -319,8 +322,8 @@ export async function renderFrames(o: FramesOptions): Promise<RenderResult> {
   return { manifest, frames: stats, wallS, page };
 }
 
-/** Streams the frames of the segments `segs` from the pages into their segment files. Returns the page facts. */
-async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[]): Promise<NonNullable<RenderResult['page']>> {
+/** Streams the frames of the segments `segs` from the pages into their segment files. Returns the page facts. `onStart` runs once the pages are open, before the first frame. */
+async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[], onStart: () => void): Promise<NonNullable<RenderResult['page']>> {
   const OW = 1920 * o.scale, OH = 1080 * o.scale;
   const rs = runs(segs);
   const order = segs.flatMap((s) => Array.from({ length: s.f1 - s.f0 }, (_, i) => s.f0 + i));
@@ -483,6 +486,7 @@ async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[
       for (const p of opened) if (p.status === 'rejected') throw p.reason;
       const open = opened.flatMap((p) => (p.status === 'fulfilled' ? [p.value] : []));
       const facts = { ...(await gpuInfo(open[0]!.page)), chrome: chromeVersion(open[0]!.browser) };
+      onStart();
       const rendering = Promise.all(open.map(async ({ page }, k) => {
         for (let r = take(); r && !failure; r = take()) {
           for (let n = r[0]; n < r[1]; n++) queue[k]!.push(n);
@@ -527,11 +531,15 @@ export interface EncodeOptions {
   x264: string;
   /** Default <dir>/<project>-<name>.mp4. */
   out?: string;
+  /** Runs on the encoded temporary file before its check (such as a new frame 0). It changes the file in place. */
+  finish?: (file: string) => void;
 }
 
 /**
  * The encode stage: the segments of the render in `dir`, joined, to H.264 (BT.709, yuv420p) with the AAC
  * audio of the range. Throws when a segment is not complete. Returns the MP4 path and the wall time.
+ * ffmpeg writes a temporary sibling of the MP4. The MP4 is replaced only when ffmpeg, `finish` and the check of the file
+ * (promoteOutput) succeed: a failed encode leaves the earlier MP4 as it was.
  * Measured on pdoom_original frames: NVENC `-preset p7 -tune hq -cq 16` gives the PSNR of x264
  * `-preset slow -crf 16 -tune grain` within 1.6 dB per clip (higher on 3 of 6), with a smaller file.
  */
@@ -540,12 +548,13 @@ export function encodeVideo(dir: string, framesDir: string, e: EncodeOptions): {
   const missing = m.clips.filter((s) => !existsSync(segmentFile(framesDir, s)));
   if (missing.length) throw new Error(`${missing.length} of ${m.clips.length} segments are not complete in ${framesDir} (first: ${path.basename(segmentFile(framesDir, missing[0]!))}): render again with --resume`);
   const out = e.out ?? path.join(dir, `${m.project}-${m.name}.mp4`);
+  const tmp = tempOutput(out, newRunId());
   const list = path.join(framesDir, 'segments.txt');
   writeFileSync(list, m.clips.map((s) => `file '${path.basename(segmentFile(framesDir, s))}'`).join('\n') + '\n');
   const args = ['ffmpeg', '-y', '-loglevel', 'error', '-stats', '-f', 'concat', '-safe', '0', '-i', list];
   if (e.mix) args.push('-ss', String(m.from), '-t', String(m.to - m.from), '-i', e.mix, '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '320k', '-af', 'apad', '-shortest');
   if (m.webcodecs) {
-    args.push('-c:v', 'copy', '-movflags', '+faststart', out);
+    args.push('-c:v', 'copy', '-movflags', '+faststart', tmp);
   } else {
     const video = e.encoder === 'nvenc'
       ? ['-c:v', 'h264_nvenc', '-preset', 'p7', '-tune', 'hq', '-rc', 'vbr', '-cq', e.quality, '-b:v', '0', '-spatial-aq', '1', '-temporal-aq', '1', '-bf', '3', '-profile:v', 'high']
@@ -553,13 +562,19 @@ export function encodeVideo(dir: string, framesDir: string, e: EncodeOptions): {
     args.push(
       '-frames:v', String(Math.round(m.to * m.fps) - Math.round(m.from * m.fps)), '-pix_fmt', 'yuv420p', ...video,
       '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
-      '-movflags', '+faststart', out,
+      '-movflags', '+faststart', tmp,
     );
   }
   mkdirSync(path.dirname(out), { recursive: true });
   const t0 = performance.now();
   const r = Bun.spawnSync(args, { stdout: 'inherit', stderr: 'inherit' });
-  if (r.exitCode !== 0) throw new Error(`ffmpeg encode exited with code ${r.exitCode}`);
+  try {
+    if (r.exitCode !== 0) throw new Error(`ffmpeg encode exited with code ${r.exitCode} (${path.basename(out)} stays as it was)`);
+    e.finish?.(tmp);
+    promoteOutput(tmp, out);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
   return { out, seconds: (performance.now() - t0) / 1000 };
 }
 

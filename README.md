@@ -141,6 +141,13 @@ The render pipeline operates in two stages:
 
 In the studio UI, users can also export directly to MP4 using browser WebCodecs hardware encoding.
 
+Outputs:
+- The master MP4 is `out/render/<name>/<id>-<name>.mp4`, with `full` at scale 1, `4k` at scale 2. Only a render of the whole edit at a whole scale writes it.
+- A range, a loop range, a WebCodecs export and a scale under 1 make a preview. A preview goes to `out/render/preview/<id>-<w>x<h>-f<f0>-<f1>-<run>.mp4`. It never replaces a master.
+- FFmpeg writes a temporary file next to the output. The output is replaced only when FFmpeg succeeds and ffprobe accepts the file. A failed or cancelled encode keeps the earlier file.
+- A new render removes only the segment files of its folder. "Clear Segments" in the studio does the same. MP4 files and other files stay.
+- `pve render --resume --name <name>` renders the same frames with the same settings as the first run of that job. To change the range or a setting, start a new render.
+
 ## Verification
 
 The engine protects determinism and visual stability with automated tests:
