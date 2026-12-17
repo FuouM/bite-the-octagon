@@ -85,6 +85,10 @@ Use expressions, not seconds. Then a cut follows the song when the human re-time
 
 After the target: `@beat<=` snaps to the beat at or before it (20 ms tolerance), `@beat~` to the nearest beat, `@downbeat<=` and `@downbeat~` to downbeats. Then offsets: `+2b` (beats), `-1bar`, `+3f` (frames), `+0.1s`. `A || B` uses B when A does not resolve.
 
+By default, a beat offset is 60 / BPM seconds of the song and a bar offset is 4 beats. When the tempo or the meter changes, `bar:12+1bar` is then not `bar:13`. Set `"timing": { "offsets": "measured" }` in `video.json` to move each `b` and `bar` offset along the measured beat and downbeat grid. Frame and second offsets do not change. The default is `"linear"`.
+
+A marker name can contain `-`. `@hook-2` resolves to the marker `hook-2` when it exists. Otherwise it is the marker `hook` minus 2 seconds. To subtract, put a space before the offset (`@hook -2`). `pve check` warns when both markers exist. Every time must be finite, and a clip must end after its start: `pve check` reports a clip that does not as an error.
+
 `pve find <text>` prints every match with an expression that resolves, and its distance from the beat. It searches the romaji, and the Japanese and English of the lyric map when the song has one.
 
 ## Locate

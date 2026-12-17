@@ -50,7 +50,8 @@ export function fmtTime(t: number): string {
 export function fmtBarBeat(timing: TimingData, t: number): string {
   // 1e-6 s: a time on a beat counts as that beat, not as the end of the beat before it
   const barIdx = Math.floor(timing.barAt(t + 1e-6));
-  const beat0 = barIdx < 0 ? 0 : Math.round(timing.beatAt(timing.downbeats[barIdx]!));
+  // timeOfBar, not downbeats[barIdx]: after the last downbeat the bar grid extrapolates
+  const beat0 = barIdx < 0 ? 0 : Math.round(timing.beatAt(timing.timeOfBar(barIdx)));
   const beat = Math.max(0, Math.floor(timing.beatAt(t + 1e-6))) - beat0 + 1;
   return `${Math.max(0, barIdx + 1)}.${beat}`;
 }

@@ -58,6 +58,23 @@ describe('pve check findings', () => {
     ]);
   });
 
+  test('a marker reference that names two defined markers is a warning; the exact name resolves', async () => {
+    const v = { ...VIDEO, markers: { ...VIDEO.markers, 'hook-2': { at: 'beat:2' }, hook: { at: 'beat:4' }, x: { at: '@hook-2' } } };
+    const p = makeProject(v);
+    cleanup = p.cleanup;
+    const r = await checkProject({ id: 'song', dir: p.dir });
+    expect(r.problems.map((x) => ({ severity: x.severity, rule: x.rule, file: x.file, at: x.at }))).toEqual([
+      { severity: 'warning', rule: 'marker-ambiguous', file: 'video/video.json', at: 'markers.x.at' },
+    ]);
+    expect(r.problems[0]!.message).toBe("'@hook-2' resolves as @hook-2. It can also read as @hook -2s");
+    expect(r.project!.resolved.markers.x).toBe(1.5);
+  });
+
+  test('a clip that ends at or before its start is an expression error at the field that ends it', async () => {
+    const v = { ...VIDEO, clips: [{ id: 'intro', at: 1, to: 0.5 }, ...VIDEO.clips.slice(1)] };
+    expect(await check(v)).toEqual([{ severity: 'error', rule: 'expression', file: 'video/video.json', at: 'clips[0].to' }]);
+  });
+
   test('a scene that a clip names must exist and default-export a class', async () => {
     expect(await check(clips({ id: 'z', at: 'beat:7', scene: 'nope' }))).toEqual([
       { severity: 'error', rule: 'scene-missing', file: 'video/video.json', at: 'clips[3].scene' },
