@@ -1773,7 +1773,7 @@ const COMMANDS: Record<string, Command> = {
   },
   'verify-export': {
     args: '',
-    summary: 'check a full render: it decodes with no stream errors, its duration is the song duration (within 0.05 s), the video is H.264 at the size and fps of video.json, the audio is AAC with 2 channels at the sample rate of the mix',
+    summary: 'check a full render: it decodes with no stream errors, its duration is the song duration (within 0.05 s), the video is H.264 at the size and fps of video.json (fps compared as a number), the audio is AAC with 2 channels at the sample rate of the mix, the video and the audio each start at 0 s and end at the song duration (within 0.05 s)',
     options: { ...PROJECT_OPT, input: sOpt('MP4 file (default <project>/out/render/full/<id>-full.mp4, the render with no range)') },
     async run(a) {
       if (a.positionals.length) throw new UsageError('verify-export takes no arguments');
