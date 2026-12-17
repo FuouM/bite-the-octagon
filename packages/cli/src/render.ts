@@ -6,7 +6,7 @@ import type { Page } from 'playwright-core';
 import type { AdaptiveSampling } from '@pve/engine/engine';
 import type { BenchRecord } from '@pve/engine/bench/types';
 import { chromeVersion, deadline, FRAME_MS, gpuInfo, withPages, type FigureCallInfo, type PveWindow, type StreamFrame } from './browser';
-import { newRunId, segmentName, tempOutput } from '@pve/core';
+import { newRunId, segmentName, segmentRecordName, tempOutput } from '@pve/core';
 import { clearSegments, promoteOutput } from '@pve/core/renderfiles';
 import { encodePngAsync } from './png';
 
@@ -161,6 +161,23 @@ export interface RenderManifest {
   to: number;
   clips: Segment[];
   webcodecs?: boolean;
+  /** Each complete segment has its record (segmentRecordFile). Missing in a render of an older pve: then a segment file alone counts as complete. */
+  records?: boolean;
+}
+
+/** The inputs that made a segment: `<segment>.json` next to it, written once the segment is complete. */
+export interface SegmentRecord {
+  f0: number;
+  f1: number;
+  clip: string;
+  fps: number;
+  scale: number;
+  samples: Samples;
+  shutter: number;
+  /** How the frames were stored: ffv1, x264 or nvenc (lossless), or webcodecs (H.264 from the page). */
+  codec: SegmentCodec | 'webcodecs';
+  /** The signature of the code and data of the segment (segmentSignatures in @pve/core/versions), or null when unknown. */
+  signature: string | null;
 }
 
 export interface FrameLine extends StreamFrame {
@@ -197,6 +214,8 @@ export interface FramesOptions {
   url?: string;
   segmentCodec?: SegmentCodec;
   webcodecs?: boolean;
+  /** The signature of each segment (segmentSignatures). Without it the records hold null and resume does not compare signatures. */
+  signatures?: (segs: Segment[]) => (string | null)[];
   onProgress?: (p: {
     status: 'rendering' | 'encoding' | 'complete' | 'error';
     totalFrames: number;
@@ -240,6 +259,20 @@ function runs(segs: Segment[]): [number, number][] {
 /** The segment file. It gets this name only when its ffmpeg exited without error (it writes `<file>.part` before). */
 export const segmentFile = (framesDir: string, s: Segment) => path.join(framesDir, segmentName(s.f0, s.f1));
 
+/** The record file of a segment: `000000-000060.json`. */
+export const segmentRecordFile = (framesDir: string, s: Segment) => path.join(framesDir, segmentRecordName(s.f0, s.f1));
+
+/** The record of a segment, or null when it has none (or an unreadable one). */
+export function readSegmentRecord(framesDir: string, s: Segment): SegmentRecord | null {
+  try {
+    return JSON.parse(readFileSync(segmentRecordFile(framesDir, s), 'utf8')) as SegmentRecord;
+  } catch {
+    return null;
+  }
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 export function readManifest(dir: string): RenderManifest {
   const file = path.join(dir, 'render.json');
   if (!existsSync(file)) throw new Error(`no render in ${dir} (render.json): render the range first`);
@@ -270,7 +303,29 @@ export async function renderFrames(o: FramesOptions): Promise<RenderResult> {
   const currentManifest: RenderManifest = {
     project: o.project, name: o.name, fps: o.fps, scale: o.scale, samples: o.samples, shutter: o.shutter,
     from: f0 / o.fps, to: f1 / o.fps, clips: segmentsOf(f0, f1, o.fps, o.clips),
-    webcodecs: o.webcodecs,
+    webcodecs: o.webcodecs, records: true,
+  };
+  const earlier = o.mode !== 'new' && existsSync(path.join(o.dir, 'render.json')) ? readManifest(o.dir) : null;
+  // a job of an older pve keeps its rule: a segment file alone is complete
+  if (earlier && !earlier.records) delete currentManifest.records;
+  const codec: SegmentRecord['codec'] = o.webcodecs ? 'webcodecs' : (o.segmentCodec ?? 'ffv1');
+  const key = (s: Segment) => `${s.f0}-${s.f1}`;
+  const signed = o.signatures ? o.signatures(currentManifest.clips) : null;
+  const signatures = new Map(currentManifest.clips.map((s, i) => [key(s), signed ? signed[i] ?? null : null]));
+  const recordOf = (s: Segment): SegmentRecord => ({
+    f0: s.f0, f1: s.f1, clip: s.clip, fps: o.fps, scale: o.scale, samples: o.samples, shutter: o.shutter, codec, signature: signatures.get(key(s)) ?? null,
+  });
+  /**
+   * A segment on disk is kept only when the inputs that made it are the inputs of this job: its record, else (a job of an
+   * older pve) the earlier manifest. Encode settings (quality, encoder) are no input of a segment.
+   */
+  const reusable = (s: Segment): boolean => {
+    if (!existsSync(segmentFile(o.framesDir, s))) return false;
+    const rec = readSegmentRecord(o.framesDir, s);
+    const want = recordOf(s);
+    if (rec) return same({ ...rec, signature: null }, { ...want, signature: null }) && (!signed || (want.signature !== null && rec.signature === want.signature));
+    if (!earlier || earlier.records) return !earlier;
+    return earlier.fps === o.fps && earlier.scale === o.scale && same(earlier.samples, o.samples) && earlier.shutter === o.shutter && !!earlier.webcodecs === !!o.webcodecs;
   };
   let manifest: RenderManifest;
   let todo: Segment[];
@@ -282,17 +337,17 @@ export async function renderFrames(o: FramesOptions): Promise<RenderResult> {
     todo = o.mode === 'clips'
       ? manifest.clips.filter((s) => o.redo!.includes(s.clip))
       : o.mode === 'resume'
-      ? manifest.clips.filter((s) => !existsSync(segmentFile(o.framesDir, s)))
+      ? manifest.clips.filter((s) => !reusable(s))
       : manifest.clips;
   } else {
-    const oldManifest = readManifest(o.dir);
+    const oldManifest = earlier!;
     clear = !(oldManifest.fps === o.fps && oldManifest.scale === o.scale);
     manifest = currentManifest;
     if (o.mode === 'clips') {
       todo = manifest.clips.filter((s) => o.redo!.includes(s.clip));
       if (!todo.length) throw new Error(`--clips: no segment of ${o.redo!.join(', ')} in ${o.dir} (clips: ${[...new Set(manifest.clips.map((s) => s.clip))].join(', ')})`);
     } else {
-      todo = clear ? manifest.clips : manifest.clips.filter((s) => !existsSync(segmentFile(o.framesDir, s)));
+      todo = clear ? manifest.clips : manifest.clips.filter((s) => !reusable(s));
     }
   }
   // The manifest and the folders change only when the job starts: once the pages are open, or now when there is nothing to
@@ -304,10 +359,23 @@ export async function renderFrames(o: FramesOptions): Promise<RenderResult> {
     writeFileSync(path.join(o.dir, 'render.json'), JSON.stringify(manifest, null, 2) + '\n');
   };
   if (!todo.length) start();
+  // a record says that a segment is complete: written after its ffmpeg succeeded, taken back when the page check fails
+  const recorded: string[] = [];
+  const hooks = {
+    start,
+    done(s: Segment) {
+      const file = segmentRecordFile(o.framesDir, s);
+      writeFileSync(file, JSON.stringify(recordOf(s)) + '\n');
+      recorded.push(file);
+    },
+    revoke() {
+      for (const f of recorded) rmSync(f, { force: true });
+    },
+  };
 
   const stats: FrameLine[] = [];
   const t0 = performance.now();
-  const page = todo.length ? await streamFrames(o, todo, stats, start) : null;
+  const page = todo.length ? await streamFrames(o, todo, stats, hooks) : null;
   const wallS = (performance.now() - t0) / 1000;
 
   // frames.jsonl: the lines of the frames not rendered now stay
@@ -322,8 +390,14 @@ export async function renderFrames(o: FramesOptions): Promise<RenderResult> {
   return { manifest, frames: stats, wallS, page };
 }
 
-/** Streams the frames of the segments `segs` from the pages into their segment files. Returns the page facts. `onStart` runs once the pages are open, before the first frame. */
-async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[], onStart: () => void): Promise<NonNullable<RenderResult['page']>> {
+/**
+ * Streams the frames of the segments `segs` from the pages into their segment files. Returns the page facts. `hooks.start`
+ * runs once the pages are open, before the first frame. `hooks.done` runs when a segment is complete, `hooks.revoke` when
+ * the page check fails after the render.
+ */
+async function streamFrames(
+  o: FramesOptions, segs: Segment[], stats: FrameLine[], hooks: { start(): void; done(s: Segment): void; revoke(): void },
+): Promise<NonNullable<RenderResult['page']>> {
   const OW = 1920 * o.scale, OH = 1080 * o.scale;
   const rs = runs(segs);
   const order = segs.flatMap((s) => Array.from({ length: s.f1 - s.f0 }, (_, i) => s.f0 + i));
@@ -405,7 +479,10 @@ async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[
           ff.stdin.end();
           closing.push(ff.exited.then((code) => {
             if (code !== 0) throw new Error(`ffmpeg (segment writer) exited with code ${code}`);
+            // (the record of an earlier segment goes first: a segment is never next to a record of other inputs)
+            rmSync(segmentRecordFile(o.framesDir, seg), { force: true });
             renameSync(part, segmentFile(o.framesDir, seg));
+            hooks.done(seg);
           }));
         }
         const k = owed.get(n);
@@ -486,7 +563,7 @@ async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[
       for (const p of opened) if (p.status === 'rejected') throw p.reason;
       const open = opened.flatMap((p) => (p.status === 'fulfilled' ? [p.value] : []));
       const facts = { ...(await gpuInfo(open[0]!.page)), chrome: chromeVersion(open[0]!.browser) };
-      onStart();
+      hooks.start();
       const rendering = Promise.all(open.map(async ({ page }, k) => {
         for (let r = take(); r && !failure; r = take()) {
           for (let n = r[0]; n < r[1]; n++) queue[k]!.push(n);
@@ -503,8 +580,9 @@ async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[
       await pages.closeAll();
       ending = true;
       await Promise.all(closing);
-      // a broken shader or a scene that throws makes wrong frames: the render fails (fix it, then --clips)
-      await pages.check();
+      // a broken shader or a scene that throws makes wrong frames: the render fails (fix it, then --clips), and the
+      // segments of this run are not complete
+      await pages.check().catch((e) => { hooks.revoke(); throw e; });
       ok = true;
       process.stdout.write('\n');
       return facts;
@@ -545,7 +623,8 @@ export interface EncodeOptions {
  */
 export function encodeVideo(dir: string, framesDir: string, e: EncodeOptions): { out: string; seconds: number } {
   const m = readManifest(dir);
-  const missing = m.clips.filter((s) => !existsSync(segmentFile(framesDir, s)));
+  // (a job with records: a segment without its record is not complete)
+  const missing = m.clips.filter((s) => !existsSync(segmentFile(framesDir, s)) || (m.records && !existsSync(segmentRecordFile(framesDir, s))));
   if (missing.length) throw new Error(`${missing.length} of ${m.clips.length} segments are not complete in ${framesDir} (first: ${path.basename(segmentFile(framesDir, missing[0]!))}): render again with --resume`);
   const out = e.out ?? path.join(dir, `${m.project}-${m.name}.mp4`);
   const tmp = tempOutput(out, newRunId());

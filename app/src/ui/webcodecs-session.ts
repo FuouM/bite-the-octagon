@@ -9,11 +9,14 @@ export class WebCodecsUpload {
 
   private constructor(private projectId: string, private sessionId: string) {}
 
-  /** Opens a session for frames `from`..`to` (s) at `fps` and `scale`. Throws the server's error. */
-  static async start(projectId: string, fps: number, from: number, to: number, scale: number): Promise<WebCodecsUpload> {
+  /**
+   * Opens a session for frames [f0, f1) at the rate num/den (rationalRate) and `scale`. The server cuts the audio from the
+   * same frames and rate. Throws the server's error.
+   */
+  static async start(projectId: string, rate: [number, number], f0: number, f1: number, scale: number): Promise<WebCodecsUpload> {
     const { sessionId } = await apiJson<{ sessionId: string }>(
       projectId,
-      `render/webcodecs/start?fps=${fps}&from=${from.toFixed(3)}&to=${to.toFixed(3)}&scale=${scale}`,
+      `render/webcodecs/start?f0=${f0}&f1=${f1}&rate=${rate[0]}/${rate[1]}&scale=${scale}`,
       { method: 'POST' },
       'Failed to start WebCodecs render session',
     );

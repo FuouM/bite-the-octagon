@@ -23,6 +23,7 @@ import { runPerf } from './perf';
 import { formatLive, liveAngle, runLive } from './live';
 import { encodeVideo, parseSamples, readManifest as readRenderManifest, renderFrames, renderRecord, sheet, stills, type SegmentCodec, type SheetTile } from './render';
 import { jobSettings } from './renderjob';
+import { segmentSignatures } from '@pve/core/versions';
 import { camStep, cropStrip, frameState, framesAt, judgeSyllable, jumps, JUMP_FLOOR, mainCamera, marksAt, nameMatcher, sungSyllables, union, type LyricCheck, type Rect } from './probe';
 import { audioLanes, audioSummary, candidates, drawGraph, selectTracks, summarize, type FeatureData, type Track } from './motion';
 import type { CamRecord } from '@pve/engine/marks';
@@ -1319,6 +1320,8 @@ const COMMANDS: Record<string, Command> = {
           clips: p.resolved.clips.map((c) => ({ id: c.id, start: c.start })), mode, redo,
           workers: num(a, 'workers', 2), chunk: num(a, 'chunk', 8), memGb: num(a, 'mem-gb', 1), headed: a.values.headed === true,
           segmentCodec: segCodec,
+          // what each segment depends on: its record keeps it, resume and the studio compare it
+          signatures: (segs) => segmentSignatures(p.dir, p.resolved, p.song, segs),
           onProgress: a.values['progress-json'] ? (p) => {
             process.stdout.write(`\nPROGRESS: ${JSON.stringify(p)}\n`);
           } : undefined,

@@ -23,6 +23,11 @@ export function segmentName(f0: number, f1: number): string {
   return `${String(f0).padStart(6, '0')}-${String(f1).padStart(6, '0')}.mkv`;
 }
 
+/** The record of the segment f0..f1: the inputs that made it, `000000-000256.json` next to the segment. */
+export function segmentRecordName(f0: number, f1: number): string {
+  return segmentName(f0, f1).replace(/\.mkv$/, '.json');
+}
+
 /** True when `scale` has a master of its own: a whole number of at least 1. A scale under 1 has none (it would share `full`). */
 export function isMasterScale(scale: number): boolean {
   return Number.isInteger(scale) && scale >= 1;
@@ -105,4 +110,35 @@ export function tempOutput(file: string, runId: string): string {
   const dot = file.lastIndexOf('.');
   const ext = dot > slash ? file.slice(dot) : '';
   return `${file.slice(0, file.length - ext.length)}.tmp-${runId}${ext}`;
+}
+
+/**
+ * A frame rate as a fraction [num, den] in lowest terms: the exact rate of the engine, which times frame n at n / fps.
+ * 30 gives [30, 1], 29.97 gives [2997, 100]. A rate with more than 6 decimals is rounded to 6.
+ */
+export function rationalRate(fps: number): [number, number] {
+  if (!(fps > 0) || !Number.isFinite(fps)) throw new Error(`bad frame rate ${fps}`);
+  let den = 1;
+  while (den < 1e6 && Math.abs(fps * den - Math.round(fps * den)) > 1e-9 * den) den *= 10;
+  const num = Math.round(fps * den);
+  const g = gcd(num, den);
+  return [num / g, den / g];
+}
+
+function gcd(a: number, b: number): number {
+  return b ? gcd(b, a % b) : a;
+}
+
+/** Parses `num/den` (in lowest terms) or a decimal rate. Returns null for text that is not a positive rate. */
+export function parseRate(text: string | null | undefined): [number, number] | null {
+  if (!text) return null;
+  const m = /^(\d+)\/(\d+)$/.exec(text.trim());
+  if (m) {
+    const num = Number(m[1]), den = Number(m[2]);
+    if (!(num > 0 && den > 0)) return null;
+    const g = gcd(num, den);
+    return [num / g, den / g];
+  }
+  const n = Number(text);
+  return n > 0 && Number.isFinite(n) ? rationalRate(n) : null;
 }

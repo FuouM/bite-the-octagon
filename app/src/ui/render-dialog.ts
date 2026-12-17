@@ -1,8 +1,9 @@
 // WinForms / DAW Render & Export Dialog for pve-next NLE
 // Triggers WebCodecs direct GPU video encoding or headless backend render with live progress.
+import { rationalRate } from '@pve/core';
 import type { Engine, TimelineEntry } from '@pve/engine/engine';
 import { apiJson, apiUrl, postJson } from './api';
-import { renderTargets, type RenderTargets } from './render-options';
+import { needsRender, PIPELINE_SCALES, renderTargets, scaleFor, type RenderPipeline, type RenderTargets } from './render-options';
 import { WebCodecsUpload } from './webcodecs-session';
 
 export interface ClipProgressItem {
@@ -12,9 +13,13 @@ export interface ClipProgressItem {
   total: number;
   rendered?: number;
   percent?: number;
-  status: 'pending' | 'rendering' | 'done' | 'stale';
+  status: 'pending' | 'rendering' | 'done' | 'stale' | 'unknown';
   hasSegment?: boolean;
   isStale?: boolean;
+  /** The segment has no evidence of what made it (no render record), or its scene cannot be read. */
+  isUnknown?: boolean;
+  /** Why the segment is stale or unknown. */
+  reason?: string | null;
   sizeBytes?: number;
   segFile?: string | null;
 }
@@ -56,6 +61,16 @@ export interface RenderDialogOptions {
   fps?: number;
   duration?: number;
   timelineEntries?: TimelineEntry[];
+}
+
+/** The status chip of a clip row. A segment is shown as rendered only when the server found it current (status done). */
+function statusBadge(c: ClipProgressItem, hasOnDisk: boolean, pct: number): string {
+  const why = (c.reason ?? '').replace(/"/g, '&quot;');
+  if (c.status === 'rendering') return `<span class="daw-chip daw-chip--accent">⚡ ${pct}%</span>`;
+  if (!hasOnDisk) return '<span class="daw-chip">○ Not Rendered</span>';
+  if (c.status === 'stale' || c.isStale) return `<span class="daw-chip daw-chip--warn" title="${why || 'Changed since the segment was rendered'}">⚠ Modified</span>`;
+  if (c.status === 'unknown' || c.isUnknown) return `<span class="daw-chip daw-chip--warn" title="${why || 'Not known to be current'}">? Unknown</span>`;
+  return '<span class="daw-chip daw-chip--ok" title="Rendered from the current code and data">✓ Rendered</span>';
 }
 
 const STORAGE_KEY_PIPELINE = 'pve:render-pipeline';
@@ -107,6 +122,8 @@ export class RenderDialog {
   private lastOutputFile: string | null = null;
   /** The master MP4 at the selected scale, from the repository root. */
   private finalMp4Path: string | null = null;
+  /** The scale that the person chose (saved). The select shows it when the pipeline renders it, else 1×. */
+  private preferredScale = '1';
 
   constructor(private opts: RenderDialogOptions) {
     this.overlayEl = document.createElement('div');
@@ -316,23 +333,49 @@ export class RenderDialog {
 
       const savedScale = localStorage.getItem(STORAGE_KEY_SCALE);
       if (savedScale && ['0.5', '1', '2'].includes(savedScale)) {
-        this.scaleSelect.value = savedScale;
+        this.preferredScale = savedScale;
       } else {
         const urlScale = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('scale') : null;
-        this.scaleSelect.value = urlScale === '2' ? '2' : '1';
+        this.preferredScale = urlScale === '2' ? '2' : '1';
       }
     } catch {}
+    this.syncScaleOptions();
 
     this.pipelineSelect.addEventListener('change', () => {
       try { localStorage.setItem(STORAGE_KEY_PIPELINE, this.pipelineSelect.value); } catch {}
+      this.syncScaleOptions();
+      void this.fetchStatus();
     });
     this.qualitySelect.addEventListener('change', () => {
       try { localStorage.setItem(STORAGE_KEY_QUALITY, this.qualitySelect.value); } catch {}
     });
     this.scaleSelect.addEventListener('change', () => {
+      this.preferredScale = this.scaleSelect.value;
       try { localStorage.setItem(STORAGE_KEY_SCALE, this.scaleSelect.value); } catch {}
       void this.fetchStatus();
     });
+  }
+
+  /** True when a run would use WebCodecs: the pipeline select says so and the page can encode. Else the run uses pve render. */
+  private canWebCodecs(): boolean {
+    return this.pipelineSelect.value === 'webcodecs' && typeof VideoEncoder !== 'undefined' && !!this.opts.engine && !!this.opts.canvas;
+  }
+
+  /** The pipeline that a run uses (the select, or the master pipeline when the page cannot encode). */
+  private pipeline(): RenderPipeline {
+    return this.canWebCodecs() ? 'webcodecs' : 'ffmpeg';
+  }
+
+  /** Disables the scales that the pipeline of a run does not render, and selects the preferred scale or 1×. */
+  private syncScaleOptions() {
+    const pipeline = this.pipeline();
+    const allowed = PIPELINE_SCALES[pipeline];
+    for (const opt of Array.from(this.scaleSelect.options)) {
+      opt.disabled = !allowed.includes(opt.value);
+      opt.title = opt.disabled ? 'The Master Pipeline renders whole scales only (1×, 2×)' : '';
+    }
+    this.scaleSelect.value = scaleFor(pipeline, this.preferredScale);
+    this.scaleSelect.title = this.scaleSelect.value !== this.preferredScale ? `The ${pipeline === 'ffmpeg' ? 'Master Pipeline' : 'WebCodecs export'} does not render ${this.preferredScale}×: it uses 1×` : '';
   }
 
   private bindEvents() {
@@ -380,7 +423,7 @@ export class RenderDialog {
       e.stopPropagation();
       this.selectedClipIds.clear();
       for (const c of this.clipsData) {
-        if (!c.hasSegment || c.isStale) this.selectedClipIds.add(c.id);
+        if (needsRender(c)) this.selectedClipIds.add(c.id);
       }
       const cbs = this.clipTableBody.querySelectorAll<HTMLInputElement>('.nle-clip-cb');
       for (const cb of cbs) {
@@ -501,6 +544,7 @@ export class RenderDialog {
       clipOpt.disabled = !curClip;
     }
 
+    this.syncScaleOptions();
     void this.fetchStatus();
     this.startPolling();
     this.updateControls();
@@ -553,7 +597,7 @@ export class RenderDialog {
       this.btnMinimize.title = 'Hide dialog (render continues in background)';
     } else {
       this.btnStart.disabled = false;
-      this.btnEncode.disabled = !this.clipsData.every((c) => c.hasSegment);
+      this.btnEncode.disabled = !this.clipsData.length || !this.clipsData.every((c) => c.status === 'done');
       this.btnCancel.disabled = true;
       this.btnHide.classList.add('sw-hidden');
       this.headerBadgeEl.classList.add('sw-hidden');
@@ -648,7 +692,7 @@ export class RenderDialog {
   private renderClipsTable(clips: ClipProgressItem[]) {
     if (!this.initializedSelections) {
       for (const c of clips) {
-        if (!c.hasSegment || c.isStale) this.selectedClipIds.add(c.id);
+        if (needsRender(c)) this.selectedClipIds.add(c.id);
       }
       this.initializedSelections = true;
       this.syncSelectAllCheckbox();
@@ -661,11 +705,10 @@ export class RenderDialog {
     if (this.clipTableBody.children.length === clips.length) {
       for (const c of clips) {
         const hasOnDisk = !!c.hasSegment && (c.sizeBytes ?? 0) > 0;
-        if (hasOnDisk && !c.isStale) renderedCount++;
-        if (c.isStale) staleCount++;
+        if (hasOnDisk && c.status === 'done') renderedCount++;
+        if (c.isStale || c.isUnknown) staleCount++;
 
-        const isDone = c.status === 'done' || (hasOnDisk && !c.isStale);
-        const isStale = c.status === 'stale' || c.isStale;
+        const isDone = c.status === 'done';
         const pct = c.percent ?? (isDone ? 100 : 0);
 
         const row = this.clipTableBody.querySelector(`#row-clip-${c.id}`);
@@ -683,14 +726,7 @@ export class RenderDialog {
           }
           const badge = row.querySelector(`#badge-clip-${c.id}`);
           if (badge) {
-            badge.innerHTML =
-              c.status === 'rendering'
-                ? `<span class="daw-chip daw-chip--accent">⚡ ${pct}%</span>`
-                : !hasOnDisk
-                ? '<span class="daw-chip">○ Not Rendered</span>'
-                : isStale
-                ? '<span class="daw-chip daw-chip--warn" title="Scene code edited since segment was rendered">⚠ Modified</span>'
-                : '<span class="daw-chip daw-chip--ok" title="Up to date on disk">✓ Rendered</span>';
+            badge.innerHTML = statusBadge(c, hasOnDisk, pct);
           }
           const actionsEl = row.querySelector('.nle-col-actions');
           if (actionsEl) {
@@ -709,21 +745,13 @@ export class RenderDialog {
       let html = '';
       for (const c of clips) {
         const hasOnDisk = !!c.hasSegment && (c.sizeBytes ?? 0) > 0;
-        if (hasOnDisk && !c.isStale) renderedCount++;
-        if (c.isStale) staleCount++;
+        if (hasOnDisk && c.status === 'done') renderedCount++;
+        if (c.isStale || c.isUnknown) staleCount++;
 
-        const isDone = c.status === 'done' || (hasOnDisk && !c.isStale);
-        const isStale = c.status === 'stale' || c.isStale;
+        const isDone = c.status === 'done';
         const pct = c.percent ?? (isDone ? 100 : 0);
 
-        const statusBadge =
-          c.status === 'rendering'
-            ? `<span class="daw-chip daw-chip--accent">⚡ ${pct}%</span>`
-            : !hasOnDisk
-            ? '<span class="daw-chip">○ Not Rendered</span>'
-            : isStale
-            ? '<span class="daw-chip daw-chip--warn" title="Scene code edited since segment was rendered">⚠ Modified</span>'
-            : '<span class="daw-chip daw-chip--ok" title="Up to date on disk">✓ Rendered</span>';
+        const badgeHtml = statusBadge(c, hasOnDisk, pct);
 
         const diskSizeText = hasOnDisk
           ? `<span class="nle-disk-size" title="${c.segFile ?? 'Segment on disk'}">${((c.sizeBytes ?? 0) / (1024 * 1024)).toFixed(1)} MB</span>`
@@ -744,7 +772,7 @@ export class RenderDialog {
                 <div class="ds-progress-fill ${isDone ? 'nle-fill-done' : ''}" id="fill-clip-${c.id}" style="width:${pct}%"></div>
               </div>
             </td>
-            <td class="nle-col-status" id="badge-clip-${c.id}">${statusBadge}</td>
+            <td class="nle-col-status" id="badge-clip-${c.id}">${badgeHtml}</td>
             <td class="nle-col-actions" style="text-align:right">
               <button class="win-button ds-btn-xs" data-render-clip="${c.id}" title="Render only ${c.id}">Render</button>
               ${deleteBtn}
@@ -774,7 +802,7 @@ export class RenderDialog {
 
     const summaryEl = this.overlayEl.querySelector('#render-scenes-summary');
     if (summaryEl) {
-      summaryEl.textContent = `${renderedCount} / ${clips.length} rendered${staleCount > 0 ? ` · ${staleCount} modified` : ''}`;
+      summaryEl.textContent = `${renderedCount} / ${clips.length} rendered${staleCount > 0 ? ` · ${staleCount} modified or unknown` : ''}`;
     }
   }
 
@@ -834,7 +862,9 @@ export class RenderDialog {
   }
 
   private async startRender(explicitClips?: string[]) {
-    if (this.pipelineSelect.value === 'webcodecs' && typeof VideoEncoder !== 'undefined' && this.opts.engine && this.opts.canvas) {
+    // (the engine and canvas can arrive after the dialog: the pipeline of the run decides the scales again)
+    this.syncScaleOptions();
+    if (this.canWebCodecs()) {
       await this.startWebCodecsRender(explicitClips);
     } else {
       await this.startBackendRender(explicitClips);
@@ -882,7 +912,7 @@ export class RenderDialog {
 
       for (const [f0, f1] of spans) {
         if (this.cancelRequested) break;
-        const span = await WebCodecsUpload.start(this.opts.projectId, fps, f0 / fps, f1 / fps, scale);
+        const span = await WebCodecsUpload.start(this.opts.projectId, rationalRate(fps), f0, f1, scale);
         upload = span;
         const spanEncoder = new VideoEncoder({
           output: (chunk) => span.push(chunk),
@@ -1054,6 +1084,10 @@ export class RenderDialog {
   }
 
   private async startBackendRender(explicitClips?: string[]) {
+    if (!PIPELINE_SCALES.ffmpeg.includes(this.scaleSelect.value)) {
+      this.showNothingToRender(`The Master Pipeline renders whole scales only (1×, 2×), not ${this.scaleSelect.value}×.`);
+      return;
+    }
     const targets = this.resolveTargets(explicitClips);
     if (targets.kind === 'none') {
       this.showNothingToRender(targets.reason ?? 'Nothing to render.');
@@ -1076,6 +1110,10 @@ export class RenderDialog {
   }
 
   private async startEncode() {
+    if (!PIPELINE_SCALES.ffmpeg.includes(this.scaleSelect.value)) {
+      this.showNothingToRender(`The final MP4 is rendered at a whole scale only (1×, 2×), not ${this.scaleSelect.value}×.`);
+      return;
+    }
     this.beginRun('encode');
     this.overallText.textContent = 'Joining rendered segments and encoding final MP4 with audio...';
     try {

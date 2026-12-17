@@ -129,3 +129,72 @@ describe('encodeVideo replaces the MP4 only after a good encode (R1)', () => {
     expect(existsSync(master)).toBe(true);
   });
 });
+
+describe('a segment is reused only when the inputs that made it are the inputs of the job (R4)', () => {
+  const SEG = '000001-000004';
+  const record = (o: Record<string, unknown> = {}) => ({ f0: 1, f1: 4, clip: 'intro', fps: 30, scale: 1, samples: 1, shutter: 0.5, codec: 'ffv1', signature: 'sig-a', ...o });
+  /** A job folder with a manifest (with or without records), a segment and, unless `rec` is null, its record. */
+  function seed(name: string, manifest: RenderManifest, rec: Record<string, unknown> | null) {
+    const dir = path.join(root, name), frames = path.join(dir, 'frames');
+    mkdirSync(frames, { recursive: true });
+    writeFileSync(path.join(dir, 'render.json'), JSON.stringify(manifest, null, 2) + '\n');
+    segment(path.join(frames, `${SEG}.mkv`), 3);
+    if (rec) writeFileSync(path.join(frames, `${SEG}.json`), JSON.stringify(rec) + '\n');
+    const files = () => readdirSync(frames).sort().map((f) => `${f}:${hash(path.join(frames, f))}`).concat(hash(path.join(dir, 'render.json')));
+    return { dir, frames, files, before: files() };
+  }
+  const job = (dir: string, frames: string, o: Record<string, unknown> = {}) => ({
+    project: 'song', dir, name: 'mini', framesDir: frames, fps: 30, scale: 1, samples: 1, shutter: 0.5, from: 1 / 30, to: 4 / 30,
+    clips: [{ id: 'intro', start: 0 }], mode: 'resume' as const, workers: 1, chunk: 8, memGb: 0.1,
+    // no dev server answers here: a render that must rebuild fails at its start and changes nothing
+    url: 'http://127.0.0.1:1', ...o,
+  });
+  const recorded = { ...mini, records: true };
+
+  test('a legacy job (no records) resumed at other samples rebuilds, and the failed start keeps every file', async () => {
+    const { dir, frames, files, before } = seed('legacy-samples', mini, null);
+    await expect(renderFrames(job(dir, frames, { samples: 12 }))).rejects.toThrow(/no dev server/);
+    expect(files()).toEqual(before);
+  });
+
+  test('a matching record (and signature) is reused: nothing renders', async () => {
+    const { dir, frames } = seed('match', recorded, record());
+    const r = await renderFrames(job(dir, frames, { signatures: () => ['sig-a'] }));
+    expect(r.page).toBeNull();
+    expect(r.manifest.records).toBe(true);
+  });
+
+  test('a record of other samples, another shutter or another segment codec rebuilds', async () => {
+    for (const [name, rec] of [['samples', { samples: 4 }], ['shutter', { shutter: 0.25 }], ['codec', { codec: 'x264' }]] as const) {
+      const { dir, frames, files, before } = seed(`mismatch-${name}`, recorded, record(rec));
+      await expect(renderFrames(job(dir, frames))).rejects.toThrow(/no dev server/);
+      expect(files()).toEqual(before);
+    }
+  });
+
+  test('another signature, or no signature (an unknown scene), rebuilds', async () => {
+    for (const sig of ['sig-b', null]) {
+      const { dir, frames } = seed(`signature-${sig}`, recorded, record());
+      await expect(renderFrames(job(dir, frames, { signatures: () => [sig] }))).rejects.toThrow(/no dev server/);
+    }
+  });
+
+  test('a segment without its record in a job with records is not complete: resume rebuilds it, the encode refuses it', async () => {
+    const { dir, frames } = seed('no-record', recorded, null);
+    await expect(renderFrames(job(dir, frames))).rejects.toThrow(/no dev server/);
+    const mix = path.join(root, 'mix.wav');
+    expect(() => encodeVideo(dir, frames, { mix, encoder: 'x264', quality: '30', preset: 'ultrafast', x264: '' })).toThrow(/not complete/);
+  });
+
+  test('a change of the encode quality alone keeps the lossless segments: two encodes, then a resume renders nothing', async () => {
+    const { dir, frames, files, before } = seed('quality', recorded, record());
+    const mix = path.join(root, 'mix.wav');
+    const enc = (quality: string) => encodeVideo(dir, frames, { mix, encoder: 'x264', quality, preset: 'ultrafast', x264: '' });
+    expect(frameCount(enc('30').out)).toBe(3);
+    expect(frameCount(enc('18').out)).toBe(3);
+    const segs = () => files().filter((f) => f.startsWith(SEG));
+    expect(segs()).toEqual(before.filter((f) => f.startsWith(SEG)));
+    expect((await renderFrames(job(dir, frames, { signatures: () => ['sig-a'] }))).page).toBeNull();
+    expect(segs()).toEqual(before.filter((f) => f.startsWith(SEG)));
+  });
+});
