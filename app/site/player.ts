@@ -418,7 +418,7 @@ async function main() {
     .catch(() => {});
   /** The line at `now`, each token marked as to come, sung now or sung. Builds the line's markup only when the line changes. */
   const drawSubs = (now: number) => {
-    const line = subOn && subTrack ? lineAt(subTrack, now) : null;
+    const line = subOn && subTrack ? lineAt(subTrack, now, tracks) : null;
     if (line !== subLine) {
       subLine = line;
       subsEl.hidden = !line;

@@ -77,7 +77,7 @@ A calibrated syllable with text in parentheses, for example `(o)`, exists only t
 | `beat 250` | Beat 250 (0-based, as `beat:250`). |
 | `f5665`, `frame 5665` | A frame. |
 | `94.4`, `94.4s`, `1:34.4` | A time. |
-| `line 38`, `syl 38.5` | A calibrated line, or its syllable 5. Both 0-based. |
+| `line 38`, `syl 38.5` | A calibrated line, or its syllable 5. Both 0-based. The answer gives this line and this syllable, also when the line before it still sounds. A bare time gives the first line that sounds at that time. |
 | `@marker`, `clip:id.start`, `section:Chorus`, `lyric:text`, `bar:12+2b` | Any time expression. |
 | `a..b` | A range: `bar 111..115`, `f100..f400`, `1:00..1:10`. A bare number on the right takes the unit of the left side. It ends where `b` starts. |
 | any other text | A search in the romaji, the Japanese, the English, the sections, the markers and the clips. `text#2` picks the hit with index 2. |

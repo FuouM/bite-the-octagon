@@ -22,7 +22,7 @@ import { renderName } from '@pve/core';
 import { runPerf } from './perf';
 import { formatLive, liveAngle, runLive } from './live';
 import { encodeVideo, parseSamples, renderFrames, renderRecord, sheet, stills, type SegmentCodec, type SheetTile } from './render';
-import { camStep, cropStrip, frameState, framesAt, judgeSyllable, jumps, JUMP_FLOOR, mainCamera, marksAt, nameMatcher, sungSyllables, union, type LyricCheck, type Rect } from './probe';
+import { camStep, cropStrip, frameState, framesAt, judgeSyllable, jumps, JUMP_FLOOR, mainCamera, lyricTargets, marksAt, nameMatcher, union, type LyricCheck, type Rect } from './probe';
 import { audioLanes, audioSummary, candidates, drawGraph, selectTracks, summarize, type FeatureData, type Track } from './motion';
 import type { CamRecord } from '@pve/engine/marks';
 import { newScene } from './scene';
@@ -882,9 +882,13 @@ const COMMANDS: Record<string, Command> = {
       if (a.values.lyrics) {
         const unknown = a.positionals.filter((id) => !clips.some((c) => c.id === id));
         if (unknown.length) throw new UsageError(`no clip ${unknown.join(', ')}. Clips: ${clips.map((c) => c.id).join(', ')}`);
+        let ghost = 0, noFrame = 0;
         const items = a.positionals.flatMap((id) => {
           const c = clips.find((x) => x.id === id)!;
-          return sungSyllables(p, c.start, c.end).map((s) => ({ ...s, clip: id }));
+          const got = lyricTargets(p, c.start, c.end);
+          ghost += got.ghost;
+          noFrame += got.noFrame;
+          return got.sung.map((s) => ({ ...s, clip: id }));
         });
         const ms = await withPage(servedId(p), { scale: o.scale, only: a.positionals.join(','), warm: true }, (page) => marksAt(page, items.map((s) => s.t), o));
         const checks: LyricCheck[] = items.map((s, i) => ({ t: s.t, clip: s.clip, syl: s.syl, word: s.word, state: judgeSyllable(ms[i]!, s.syl, s.word) }));
@@ -892,7 +896,8 @@ const COMMANDS: Record<string, Command> = {
         if (a.values.json) print(checks);
         else {
           if (bad.length) console.log(table(bad.map((c) => [fmtTime(c.t), c.clip, fmtBarBeat(p.timing, c.t), c.syl, c.word, c.state]), ['time', 'clip', 'bar', 'syl', 'word', 'state']));
-          console.log(`${bad.length ? 'FAIL' : 'ok'}  ${checks.length - bad.length}/${checks.length} sung syllables marked on screen`);
+          const skipped = [ghost ? `${ghost} sync-only` : '', noFrame ? `${noFrame} with no frame in the clip` : ''].filter(Boolean);
+          console.log(`${bad.length ? 'FAIL' : 'ok'}  ${checks.length - bad.length}/${checks.length} sung syllables marked on screen${skipped.length ? ` (not checked: ${skipped.join(', ')})` : ''}`);
         }
         return bad.length ? EXIT.error : EXIT.ok;
       }

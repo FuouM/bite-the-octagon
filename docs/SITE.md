@@ -66,7 +66,7 @@ Cost: each blurred frame draws once per sub-frame. In a transition of god_ish on
 | No lyric map (`breaked_neuro`) | English: the words. |
 | Lyric map (`god_ish`, `sardine`, `user_input/lyrics.map.json`) | English: the phrases of the map. Romaji: the words. Japanese: the glyph units of the map. |
 
-The line shows 0.25 s before its first token and 0.7 s after its last. A token that is sung now is yellow, a token that was sung is white, and a token to come is dim. English phrases are in reading order, so their highlight can jump in a line. The choice (on or off, and the language of each video) stays in the browser.
+The line shows 0.25 s before its first token and 0.7 s after its last. The 0.7 s stop 0.25 s before the next line starts. A line that is sung stays on the screen until its last token ends, so the next line can show late. The player and `pve subs` use the same display times (`showGroups` in `app/src/subtitles.ts`). A token that is sung now is yellow, a token that was sung is white, and a token to come is dim. English phrases are in reading order, so their highlight can jump in a line. The choice (on or off, and the language of each video) stays in the browser.
 
 ### A project's own look
 
