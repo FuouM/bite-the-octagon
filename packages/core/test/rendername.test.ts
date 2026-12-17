@@ -1,6 +1,6 @@
 // The destination of a render output (rendername.ts): a preview never gets the path of a master.
 import { describe, expect, test } from 'bun:test';
-import { isMasterName, isMasterScale, renderOutput, tempOutput } from '../src/rendername';
+import { isMasterName, isMasterScale, newRunId, renderOutput, tempOutput } from '../src/rendername';
 
 const base = { project: 'song', f0: 0, f1: 60, frames: 60 };
 
@@ -54,4 +54,14 @@ test('tempOutput keeps the folder and the extension', () => {
 test('master scales and names', () => {
   expect([0.5, 1, 1.5, 2, 3].map(isMasterScale)).toEqual([false, true, false, true, true]);
   expect(['full', '4k', '3240p', 'preview-1920x1080-0-30', '0_1', 'fullx'].map(isMasterName)).toEqual([true, true, true, false, false, false]);
+});
+
+describe('newRunId', () => {
+  test('a run id is safe in a file name, and two ids are different', () => {
+    const a = newRunId();
+    const b = newRunId();
+    expect(a).toMatch(/^[a-z0-9]+-[0-9a-f]{8}$/);
+    expect(a).not.toBe(b);
+    expect(() => renderOutput({ ...base, purpose: 'preview', scale: 1, runId: a })).not.toThrow();
+  });
 });
