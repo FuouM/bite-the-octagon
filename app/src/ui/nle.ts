@@ -16,6 +16,8 @@ import { RenderDialog } from './render-dialog';
 import { Metronome } from './metronome';
 import { PerfGraph } from './perf-graph';
 import { NleFullscreenControls } from './fs-controls';
+import { StudioLoop } from './loop';
+import { barBeatAt, projectFps, stepFrames } from './timecode';
 export class NleStudio {
   private audio: StudioAudioEngine;
   private transport: NleTransport;
@@ -31,7 +33,7 @@ export class NleStudio {
   private perfGraph: PerfGraph;
   private lastTickT = 0;
   private playing = false;
-  private loop: [number, number] | null = null;
+  private loop: StudioLoop;
   private lastAudioT = 0;
   private lastPerf = 0;
   private frames = 0;
@@ -57,8 +59,7 @@ export class NleStudio {
     audio: StudioAudioEngine,
   ) {
     this.t = initialT ?? 0;
-    const v = project.video;
-    this.videoFps = (v && typeof v === 'object' && 'fps' in v && typeof v.fps === 'number') ? v.fps : 30;
+    this.videoFps = projectFps(project.video);
     const savedFollow = localStorage.getItem(NleStudio.STORAGE_FOLLOW);
     this.follow = savedFollow !== null ? savedFollow === 'true' : true;
     const savedSpeed = localStorage.getItem(NleStudio.STORAGE_SPEED);
@@ -84,7 +85,7 @@ export class NleStudio {
     const transportContainer = document.getElementById('transport-container')!;
     this.transport = new NleTransport(transportContainer, {
       onTogglePlay: () => this.toggle(),
-      onStep: (frames) => this.seek(this.t + frames / 30),
+      onStep: (frames) => this.seek(stepFrames(this.t, this.videoFps, frames)),
       onSeekStart: () => this.seek(0),
       onToggleLoop: () => this.toggleLoop(),
       onToggleFollow: () => this.toggleFollow(),
@@ -95,6 +96,7 @@ export class NleStudio {
       onRender: () => this.renderDialog.open(),
       onToggleFullscreen: () => this.toggleFullscreen(),
     }, this.volume);
+    this.transport.setFrameRate(this.videoFps);
 
     // Mount Fullscreen Bottom Hover Player Controls
     const canvasFrame = document.getElementById('canvas-frame')!;
@@ -128,22 +130,24 @@ export class NleStudio {
       {
         onSeek: (targetT) => this.seek(targetT),
         onClipSelect: (clip, engageLoop) => {
-          this.seek(clip.start);
-          if (engageLoop) {
-            this.loop = [clip.start, clip.end];
-            this.timeline.setLoop(this.loop);
-            this.transport.update({ loop: true });
-          }
+          if (engageLoop) this.loop.loopClip(clip);
+          else this.seek(clip.start);
         },
         onClipDoubleClick: (clip) => {
-          this.loop = [clip.start, clip.end];
-          this.timeline.setLoop(this.loop);
-          this.transport.update({ loop: true });
-          this.seek(clip.start);
+          this.loop.loopClip(clip);
           if (!this.playing) this.toggle();
         },
       },
     );
+    this.loop = new StudioLoop({
+      audio: this.audio,
+      timeline: this.timeline,
+      controls: (on) => {
+        this.transport.update({ loop: on });
+        this.fsControls.setLoop(on);
+      },
+      seek: (t) => this.seek(t),
+    });
     this.timeline.setFollow(this.follow);
     this.transport.update({ follow: this.follow });
     document.getElementById('menu-follow')?.setAttribute('aria-pressed', String(this.follow));
@@ -157,19 +161,8 @@ export class NleStudio {
     this.notesEditor = new NotesEditor(project.id, {
       getTime: () => this.t,
       getClip: () => this.timelineEntries.find((c) => this.t >= c.start && this.t < c.end)?.id ?? '',
-      getBarBeat: () => {
-        const timing = this.project.timing;
-        if (!timing || !timing.downbeats || timing.downbeats.length === 0) return { bar: 1, beat: 1 };
-        let barIdx = 0;
-        for (let i = 0; i < timing.downbeats.length; i++) {
-          if (timing.downbeats[i]! <= this.t) barIdx = i;
-          else break;
-        }
-        const db = timing.downbeats[barIdx]!;
-        const nextDb = timing.downbeats[barIdx + 1] ?? db + (timing.downbeats[1] ? timing.downbeats[1] - timing.downbeats[0]! : 1.2);
-        const beatProg = ((this.t - db) / (nextDb - db)) * 4;
-        return { bar: barIdx, beat: beatProg };
-      },
+      getFps: () => this.videoFps,
+      getBarBeat: () => barBeatAt(this.engine.audio, this.t),
       pause: () => {
         if (this.playing) this.toggle();
       },
@@ -177,7 +170,7 @@ export class NleStudio {
     this.chat = new ChatPanel(project.id);
     this.renderDialog = new RenderDialog({
       projectId: project.id,
-      getLoopRange: () => this.loop,
+      getLoopRange: () => this.loop.range,
       getCurrentClip: () => this.timelineEntries.find((c) => !c.over && this.t >= c.start && this.t < c.end)?.id ?? '',
       onProgressUpdate: (progressMap) => {
         this.timeline.updateData({ renderProgress: progressMap });
@@ -222,16 +215,7 @@ export class NleStudio {
   }
 
   private toggleLoop() {
-    if (this.loop) {
-      this.loop = null;
-    } else {
-      const activeClip = this.timelineEntries.find((c) => this.t >= c.start && this.t < c.end);
-      if (activeClip) this.loop = [activeClip.start, activeClip.end];
-    }
-    this.audio.setLoop(this.loop);
-    this.timeline.setLoop(this.loop);
-    this.transport.update({ loop: this.loop !== null });
-    this.fsControls.setLoop(this.loop !== null);
+    this.loop.toggle(this.t, this.timelineEntries);
   }
 
   private toggleFollow() {
@@ -306,8 +290,7 @@ export class NleStudio {
       time: this.t,
       duration: this.engine.duration,
       bpm: this.project.timing?.bpm ?? 200,
-      bar: this.engine.audio.barAt(this.t),
-      beat: this.engine.audio.beatAt(this.t),
+      barBeat: barBeatAt(this.engine.audio, this.t),
       fps: this.fps,
       playing: this.playing,
       speed: this.speed,
@@ -318,7 +301,7 @@ export class NleStudio {
       time: this.t,
       duration: this.engine.duration,
       playing: this.playing,
-      loop: this.loop !== null,
+      loop: this.loop.range !== null,
       sectionName,
       fps: this.fps,
       renderMs: this.renderMsAvg,
@@ -385,10 +368,10 @@ export class NleStudio {
         this.seek(this.t - (ev.shiftKey ? 5 : 1));
       } else if (ev.key === '.') {
         ev.preventDefault();
-        this.seek((Math.round(this.t * this.videoFps) + 1) / this.videoFps);
+        this.seek(stepFrames(this.t, this.videoFps, 1));
       } else if (ev.key === ',') {
         ev.preventDefault();
-        this.seek((Math.round(this.t * this.videoFps) - 1) / this.videoFps);
+        this.seek(stepFrames(this.t, this.videoFps, -1));
       } else if (ev.key === 'l' || ev.key === 'L') {
         ev.preventDefault();
         this.toggleLoop();
@@ -486,7 +469,7 @@ export class NleStudio {
       this.playing = this.audio.playing;
       if (this.playing) {
         this.t = this.audio.currentTime;
-        if (!this.loop && this.t >= this.engine.duration) {
+        if (!this.loop.range && this.t >= this.engine.duration) {
           this.audio.pause();
           this.seek(0);
           this.playing = false;
