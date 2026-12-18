@@ -607,7 +607,7 @@ mark('word:break', x, y, width, height, [r, g, b])
 ```
 Use `pve probe` in the CLI to inspect these marks:
 - `pve probe <from..to> -t <name>` tracks an object bounding box and saves a crop strip.
-- `pve probe --lyrics <clip>` verifies that sung lyrics stay inside screen bounds.
+- `pve probe --lyrics <clip>` verifies that sung lyrics stay inside screen bounds. It does not check a sync-only (ghost) syllable such as `(o)`, because no scene draws it. It also does not check a syllable that starts after the last frame of the clip. The summary line counts the syllables that it did not check.
 
 Scenes can report a value that they compute with `metric()` from `@pve/engine/marks`:
 ```ts

@@ -43,14 +43,14 @@ function lineRec(v: View, li: number, o: AtOptions): Record<string, unknown> {
 }
 
 /**
- * The syllable that sounds at t in line `li`: the last one that started, or the first one before the line sings.
- * Undefined when the line has no syllables.
+ * The syllable that sounds at t in line `li` (or syllable `pick`): the last one that started, or the first one before
+ * the line sings. Undefined when the line has no syllables.
  */
-function sylRec(v: View, li: number, t: number): Record<string, unknown> | undefined {
+function sylRec(v: View, li: number, t: number, pick?: number): Record<string, unknown> | undefined {
   const cal = v.timing.lines[li]!;
   const flat = cal.words.flatMap((w) => w.syl.map((s) => ({ s, w: w.text })));
   if (!flat.length) return undefined;
-  let k = flat.findLastIndex((x) => x.s.start <= t + 1e-9);
+  let k = pick ?? flat.findLastIndex((x) => x.s.start <= t + 1e-9);
   const before = k < 0;
   if (before) k = 0;
   const { s, w } = flat[k]!;
@@ -141,6 +141,17 @@ export function coordinate(v: View, s: string): number | undefined {
   return undefined;
 }
 
+/**
+ * `line n` and `syl n.k` name one lyric. Where two lines overlap, the point of a time gives the first line that sounds.
+ * This gives the line and the syllable that the query names instead. Other queries get nothing here.
+ */
+function named(v: View, q: string, t: number, o: AtOptions): Record<string, unknown> {
+  const m = q.match(/^line\s*[: ]?\s*(\d+)$/i) ?? q.match(/^syl\s+(\d+)\.(\d+)$/i);
+  if (!m) return {};
+  const li = Number(m[1]);
+  return { line: lineRec(v, li, o), syl: sylRec(v, li, t, m[2] === undefined ? undefined : Number(m[2])), gap: undefined };
+}
+
 /** Records for one query: a coordinate, a range `a..b` of coordinates, or text to look for. */
 export function at(v: View, query: string, o: AtOptions): Record<string, unknown>[] {
   const q = query.trim();
@@ -156,7 +167,7 @@ export function at(v: View, query: string, o: AtOptions): Record<string, unknown
     return [{ q, ...rangeAt(v, a, b, o) }];
   }
   const t = coordinate(v, q);
-  if (t !== undefined) return [{ q, ...pointAt(v, t, o) }];
+  if (t !== undefined) return [{ q, ...pointAt(v, t, o), ...named(v, q, t, o) }];
 
   // text: lyric lines, words, syllables, Japanese, English, sections, markers, clips. A trailing #n picks one hit.
   const pick = q.match(/^(.*\S)\s*#(\d+)$/);

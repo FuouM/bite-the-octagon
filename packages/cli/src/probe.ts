@@ -8,7 +8,8 @@ import path from 'node:path';
 import type { Page } from 'playwright-core';
 import type { CamRecord, Mark, Metric } from '@pve/engine/marks';
 import { deadline, FRAME_MS, type PveWindow } from './browser';
-import type { Project } from './project';
+import { isGhostSyllable } from '@pve/core';
+import type { View } from './project';
 import type { StillOptions } from './render';
 
 export type Rect = [number, number, number, number];
@@ -106,16 +107,49 @@ export interface LyricCheck {
   state: 'shown' | 'cut' | 'off' | 'missing';
 }
 
-/** The sung syllables inside [from, to): the time each is checked at, its text and its word. */
-export function sungSyllables(p: Project, from: number, to: number): { t: number; syl: string; word: string }[] {
-  const out: { t: number; syl: string; word: string }[] = [];
+/** The syllables of a lyric check: the ones to look for on screen, and the counts of the ones that are not looked for. */
+export interface LyricTargets {
+  /** The time each sung syllable is checked at, its text and its word. */
+  sung: { t: number; syl: string; word: string }[];
+  /** Sync-only (ghost) syllables such as `(o)`: they are for the timing and are never drawn. */
+  ghost: number;
+  /** Syllables that start so near the end of the range that no frame of the range shows them. */
+  noFrame: number;
+}
+
+/**
+ * The syllables that start inside [from, to). A syllable is checked a little after its start, inside the syllable and
+ * inside the range. When that time is not before `to`, the check takes the last frame of the range at or after the start.
+ * When there is no such frame, the syllable is counted in `noFrame` and not checked.
+ */
+export function lyricTargets(p: Pick<View, 'timing' | 'resolved'>, from: number, to: number): LyricTargets {
+  const out: LyricTargets = { sung: [], ghost: 0, noFrame: 0 };
+  const fps = p.resolved.fps;
   for (const w of p.timing.words) {
     for (const s of w.syl) {
       if (s.start < from || s.start >= to) continue;
-      out.push({ t: Math.min(s.start + 0.08, (s.start + s.end) / 2, to - 1e-3), syl: s.text, word: w.text });
+      if (isGhostSyllable(s.text)) {
+        out.ghost++;
+        continue;
+      }
+      let t = Math.min(s.start + 0.08, (s.start + s.end) / 2);
+      if (!(t < to)) {
+        const f = Math.ceil(to * fps - 1e-6) - 1;
+        if (f / fps < s.start - 1e-6) {
+          out.noFrame++;
+          continue;
+        }
+        t = Math.max(s.start, f / fps);
+      }
+      out.sung.push({ t, syl: s.text, word: w.text });
     }
   }
   return out;
+}
+
+/** The sung syllables inside [from, to) that a lyric check looks for: the time each is checked at, its text and its word. */
+export function sungSyllables(p: Pick<View, 'timing' | 'resolved'>, from: number, to: number): { t: number; syl: string; word: string }[] {
+  return lyricTargets(p, from, to).sung;
 }
 
 /** Judge one syllable against a frame's marks: shown if a mark of it (or its word) is inside the frame. */
