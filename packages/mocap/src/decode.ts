@@ -41,28 +41,33 @@ export async function* decodeFrames(file: string, info: VideoInfo, from: number,
     wake.fn?.();
   })();
   let buf = new Uint8Array(size), got = 0, k = 0;
-  for await (const c of p.stdout) {
-    let off = 0;
-    while (off < c.length) {
-      const n = Math.min(size - got, c.length - off);
-      buf.set(c.subarray(off, off + n), got);
-      got += n;
-      off += n;
-      if (got === size) {
-        // the time of frame k: showinfo prints it before ffmpeg writes the frame, but the pipes are read apart
-        while (times.length <= k) {
-          const next = Promise.withResolvers<false>();
-          wake.fn = () => next.resolve(false);
-          const done = await Promise.race([errDone.then(() => true), next.promise]);
-          wake.fn = null;
-          if (done && times.length <= k) throw new Error(`ffmpeg gave frame ${k} without its time`);
+  // a reader that stops early (a break, a return) ends ffmpeg
+  try {
+    for await (const c of p.stdout) {
+      let off = 0;
+      while (off < c.length) {
+        const n = Math.min(size - got, c.length - off);
+        buf.set(c.subarray(off, off + n), got);
+        got += n;
+        off += n;
+        if (got === size) {
+          // the time of frame k: showinfo prints it before ffmpeg writes the frame, but the pipes are read apart
+          while (times.length <= k) {
+            const next = Promise.withResolvers<false>();
+            wake.fn = () => next.resolve(false);
+            const done = await Promise.race([errDone.then(() => true), next.promise]);
+            wake.fn = null;
+            if (done && times.length <= k) throw new Error(`ffmpeg gave frame ${k} without its time`);
+          }
+          yield { rgb: buf, w: info.w, h: info.h, t: times[k]! };
+          k++;
+          buf = new Uint8Array(size);
+          got = 0;
         }
-        yield { rgb: buf, w: info.w, h: info.h, t: times[k]! };
-        k++;
-        buf = new Uint8Array(size);
-        got = 0;
       }
     }
+  } finally {
+    if (p.exitCode === null) p.kill();
   }
   await errDone;
   const code = await p.exited;

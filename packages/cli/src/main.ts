@@ -56,7 +56,7 @@ import { verifyExport } from './verify-export';
 import type { Subtitles } from '../../../app/src/subtitles';
 import { formatDiff, formatIssues, parseSet, parseSpec, parseSweep, rigCaptured, rigCheck, rigCost, rigFilm, rigList, rigMatrix, rigNumbers, rigRegress, rigTiles, specLabel } from './rig';
 import type { RigApi, RigDebug, RigSpec, RigTile, RigValue } from '@pve/engine/rig';
-import { bakeRecord, BODY_MODEL, DETECTOR, FACE_MODEL, MOCAP_RIGS, POSE_MODEL, footagePng, readTrack, trackBake, trackCheck, trackSheet, type SheetItem } from './track';
+import { bakeRecord, BODY_MODEL, DETECTOR, FACE_MODEL, MOCAP_RIGS, POSE_MODEL, footagePng, readTrack, trackBake, trackCheck, trackPeople, trackSheet, type SheetItem } from './track';
 import { fetchModel, MODELS, MODELS_DIR } from '@pve/mocap/models';
 import type { Page } from 'playwright-core';
 
@@ -540,8 +540,8 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   track: {
-    args: '<footage-id> --name <name> | sheet <name> <times...> | check <name>',
-    summary: 'motion capture from footage (docs/ENGINE.md "Tracks"). <footage-id>: bake the footage asset into the track <name>: decode (ffmpeg), find and follow one person (YOLOX), 133 whole-body points (RTMW) on the GPU (DirectML), fill gaps, smooth, foot contacts, the face, and the pose of each rig (teto, mannequin). Writes video/assets/track/<name>.json and the channels video/assets/<name>.*.f32/f64/u8, registered as derived assets of the footage. Stop the render server first (the models need the GPU memory); run long clips as a job. sheet: the footage frame with its points next to the video frame at each song time. check: gaps, low-score ranges, front-back flips, contacts',
+    args: '<footage-id> --name <name> | people <footage-id> [--at s] | sheet <name> <times...> | check <name>',
+    summary: 'motion capture from footage (docs/ENGINE.md "Tracks"). <footage-id>: bake the footage asset into the track <name>: decode (ffmpeg), find and follow one person (YOLOX), 133 whole-body points (RTMW) on the GPU (DirectML), fill gaps, smooth, foot contacts, the face, and the pose of each rig (teto, mannequin). Writes video/assets/track/<name>.json and the channels video/assets/<name>.*.f32/f64/u8, registered as derived assets of the footage. Stop the render server first (the models need the GPU memory); run long clips as a job. people: the people of a frame, numbered as --person counts them. sheet: the footage frame with its points next to the video frame at each song time. check: gaps, low-score ranges, front-back flips, contacts',
     options: {
       ...PROJECT_OPT, ...JSON_OPT, ...SAMPLE_OPT,
       name: sOpt('the name of the track (its header asset id)'),
@@ -563,6 +563,7 @@ const COMMANDS: Record<string, Command> = {
       cols: sOpt('sheet: tiles a row (default 2)'),
       crop: sOpt('sheet: x,y,w,h of the video frame in 1920x1080 px (default the whole frame)'),
       step: sOpt('sheet: seconds between the times of a range (default 0.5)'),
+      at: sOpt('people: the footage second of the frame (default 0; give --from of the bake: --person counts there)'),
     },
     async run(a) {
       const [sub, ...rest] = a.positionals;
@@ -578,6 +579,15 @@ const COMMANDS: Record<string, Command> = {
         for (const [k, v] of Object.entries(r.low)) console.log(`low ${k}: ${v.length} range${v.length === 1 ? '' : 's'}, ${v.reduce((s, x) => s + x.to - x.from, 0).toFixed(2)} s: ${v.slice(0, 8).map(span).join(' ')}${v.length > 8 ? ' ...' : ''}`);
         console.log(`flips (shoulders swap sides): ${r.flips.length ? r.flips.map((f) => f.t.toFixed(2)).join(' ') : 'none'}`);
         console.log(`planted: right ${(r.planted[0] * 100).toFixed(0)} %, left ${(r.planted[1] * 100).toFixed(0)} % of the frames`);
+        return EXIT.ok;
+      }
+      if (sub === 'people') {
+        if (rest.length !== 1) throw new UsageError('track people takes <footage-id>');
+        const ref = findProject(projectOf(a));
+        const r = await trackPeople(ref, rest[0]!, num(a, 'at', 0));
+        if (a.values.json) { print(r); return EXIT.ok; }
+        console.log(`footage ${r.t.toFixed(2)} s, ${r.size[0]}x${r.size[1]}: ${r.boxes.length} people, left to right (--person n):`);
+        r.boxes.forEach((b, i) => console.log(`  ${i + 1}  box ${b.slice(0, 4).map((v) => v.toFixed(0)).join(',')}  score ${b[4].toFixed(2)}  ${((b[2] - b[0]) * (b[3] - b[1]) / (r.size[0] * r.size[1]) * 100).toFixed(1)} % of the frame`));
         return EXIT.ok;
       }
       if (sub === 'sheet') {
@@ -619,7 +629,7 @@ const COMMANDS: Record<string, Command> = {
         rigs: str(a, 'rigs', Object.keys(MOCAP_RIGS).join(',')).split(',').map((s) => s.trim()).filter(Boolean),
         command: ['pve', 'track', ...process.argv.slice(3)],
         onProgress: (q) => {
-          if (progress) process.stdout.write(`\nPROGRESS: ${JSON.stringify(q)}\n`);
+          if (progress) process.stdout.write(`\nPROGRESS: ${JSON.stringify({ ...q, done: q.frame, line: `footage ${q.t.toFixed(2)} s, ${q.fps.toFixed(1)} frames a second` })}\n`);
           else if (q.frame % 150 === 0) console.log(`frame ${q.frame}  footage ${q.t.toFixed(2)} s  ${q.fps.toFixed(1)} fps`);
         },
       });

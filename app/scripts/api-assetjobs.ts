@@ -5,6 +5,8 @@
 //   POST /api/project/<id>/assets/jobs/rebake     { id: string }: pve assets rebake
 //   POST /api/project/<id>/assets/jobs/relink     { search: string[] }: pve assets relink --search
 //   POST /api/project/<id>/assets/jobs/intra      { ids: string[] }: pve assets intra (the intra pack of footage)
+//   POST /api/project/<id>/assets/jobs/track      { id, name, from?, to?, person?, offset?, body?, face?, rigs? }: pve track
+//   GET  /api/project/<id>/assets/people?asset=<footage>&at=<s>  pve track people: the people of a frame, left to right
 //   POST /api/project/<id>/assets/jobs/cancel     stops the job that runs and drops the jobs that wait
 // A job spawns the CLI with --progress-json (as the render route does) and sends each PROGRESS line to the page as
 // the event `pve:asset-job`. One job runs at a time, the others wait in line. No job starts while a render runs
@@ -24,7 +26,8 @@ import { renderGate } from './api-render';
 export const linkedUrl = (id: string, asset: string) => `/api/project/${encodeURIComponent(id)}/assets/linked/${encodeURIComponent(asset)}`;
 
 const LINKED_ROUTE = /^\/api\/project\/([^/?#]*)\/assets\/linked\/([^/?#]+)(?:[?#].*)?$/;
-const JOBS_ROUTE = /^\/api\/project(?:\/([^/?#]*))?\/assets\/jobs(?:\/(cache|rebake|relink|intra|cancel))?(?:[?#].*)?$/;
+const JOBS_ROUTE = /^\/api\/project(?:\/([^/?#]*))?\/assets\/jobs(?:\/(cache|rebake|relink|intra|track|cancel))?(?:[?#].*)?$/;
+const PEOPLE_ROUTE = /^\/api\/project\/([^/?#]*)\/assets\/people(?:\?(.*))?$/;
 
 const MIME: Record<string, string> = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
@@ -32,7 +35,26 @@ const MIME: Record<string, string> = {
   '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.opus': 'audio/ogg',
 };
 
-export type AssetJobKind = 'cache' | 'rebake' | 'relink' | 'intra';
+export type AssetJobKind = 'cache' | 'rebake' | 'relink' | 'intra' | 'track';
+
+/** The data of a job. `track`: the footage `id`, the track `name` and the options of `pve track`. */
+export interface AssetJobData {
+  ids?: string[];
+  prune?: boolean;
+  id?: string;
+  search?: string[];
+  name?: string;
+  from?: number;
+  to?: number;
+  person?: 'largest' | number;
+  offset?: number;
+  body?: string;
+  face?: string;
+  rigs?: string[];
+}
+
+/** A track name and a model or rig id: lower-case letters, digits and dashes (it goes on a command line). */
+const TRACK_ID = /^[a-z0-9][a-z0-9.-]*$/;
 
 interface AssetJob {
   project: string;
@@ -54,14 +76,42 @@ export interface AssetJobsDeps {
 
 export interface AssetJobsHandler extends ApiHandler {
   /** Puts a job in line. Returns an error text when the data is not valid. */
-  start(project: string, kind: AssetJobKind, data: { ids?: string[]; prune?: boolean; id?: string; search?: string[] }): string | undefined;
+  start(project: string, kind: AssetJobKind, data: AssetJobData): string | undefined;
 }
 
-/** The arguments of `pve assets <kind>` for the data of a POST, or an error text. */
-function jobArgs(project: string, kind: AssetJobKind, data: { ids?: string[]; prune?: boolean; id?: string; search?: string[] }): string[] | string {
+/** The arguments of the CLI (`pve assets <kind>`, `pve track`) for the data of a POST, or an error text. */
+function jobArgs(project: string, kind: AssetJobKind, data: AssetJobData): string[] | string {
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.trim()) : []);
   const base = ['assets', kind, '-p', project, '--progress-json'];
   switch (kind) {
+    case 'track': {
+      if (typeof data.id !== 'string' || !TRACK_ID.test(data.id)) return 'track needs { id }: a footage asset id';
+      if (typeof data.name !== 'string' || !TRACK_ID.test(data.name)) return 'track needs { name }: lower-case letters, digits and dashes';
+      // a bake of the studio is no benchmark run: no record in bench/results.jsonl
+      const args = ['track', data.id, '-p', project, '--name', data.name, '--progress-json', '--no-record'];
+      for (const k of ['from', 'to', 'offset'] as const) {
+        const v = data[k];
+        if (v === undefined) continue;
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return `track: ${k} is a number of seconds, 0 or more`;
+        args.push(`--${k}`, String(v));
+      }
+      if (data.person !== undefined) {
+        if (data.person !== 'largest' && !(Number.isInteger(data.person) && data.person >= 1)) return 'track: person is largest or a whole number from 1';
+        args.push('--person', String(data.person));
+      }
+      for (const k of ['body', 'face'] as const) {
+        const v = data[k];
+        if (v === undefined) continue;
+        if (typeof v !== 'string' || !TRACK_ID.test(v)) return `track: ${k} is a model id`;
+        args.push(`--${k}`, v);
+      }
+      if (data.rigs !== undefined) {
+        const rigs = strings(data.rigs);
+        if (!rigs.length || rigs.some((r) => !TRACK_ID.test(r))) return 'track: rigs are rig names';
+        args.push('--rigs', rigs.join(','));
+      }
+      return args;
+    }
     case 'cache':
       return [...base, ...strings(data.ids), ...(data.prune === true ? ['--prune'] : [])];
     case 'rebake':
@@ -180,6 +230,23 @@ export function assetJobsApi(server: Pick<ViteDevServer, 'ws'>, deps: AssetJobsD
       return true;
     }
 
+    const pm = PEOPLE_ROUTE.exec(url);
+    if (pm && req.method === 'GET') {
+      const id = routeProject(pm[1]), q = new URLSearchParams(pm[2] ?? '');
+      const asset = q.get('asset') ?? '', at = Number(q.get('at') ?? 0);
+      if (!TRACK_ID.test(asset) || !Number.isFinite(at) || at < 0) {
+        json(res, { error: 'people needs ?asset=<footage id>&at=<seconds>' }, 400);
+        return true;
+      }
+      const proc = Bun.spawn([...cli, 'track', 'people', asset, '-p', id, '--at', String(at), '--json'], { cwd: REPO, stdout: 'pipe', stderr: 'pipe' });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      if (code === 0) {
+        res.setHeader('content-type', 'application/json');
+        res.end(out);
+      } else json(res, { error: err.trim().split('\n').slice(-2).join(' ') || `pve track people exited with ${code}` }, 500);
+      return true;
+    }
+
     const m = JOBS_ROUTE.exec(url);
     if (!m) return false;
     const id = routeProject(m[1]);
@@ -213,7 +280,7 @@ export function assetJobsApi(server: Pick<ViteDevServer, 'ws'>, deps: AssetJobsD
     }
     try {
       const raw = await readBody(req);
-      const data = (raw ? JSON.parse(raw) : {}) as Parameters<AssetJobsHandler['start']>[2];
+      const data = (raw ? JSON.parse(raw) : {}) as AssetJobData;
       const error = start(id, action as AssetJobKind, data);
       if (error) json(res, { error }, 400);
       else json(res, { ok: true, queued: queue.length });

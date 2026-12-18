@@ -33,7 +33,8 @@ export interface BakeOptions {
   body3d?: string;
   /** A face-landmarks model (MediaPipe): the face fields from its blendshapes. None: from the 68 face points. */
   face?: string;
-  onProgress?: (p: { frame: number; t: number; fps: number }) => void;
+  /** Progress every 10 frames: the frame, its footage time, frames a second, and about how many frames the range has. */
+  onProgress?: (p: { frame: number; t: number; fps: number; total: number }) => void;
 }
 
 /** COCO-WholeBody body points from the shoulders to the ankles (5..16). */
@@ -97,7 +98,7 @@ export async function bake(o: BakeOptions): Promise<Baked> {
     found[r.how]++;
     times.push(f.t);
     rows.push(r.kp ?? new Float32Array(KP * 3));
-    if (o.onProgress && times.length % 10 === 0) o.onProgress({ frame: times.length, t: f.t, fps: times.length / ((performance.now() - t0) / 1000) });
+    if (o.onProgress && times.length % 10 === 0) o.onProgress({ frame: times.length, t: f.t, fps: times.length / ((performance.now() - t0) / 1000), total: Math.max(times.length, Math.round((to - o.from) * info.fps)) });
   }
   const inferS = (performance.now() - t0) / 1000;
   const n = times.length;

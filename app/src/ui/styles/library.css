@@ -239,6 +239,32 @@
   .nle-lib-modal-text { margin: 4px 0; white-space: pre-wrap; }
   .nle-lib-modal-field { display: flex; flex-direction: column; gap: 4px; }
 
+  /* the Track dialog: the frame with the people as buttons over it, then the options of the bake */
+  .nle-trk-modal { width: 560px; }
+  .nle-trk { display: flex; flex-direction: column; gap: 8px; }
+  .nle-trk-stage { position: relative; align-self: center; max-height: 320px; background: var(--sys-control-bg); }
+  .nle-trk-frame { display: block; max-height: 320px; max-width: 100%; }
+  .nle-trk-boxes { position: absolute; inset: 0; }
+  .nle-trk-box {
+    position: absolute;
+    border: 2px solid var(--sys-border-focus);
+    background: transparent;
+    color: var(--sys-highlight-text);
+    font: 600 var(--font-xs) var(--sw-font-mono);
+    text-align: left;
+    vertical-align: top;
+    padding: 0;
+    cursor: pointer;
+  }
+  .nle-trk-box:hover { background: var(--sys-hover-bg); }
+  .nle-trk-box--on { border-color: var(--sys-highlight-bg); background: var(--sys-highlight-bg); opacity: 0.85; }
+  .nle-trk-who { display: flex; align-items: center; gap: 8px; }
+  .nle-trk-largest--on { border-color: var(--sys-highlight-bg); background: var(--sys-highlight-bg); color: var(--sys-highlight-text); }
+  .nle-trk-hint { color: var(--sys-text-muted); font: var(--font-xs) var(--sw-font-mono); }
+  .nle-trk-row { display: flex; gap: 8px; }
+  .nle-trk-row > * { flex: 1; min-width: 0; }
+  .nle-trk-rigs { display: flex; gap: 12px; }
+
   /* the context menu: a SoulWindow menu pop-up at the pointer */
   .nle-lib-menu { position: fixed; top: 0; left: 0; min-width: 180px; z-index: var(--z-dropdown); }
 }

@@ -15,8 +15,9 @@ import { MANNEQUIN_MOCAP } from '@pve/engine/figure/mannequin';
 import { TETO_MOCAP } from '@pve/characters/teto/mocap';
 import { bake, type Baked } from '@pve/mocap/bake';
 import { quantile } from '@pve/mocap/clean';
-import { KP3D } from '@pve/mocap/infer';
-import { modelEntry } from '@pve/mocap/models';
+import { decodeFrames, probeVideo } from '@pve/mocap/decode';
+import { Detector, KP3D } from '@pve/mocap/infer';
+import { modelEntry, MODELS } from '@pve/mocap/models';
 import { gpuProvider, type InferenceDevice } from '@pve/mocap/onnx';
 import { J } from '@pve/mocap/record';
 import { ASSETS_DIR } from './assets';
@@ -56,7 +57,7 @@ export interface TrackOptions {
   smooth: number;
   rigs: string[];
   command: string[];
-  onProgress?: (p: { frame: number; t: number; fps: number }) => void;
+  onProgress?: (p: { frame: number; t: number; fps: number; total: number }) => void;
 }
 
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
@@ -156,7 +157,7 @@ function register(ref: ProjectRef, lib: Library, src: Asset, files: { id: string
 export function bakeRecord(ref: ProjectRef, b: Baked, models: string, device: InferenceDevice) {
   const n = b.time.length, { commit, dirty } = gitState();
   return {
-    id: `track.bake.`, kind: 'stage', method: 'fence', n, medianMs: quantile(b.frameMs, 0.5), p90Ms: quantile(b.frameMs, 0.9), compileMs: b.frameMs[0]!,
+    id: `track.bake.${models}`, kind: 'stage', method: 'fence', n, medianMs: quantile(b.frameMs, 0.5), p90Ms: quantile(b.frameMs, 0.9), compileMs: b.frameMs[0]!,
     wallMedianMs: ((b.inferS + b.cleanS) * 1000) / n,
     ts: new Date().toISOString(), commit, dirty, machine: machine(`onnxruntime-node ${device === 'gpu' ? gpuProvider() ?? 'cpu' : 'cpu'}`, '-'),
     project: ref.id, scale: 1, size: [b.info.w, b.info.h], cleanMsPerFrame: (b.cleanS * 1000) / n,
@@ -257,6 +258,40 @@ export function trackCheck(trk: Mocap, name: string): TrackReport {
 }
 
 // ------------------------------------------------------------------ sheet
+
+/** The people of a footage frame, as `pve track --person` counts them: the boxes left to right (number 1 first). */
+export interface TrackPeople {
+  /** The footage second of the frame (the first frame at or after the asked time). */
+  t: number;
+  /** The frame size in px. */
+  size: [number, number];
+  /** x1, y1, x2, y2 (frame px) and the score of each person, left to right. */
+  boxes: [number, number, number, number, number][];
+  /** The frame as a PNG `h` px high, base64. */
+  png: string;
+  /** What a bake of this footage can choose (for a dialog): the body and face models with their use, the rigs and
+   *  the defaults. */
+  choices: { body: { id: string; use: string }[]; face: { id: string; use: string }[]; rigs: string[]; defaults: { body: string; face: string } };
+}
+
+/** The choices of a bake (`TrackPeople.choices`): `2d` and `points` are the bake without the extra models. */
+export function trackChoices(): TrackPeople['choices'] {
+  const of = (role: string) => MODELS.filter((m) => m.role === role).map((m) => ({ id: m.id, use: m.use }));
+  return { body: [{ id: '2d', use: 'commercial-ok' }, ...of('body3d')], face: [{ id: 'points', use: 'commercial-ok' }, ...of('face-landmarks')], rigs: Object.keys(MOCAP_RIGS), defaults: { body: BODY_MODEL, face: FACE_MODEL } };
+}
+
+/** The people that the detector finds in the frame of footage asset `assetId` at footage second `at`. */
+export async function trackPeople(ref: ProjectRef, assetId: string, at: number, h = 360): Promise<TrackPeople> {
+  const src = loadLibrary(ref).assets.find((a) => a.id === assetId);
+  if (!src || src.kind !== 'footage') throw new CliError({ rule: 'track', message: `no footage asset '${assetId}'`, fix: `pve assets list kind:footage -p ${ref.id}` });
+  const file = path.join(ref.dir, ASSETS_DIR, src.file), info = probeVideo(file);
+  const det = await Detector.open(DETECTOR, gpuProvider() ? 'gpu' : 'cpu');
+  for await (const f of decodeFrames(file, info, at, at + 2)) {
+    const boxes = (await det.detect(f)).sort((a, b) => a[0] + a[2] - b[0] - b[2]);
+    return { t: f.t, size: [f.w, f.h], boxes, png: footagePng(file, f.t, h).toString('base64'), choices: trackChoices() };
+  }
+  throw new CliError({ rule: 'track', message: `${src.file}: no frame at ${at} s` });
+}
 
 /** One footage frame (PNG, `h` px high) at footage time ft: the frame shown at that time. */
 export function footagePng(file: string, ft: number, h: number): Buffer {

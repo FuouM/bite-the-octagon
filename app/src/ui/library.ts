@@ -8,6 +8,7 @@ import type { TimelineEntry } from '@pve/engine/engine';
 import { carriedUse, searchAssets, USE_RANK, type Asset, type AssetKind, type AssetUse, type Library } from '@pve/core/library';
 import { progressBar, segmented } from 'soulwindow/vanilla';
 import { apiUrl } from './api';
+import { trackDialog } from './track-dialog';
 
 /** Where an asset is used (packages/cli/src/library.ts AssetUsage). */
 interface AssetUsage {
@@ -37,7 +38,7 @@ interface LibraryState {
 /** An event of an asset job (app/scripts/api-assetjobs.ts): its kind, status and the progress of the CLI. */
 interface JobEvent {
   projectId: string;
-  kind: 'cache' | 'rebake' | 'relink' | 'intra';
+  kind: 'cache' | 'rebake' | 'relink' | 'intra' | 'track';
   status: string;
   done?: number;
   total?: number;
@@ -1159,8 +1160,15 @@ export class LibraryPane {
     if (a.kind === 'footage') {
       const current = s.intra.includes(a.id);
       add(current ? 'Intra pack ✓' : 'Make intra pack', current ? 'The intra pack is current: make it again' : 'pve assets intra: the all-intra stream that footage scenes read frame by frame', () => void this.startJob('intra', { ids: [a.id] }));
+      add('Track…', 'pve track: bake the motion of one person of the footage into a track for the figures', () => void this.track(a, s));
     }
     return bar.childElementCount ? bar : undefined;
+  }
+
+  /** The Track dialog of footage `a`, then the track job. */
+  private async track(a: Asset, s: LibraryState) {
+    const job = await trackDialog(this.projectId, a, new Set(s.library.assets.map((x) => x.id)), modal);
+    if (job) await this.startJob('track', { ...job });
   }
 
   /** Relink of the linked assets whose file is missing: folders to search, one per line. */
