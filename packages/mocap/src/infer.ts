@@ -149,6 +149,85 @@ export class BodyModel3D {
   }
 }
 
+/** Number of blendshapes of the face model (MediaPipe order: `_neutral`, `browDownLeft`, ... `noseSneerRight`). */
+export const BLENDSHAPES = 52;
+
+/** The face crop: this many times the larger side of the box of the 68 face points (they stop at the brows, the face
+ *  mesh crop holds the forehead too), its centre moved up by `FACE_UP` of the crop. */
+const FACE_CROP = 1.8;
+const FACE_UP = 0.08;
+
+/**
+ * The face of a person (MediaPipe Face Landmarker): a square crop of the face, turned so the eyes are level, from the
+ * 68 face points of the whole-body model (points 23-90); the face mesh model gives 478 points and a presence score,
+ * and the blendshape model 52 blendshapes from 146 of the points in frame px. "Left" is the subject's left.
+ */
+export class FaceModel {
+  private readonly x: Float32Array;
+  private readonly pts: Float32Array;
+  private constructor(private readonly mesh: ort.InferenceSession, private readonly shapes: ort.InferenceSession, private readonly S: number, private readonly subset: number[]) {
+    this.x = new Float32Array(S * S * 3);
+    this.pts = new Float32Array(subset.length * 2);
+  }
+
+  static async open(id: string, device: InferenceDevice): Promise<FaceModel> {
+    const m = modelEntry(id);
+    if (m.role !== 'face-landmarks' || !m.input || !m.blendshapes) throw new Error(`model ${id} is no face-landmarks model with input and blendshapes in models.json`);
+    const b = modelEntry(m.blendshapes);
+    if (!b.subset) throw new Error(`model ${b.id} has no subset in models.json`);
+    return new FaceModel(await openSession(modelPath(id), device), await openSession(modelPath(b.id), device), m.input[0], b.subset);
+  }
+
+  /** The blendshapes and the presence (0..1) of the face whose 68 points are points 23-90 of `kp` (133 x, y, score),
+   *  or null when fewer than half of the 68 points reach `threshold`. */
+  async face(f: Frame, kp: Float32Array, threshold: number): Promise<{ shapes: Float32Array; presence: number } | null> {
+    const P = (i: number): [number, number] => [kp[(23 + i) * 3]!, kp[(23 + i) * 3 + 1]!];
+    let seen = 0;
+    for (let i = 0; i < 68; i++) if (kp[(23 + i) * 3 + 2]! >= threshold) seen++;
+    if (seen < 34) return null;
+    // the eye line (right eye 36-41, left eye 42-47): the performer's left eye is on the picture's right
+    const eye = (a: number) => { let x = 0, y = 0; for (let i = a; i < a + 6; i++) { x += P(i)[0]; y += P(i)[1]; } return [x / 6, y / 6]; };
+    const eR = eye(36), eL = eye(42), ang = Math.atan2(eL[1]! - eR[1]!, eL[0]! - eR[0]!), c = Math.cos(ang), s = Math.sin(ang);
+    // the box of the points in the turned frame
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (let i = 0; i < 68; i++) {
+      const [x, y] = P(i), u = x * c + y * s, v = -x * s + y * c;
+      x1 = Math.min(x1, u); x2 = Math.max(x2, u); y1 = Math.min(y1, v); y2 = Math.max(y2, v);
+    }
+    const S = this.S, size = FACE_CROP * Math.max(x2 - x1, y2 - y1), k = size / S;
+    const cu = (x1 + x2) / 2, cv = (y1 + y2) / 2 - FACE_UP * size;
+    const cx = cu * c - cv * s, cy = cu * s + cv * c;
+    // crop pixel (u, v) -> frame: the centre plus the turned offset
+    const toFrame = (u: number, v: number): [number, number] => {
+      const du = (u + 0.5 - S / 2) * k, dv = (v + 0.5 - S / 2) * k;
+      return [cx + du * c - dv * s - 0.5, cy + du * s + dv * c - 0.5];
+    };
+    const { rgb, w, h } = f;
+    const px = (x: number, y: number, ch: number) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : rgb[(y * w + x) * 3 + ch]!);
+    for (let v = 0; v < S; v++) {
+      for (let u = 0; u < S; u++) {
+        const [sx, sy] = toFrame(u, v), x0 = Math.floor(sx), y0 = Math.floor(sy), fx = sx - x0, fy = sy - y0, o = (v * S + u) * 3;
+        for (let ch = 0; ch < 3; ch++) {
+          const top = px(x0, y0, ch) + (px(x0 + 1, y0, ch) - px(x0, y0, ch)) * fx;
+          const bot = px(x0, y0 + 1, ch) + (px(x0 + 1, y0 + 1, ch) - px(x0, y0 + 1, ch)) * fx;
+          this.x[o + ch] = (top + (bot - top) * fy) / 255;
+        }
+      }
+    }
+    const out = await this.mesh.run({ [this.mesh.inputNames[0]!]: new ort.Tensor('float32', this.x, [1, S, S, 3]) });
+    const [meshName, presName] = this.mesh.outputNames as [string, string];
+    const mesh = out[meshName]!.data as Float32Array, presence = 1 / (1 + Math.exp(-(out[presName]!.data as Float32Array)[0]!));
+    // the mesh points are in crop px (pixel corners): to the frame
+    this.subset.forEach((j, i) => {
+      const [x, y] = toFrame(mesh[j * 3]! - 0.5, mesh[j * 3 + 1]! - 0.5);
+      this.pts[i * 2] = x + 0.5;
+      this.pts[i * 2 + 1] = y + 0.5;
+    });
+    const b = await this.shapes.run({ [this.shapes.inputNames[0]!]: new ort.Tensor('float32', this.pts, [1, this.subset.length, 2]) });
+    return { shapes: Float32Array.from(b[this.shapes.outputNames[0]!]!.data as Float32Array), presence };
+  }
+}
+
 /** An S x S RGB byte crop (rows, 3 bytes a pixel) at `at` of `out`: the source of crop pixel (u, v) is (ox + u kx,
  *  oy + v ky), bilinear; the pixels outside the frame are black. */
 function sampleU8(f: Frame, ox: number, oy: number, kx: number, ky: number, S: number, out: Uint8Array, at: number) {

@@ -1,7 +1,8 @@
-// Face level 1: the face fields from the 68 face points of the whole-body model (points 23-90, in the order of the
+// The face fields. Level 1 (`faceMeasure`): from the 68 face points of the whole-body model (points 23-90, in the order of the
 // 300-W / iBUG 68 layout: jaw 0-16, brows 17-26, nose 27-35, eyes 36-47, outer lips 48-59, inner lips 60-67; "right"
 // is the performer's right). Each measure is a ratio of point distances, so the size of the face in the picture does
-// not matter. The fields are normalised by the performer's own range over the clip (the 5th and 95th percentiles):
+// not matter. Level 2 (`blendshapeMeasure`): from the 52 blendshapes of the MediaPipe face model. Either way the
+// fields are normalised by the performer's own range over the clip (the 5th and 95th percentiles):
 // the performer's usual face is a neutral face. No gaze: the 68 points have no iris.
 import { MOCAP_FACE } from '@pve/engine/figure/mocap';
 import { quantile } from './clean';
@@ -33,6 +34,32 @@ export function faceMeasure(kp: Float32Array, at = 0): FaceMeasure {
   const smile = ((P(51)[1] + P(57)[1]) / 2 - (P(48)[1] + P(54)[1]) / 2) / faceH;
   return { eyeL, eyeR, brow, tilt, open, wide, round, smile, score };
 }
+
+/** Blendshape numbers (MediaPipe order) that the face fields read. */
+const B = {
+  browDownL: 1, browDownR: 2, browInnerUp: 3, browOuterUpL: 4, browOuterUpR: 5, eyeBlinkL: 9, eyeBlinkR: 10, jawOpen: 25,
+  frownL: 30, frownR: 31, funnel: 32, pucker: 38, smileL: 44, smileR: 45, stretchL: 46, stretchR: 47,
+} as const;
+
+/**
+ * Face level 2: the raw measures of one frame from the 52 blendshapes of the face model (`FaceModel`; "left" is the
+ * subject's left, as here) and its presence as the score. The eyes: 1 - blink. The brows: inner up against down; the
+ * tilt (+ angry): down and outer up against inner up. The mouth: jaw open, stretch against pucker (wide), pucker or
+ * funnel (round), smile against frown. `faceFields` then measures them against the clip's own range, as level 1.
+ */
+export function blendshapeMeasure(s: Float32Array, presence: number): FaceMeasure {
+  const avg = (a: number, b: number) => (s[a]! + s[b]!) / 2;
+  return {
+    eyeL: 1 - s[B.eyeBlinkL]!, eyeR: 1 - s[B.eyeBlinkR]!,
+    brow: s[B.browInnerUp]! - avg(B.browDownL, B.browDownR),
+    tilt: avg(B.browDownL, B.browDownR) + avg(B.browOuterUpL, B.browOuterUpR) - s[B.browInnerUp]!,
+    open: s[B.jawOpen]!, wide: avg(B.stretchL, B.stretchR) - s[B.pucker]!, round: Math.max(s[B.pucker]!, s[B.funnel]!),
+    smile: avg(B.smileL, B.smileR) - avg(B.frownL, B.frownR), score: presence,
+  };
+}
+
+/** The measures of a frame without a face. */
+export const NO_FACE: FaceMeasure = { eyeL: NaN, eyeR: NaN, brow: NaN, tilt: NaN, open: NaN, wide: NaN, round: NaN, smile: NaN, score: 0 };
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 

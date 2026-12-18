@@ -56,7 +56,7 @@ import { verifyExport } from './verify-export';
 import type { Subtitles } from '../../../app/src/subtitles';
 import { formatDiff, formatIssues, parseSet, parseSpec, parseSweep, rigCaptured, rigCheck, rigCost, rigFilm, rigList, rigMatrix, rigNumbers, rigRegress, rigTiles, specLabel } from './rig';
 import type { RigApi, RigDebug, RigSpec, RigTile, RigValue } from '@pve/engine/rig';
-import { bakeRecord, BODY_MODEL, DETECTOR, MOCAP_RIGS, POSE_MODEL, footagePng, readTrack, trackBake, trackCheck, trackSheet, type SheetItem } from './track';
+import { bakeRecord, BODY_MODEL, DETECTOR, FACE_MODEL, MOCAP_RIGS, POSE_MODEL, footagePng, readTrack, trackBake, trackCheck, trackSheet, type SheetItem } from './track';
 import { fetchModel, MODELS, MODELS_DIR } from '@pve/mocap/models';
 import type { Page } from 'playwright-core';
 
@@ -551,6 +551,7 @@ const COMMANDS: Record<string, Command> = {
       offset: sOpt('song second where the first tracked frame plays (default 0)'),
       pose: sOpt(`pose model: ${MODELS.filter((m) => m.role === 'pose').map((m) => m.id).join(' or ')} (default ${POSE_MODEL})`),
       body: sOpt(`3D body: 2d (the 2D points alone) or ${MODELS.filter((m) => m.role === 'body3d').map((m) => `${m.id} (${m.use})`).join(' or ')} (default ${BODY_MODEL})`),
+      face: sOpt(`the face: points (the 68 face points of the pose model) or ${MODELS.filter((m) => m.role === 'face-landmarks').map((m) => m.id).join(' or ')} (blendshapes; default ${FACE_MODEL})`),
       cpu: bOpt('run the models on the CPU'),
       rigs: sOpt(`rigs to retarget to (default ${Object.keys(MOCAP_RIGS).join(',')})`),
       threshold: sOpt('score under which a point is missing (default 0.3)'),
@@ -607,11 +608,13 @@ const COMMANDS: Record<string, Command> = {
       if (!MODELS.some((m) => m.id === pose && m.role === 'pose')) throw new UsageError(`--pose takes ${MODELS.filter((m) => m.role === 'pose').map((m) => m.id).join(' or ')}`);
       const body = str(a, 'body', BODY_MODEL);
       if (body !== '2d' && !MODELS.some((m) => m.id === body && m.role === 'body3d')) throw new UsageError(`--body takes 2d or ${MODELS.filter((m) => m.role === 'body3d').map((m) => m.id).join(' or ')}`);
+      const face = str(a, 'face', FACE_MODEL);
+      if (face !== 'points' && !MODELS.some((m) => m.id === face && m.role === 'face-landmarks')) throw new UsageError(`--face takes points or ${MODELS.filter((m) => m.role === 'face-landmarks').map((m) => m.id).join(' or ')}`);
       const device = a.values.cpu ? 'cpu' as const : 'gpu' as const;
       const progress = a.values['progress-json'] === true;
       const t0 = performance.now();
       const r = await trackBake(ref, sub, {
-        name, from: num(a, 'from', 0), to: num(a, 'to', Infinity), person, offset: num(a, 'offset', 0), pose, device, ...(body !== '2d' ? { body3d: body } : {}),
+        name, from: num(a, 'from', 0), to: num(a, 'to', Infinity), person, offset: num(a, 'offset', 0), pose, device, ...(body !== '2d' ? { body3d: body } : {}), ...(face !== 'points' ? { face } : {}),
         threshold: num(a, 'threshold', 0.3), gap: num(a, 'gap', 0.25), smooth: num(a, 'smooth', 0.04),
         rigs: str(a, 'rigs', Object.keys(MOCAP_RIGS).join(',')).split(',').map((s) => s.trim()).filter(Boolean),
         command: ['pve', 'track', ...process.argv.slice(3)],
@@ -622,10 +625,10 @@ const COMMANDS: Record<string, Command> = {
       });
       const b = r.baked, n = b.time.length;
       console.log(`track ${name}: ${n} frames of ${sub} (${b.time[0]!.toFixed(2)}-${b.time[n - 1]!.toFixed(2)} s, ${b.info.w}x${b.info.h}), person ${b.personId}; found by box ${b.found.box}, by memory ${b.found.memory}, lost ${b.found.lost}`);
-      console.log(`models: ${DETECTOR} + ${pose}${body !== '2d' ? ` + ${body}` : ''} on ${device}: ${((b.inferS * 1000) / n).toFixed(1)} ms a frame on average, median ${[...b.frameMs].sort((x, y) => x - y)[n >> 1]!.toFixed(1)} ms (decode and models), clean-up and retarget ${((b.cleanS * 1000) / n).toFixed(2)} ms a frame, total ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+      console.log(`models: ${DETECTOR} + ${pose}${body !== '2d' ? ` + ${body}` : ''}${face !== 'points' ? ` + ${face}` : ''} on ${device}: ${((b.inferS * 1000) / n).toFixed(1)} ms a frame on average, median ${[...b.frameMs].sort((x, y) => x - y)[n >> 1]!.toFixed(1)} ms (decode and models), clean-up and retarget ${((b.cleanS * 1000) / n).toFixed(2)} ms a frame, total ${((performance.now() - t0) / 1000).toFixed(1)} s`);
       console.log(`wrote video/assets/${r.files.join(', video/assets/')} (use: ${r.header.use})`);
       if (!a.values['no-record']) {
-        const bakeId = body !== '2d' ? `${pose}+${body}` : pose;
+        const bakeId = [pose, ...(body !== '2d' ? [body] : []), ...(face !== 'points' ? [face] : [])].join('+');
         appendRecords([bakeRecord(ref, b, bakeId, device)]);
         console.log(`bench record track.bake.${bakeId} appended to bench/results.jsonl`);
       }

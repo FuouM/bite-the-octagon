@@ -2,12 +2,12 @@
 // then the clean-up (gaps, two-sided smoothing), the records, the foot contacts, the face and the pose of each rig
 // with its planted feet held (`MocapRig.plant`).
 // Nothing here writes files: `pve track` writes the channels and the header (packages/cli/src/track.ts).
-import { encodePose, fadeGaps, unwrapRows, type MocapRig } from '@pve/engine/figure/mocap';
+import { encodePose, fadeGaps, MOCAP_FACE, unwrapRows, type MocapRig } from '@pve/engine/figure/mocap';
 import { fillGaps, fillRows, footContacts, smoothSeries } from './clean';
 import { decodeFrames, probeVideo, type VideoInfo } from './decode';
-import { faceFields, faceMeasure } from './face';
+import { blendshapeMeasure, faceFields, faceMeasure, NO_FACE, type FaceMeasure } from './face';
 import { Follower } from './follow';
-import { BodyModel3D, Detector, KP, KP3D, PoseModel } from './infer';
+import { BodyModel3D, Detector, FaceModel, KP, KP3D, PoseModel } from './infer';
 import type { InferenceDevice } from './onnx';
 import { clipRecords } from './record';
 
@@ -31,6 +31,8 @@ export interface BakeOptions {
   rigs: readonly MocapRig<unknown>[];
   /** A body3d model (InstantHMR): the 3D body of each frame from the person's box. None: the 2D points alone. */
   body3d?: string;
+  /** A face-landmarks model (MediaPipe): the face fields from its blendshapes. None: from the 68 face points. */
+  face?: string;
   onProgress?: (p: { frame: number; t: number; fps: number }) => void;
 }
 
@@ -75,6 +77,8 @@ export async function bake(o: BakeOptions): Promise<Baked> {
   const det = await Detector.open(o.detector, o.device), pose = await PoseModel.open(o.pose, o.device);
   const follow = new Follower(det, pose, { person: o.person, memory: o.memory, threshold: o.threshold });
   const body3d = o.body3d ? await BodyModel3D.open(o.body3d, o.device) : null;
+  const faceModel = o.face ? await FaceModel.open(o.face, o.device) : null;
+  const faces: FaceMeasure[] = [];
   const times: number[] = [], rows: Float32Array[] = [], rows3: (Float32Array | null)[] = [], ms: number[] = [];
   const found = { box: 0, memory: 0, lost: 0 };
   const t0 = performance.now();
@@ -82,6 +86,11 @@ export async function bake(o: BakeOptions): Promise<Baked> {
   for await (const f of decodeFrames(o.file, info, o.from, to)) {
     const r = await follow.step(f, f.t);
     if (body3d) rows3.push(r.box ? await body3d.joints(f, r.box) : null);
+    if (faceModel) {
+      // the face of the raw points of this frame (the clean-up runs after the loop)
+      const got = r.kp ? await faceModel.face(f, r.kp, o.threshold) : null;
+      faces.push(got ? blendshapeMeasure(got.shapes, got.presence) : NO_FACE);
+    }
     const now = performance.now();
     ms.push(now - tf);
     tf = now;
@@ -101,7 +110,10 @@ export async function bake(o: BakeOptions): Promise<Baked> {
   // smooth x and y (a point counts by its score); the scores stay the model's
   const kp2d = smoothSeries(raw, time, KP * 3, o.smooth, (i, c) => (c % 3 === 2 ? 1 : Math.max(0.05, Math.min(1, raw[i * KP * 3 + c - (c % 3) + 2]!))));
   for (let i = 0; i < n * KP; i++) kp2d[i * 3 + 2] = raw[i * 3 + 2]!;
-  const face = faceFields(Array.from({ length: n }, (_, i) => faceMeasure(kp2d, i * KP * 3)), o.threshold);
+  // the blendshapes of each frame stand alone: smoothed as the points are
+  const face = faceModel
+    ? smoothSeries(faceFields(faces, o.threshold), time, MOCAP_FACE.length, o.smooth)
+    : faceFields(Array.from({ length: n }, (_, i) => faceMeasure(kp2d, i * KP * 3)), o.threshold);
   const kp3d = body3d ? fillRows(rows3, time, KP3D * 3, o.smooth) : undefined;
   if (body3d && !kp3d) throw new Error(`${o.file}: ${o.body3d} found no body in the range`);
   const rec = clipRecords(kp2d, fill, time, face, o.threshold, kp3d ? { kp: kp3d, seen: new Uint8Array(n).fill(1) } : undefined);

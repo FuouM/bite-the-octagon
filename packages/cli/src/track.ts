@@ -36,6 +36,8 @@ export const DETECTOR = 'yolox-tiny-humanart';
 export const POSE_MODEL = 'rtmw-l-384x288';
 /** The default of `--body`: a body3d model id, or 2d. */
 export const BODY_MODEL = 'instanthmr-medium-commercial-fit2';
+/** The default of `--face`: a face-landmarks model id, or points. */
+export const FACE_MODEL = 'mp-face-landmarks';
 
 export interface TrackOptions {
   name: string;
@@ -46,6 +48,8 @@ export interface TrackOptions {
   pose: string;
   /** A body3d model (`--body`), or none: the 2D points alone. */
   body3d?: string;
+  /** A face-landmarks model (`--face`), or none: the face from the 68 face points. */
+  face?: string;
   device: InferenceDevice;
   threshold: number;
   gap: number;
@@ -72,10 +76,11 @@ export async function trackBake(ref: ProjectRef, assetId: string, o: TrackOption
   for (const r of o.rigs) if (!Object.hasOwn(MOCAP_RIGS, r)) throw new CliError({ rule: 'track', message: `--rigs: no rig '${r}' (rigs: ${Object.keys(MOCAP_RIGS).join(', ')})` });
   const models = [modelEntry(DETECTOR), modelEntry(o.pose)];
   if (o.body3d) models.push(modelEntry(o.body3d), modelEntry(modelEntry(o.body3d).body!));
+  if (o.face) models.push(modelEntry(o.face), modelEntry(modelEntry(o.face).blendshapes!));
   const baked = await bake({
     file: path.join(ref.dir, ASSETS_DIR, src.file), from: o.from, to: o.to, person: o.person, detector: DETECTOR, pose: o.pose, device: o.device,
     threshold: o.threshold, gap: o.gap, smooth: o.smooth, memory: 0.5, rigs: o.rigs.map((r) => MOCAP_RIGS[r]!), onProgress: o.onProgress,
-    ...(o.body3d ? { body3d: o.body3d } : {}),
+    ...(o.body3d ? { body3d: o.body3d } : {}), ...(o.face ? { face: o.face } : {}),
   });
   const n = baked.time.length, dir = path.join(ref.dir, ASSETS_DIR);
   const ch: Record<string, { data: ArrayBufferView; dims: number[]; extra?: Partial<TrackChannel> }> = {
@@ -131,7 +136,7 @@ function register(ref: ProjectRef, lib: Library, src: Asset, files: { id: string
       rights: { use: h.use, source: `pve track of asset ${src.id}`, ...(src.rights?.licence ? { licence: src.rights.licence } : {}), ...(src.rights?.author ? { author: src.rights.author } : {}), ...(src.rights?.private ? { private: true } : {}), ...(src.rights?.people ? { people: true } : {}) },
       derived: {
         from: [src.id], sourceSha: { [src.id]: src.sha256 }, tool: 'pve track', version: TRACK_RECIPE, command: o.command,
-        params: { from: o.from, to: Number.isFinite(o.to) ? o.to : null, person: o.person, offset: o.offset, pose: o.pose, body: o.body3d ?? '2d', detector: DETECTOR, device: o.device, threshold: o.threshold, gap: o.gap, smooth: o.smooth, rigs: o.rigs },
+        params: { from: o.from, to: Number.isFinite(o.to) ? o.to : null, person: o.person, offset: o.offset, pose: o.pose, body: o.body3d ?? '2d', face: o.face ?? 'points', detector: DETECTOR, device: o.device, threshold: o.threshold, gap: o.gap, smooth: o.smooth, rigs: o.rigs },
         models: h.models, made,
       },
       ...(w.id !== o.name ? { partOf: o.name } : {}),

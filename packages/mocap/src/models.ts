@@ -13,7 +13,7 @@ export interface ModelEntry {
   id: string;
   /** `body3d`: a network and kinematic fit graph of InstantHMR (crops of one person to MHR parameters);
    *  `body-model`: the MHR body graph that turns them into 3D keypoints. */
-  role: 'detector' | 'pose' | 'body3d' | 'body-model';
+  role: 'detector' | 'pose' | 'body3d' | 'body-model' | 'face-landmarks' | 'face-blendshapes';
   about: string;
   /** Model input: width, height (none: the input is not a picture). */
   input?: [number, number];
@@ -21,6 +21,10 @@ export interface ModelEntry {
   crops?: number[];
   /** body3d: the id of the body-model that reads its output. */
   body?: string;
+  /** face-landmarks: the id of the face-blendshapes model that reads its points. */
+  blendshapes?: string;
+  /** face-blendshapes: the numbers of the face mesh points it reads, in its input order. */
+  subset?: number[];
   /** Pose models: the SimCC maxima of a model are not probabilities, and each model has its own scale. The scores of
    *  a bake are divided by this, so a threshold means the same for every model. Measured: the quantiles of the scores
    *  of RTMW-l over a clip against those of RTMW-m (rtmw-m 1). */
