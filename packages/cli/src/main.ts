@@ -12,7 +12,8 @@ import { addBoard, BOARD_T0, renderBoard } from './board';
 import { checkProject } from './check';
 import { importAup } from './aup';
 import { fetchAssets, MANIFEST_FILE, packAssets, readManifest } from './assets';
-import { addAssets, adoptAssets, assetUsage, findAssets, isUsed, loadLibrary, refreshAssets, removeAsset, renameAsset, setAsset, tagAsset, type AssetUsage, type SetFields } from './library';
+import { addAssets, adoptAssets, assetUsage, deriveAsset, findAssets, isUsed, loadLibrary, rebakeAsset, refreshAssets, relinkAssets, removeAsset, renameAsset, setAsset, tagAsset, type AssetUsage, type SetFields } from './library';
+import { cacheAssets, CHEAP_ITEMS, pruneCache, type CacheProgress } from './assetcache';
 import type { Asset, AssetUse } from '@pve/core/library';
 import { initProject } from './init';
 import { at } from './locate';
@@ -280,8 +281,8 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   assets: {
-    args: 'adopt | add <path...> | list [query] | find <query> | info <id> | usage [id] | tag <id> <+tag|-tag...> | set <id> | mv <id> <new-id> | rm <id> | refresh [id...] | pack | fetch',
-    summary: 'the asset library video/library.json: each file of video/assets/ that a scene reads has a stable id (ctx.asset(id)), a kind, its SHA-256, marks and rights. adopt: register the files that have no asset (--set folders become one set asset each). add: copy files or folders in as <id>.<ext> and register them (a file with the SHA-256 of an asset gets that asset\'s tags). list/find: search (words; kind: tag: bin: flag: use:ok|nc private:yes used:yes|no dur:>10 w:>=1920 fps:60 size: rating:; - excludes). info: one asset and its use. usage: where each asset is used (code strings, scenes, clips). tag, set: marks and rights. mv: a new id, in the library, the file name, the code and the clip params. rm: take an asset out (a used one needs --force). refresh: hash and probe again after a meant change. pack/fetch: the flat files of video/assets/ are assets of the GitHub release <id>-assets (video/assets.json): pack writes the manifest and prints the gh release upload command (not run) and refuses private assets, fetch downloads missing or changed files and checks each SHA-256',
+    args: 'adopt | add <path...> | list [query] | find <query> | info <id> | usage [id] | tag <id> <+tag|-tag...> | set <id> | mv <id> <new-id> | rm <id> | refresh [id...] | cache [id...] | relink | derive <id> -- <command...> | rebake <id> | pack | fetch',
+    summary: 'the asset library video/library.json: each file of video/assets/ that a scene reads has a stable id (ctx.asset(id)), a kind, its SHA-256, marks and rights. adopt: register the files that have no asset (--set folders become one set asset each). add: copy files or folders in as <id>.<ext> and register them (a file with the SHA-256 of an asset gets that asset\'s tags). list/find: search (words; kind: tag: bin: flag: use:ok|nc private:yes used:yes|no dur:>10 w:>=1920 fps:60 size: rating:; - excludes). info: one asset and its use. usage: where each asset is used (code strings, scenes, clips). tag, set: marks and rights. mv: a new id, in the library, the file name, the code and the clip params. rm: take an asset out (a used one needs --force). refresh: hash and probe again after a meant change. pack/fetch: the flat files of video/assets/ are assets of the GitHub release <id>-assets (video/assets.json): pack writes the manifest and prints the gh release upload command (not run) and refuses private assets, fetch downloads missing or changed files and checks each SHA-256 (both skip linked assets). cache: make the missing or outdated preview files in out/cache/assets/<sha>/ (probe.json, poster.webp, strip.webp, proxy.mp4 for footage above 1080p, with variable frame rate or a codec Chrome cannot play), one at a time; --prune removes the folders of content no asset has. add and adopt make the probe and poster at once. add --link registers a file where it is (the path goes into out/cache/links.json, never git). relink --search <folders>: find the moved files of linked assets by size, then SHA-256. derive <id> --from <ids> --tool <t> --version <v> -- <command...>: record how an asset was made. rebake <id>: run that command again (in the repository root) and take the new SHA-256s',
     options: {
       ...PROJECT_OPT, ...JSON_OPT,
       set: sOpt('adopt: folders of video/assets/ that become one set asset each (comma-separated)'),
@@ -300,6 +301,13 @@ const COMMANDS: Record<string, Command> = {
       people: sOpt('set: yes when it shows real people, no otherwise'),
       force: bOpt('rm: also when the asset is used'),
       delete: bOpt('rm: also delete the file or folder'),
+      link: bOpt('add: register the files where they are, with no copy (the path goes into out/cache/links.json); needed for a file over 2 GiB'),
+      search: sOpt('relink: folders to search below for the files of linked assets whose path is missing (comma-separated)'),
+      prune: bOpt('cache: also remove the cache folders of content that no asset has'),
+      from: sOpt('derive: the ids of the source assets (comma-separated)'),
+      tool: sOpt('derive: the tool that made the asset (pve track, sabitori, ...)'),
+      version: sOpt('derive: the version of the tool or recipe'),
+      'progress-json': bOpt('cache, rebake: print PROGRESS: <json> lines for a UI'),
     },
     async run(a) {
       const [sub, ...rest] = a.positionals;
@@ -339,6 +347,14 @@ const COMMANDS: Record<string, Command> = {
         return rest[0]!;
       };
       const show = (x: unknown) => (json ? print(x) : console.log(JSON.stringify(x)));
+      const progressJson = a.values['progress-json'] === true;
+      const progressLine = (p: CacheProgress | Record<string, unknown>) => process.stdout.write(`\nPROGRESS: ${JSON.stringify(p)}\n`);
+      /** The probe and poster of new assets: cheap, so add and adopt make them at once. */
+      const cacheCheap = async (ids: string[]) => {
+        const r = await cacheAssets(ref, { ids, only: CHEAP_ITEMS });
+        if (!json && r.made.length) console.log(`cache: ${r.made.length} preview file${r.made.length === 1 ? '' : 's'} made`);
+        for (const f of r.failed) console.log(`cache failed ${f.id} ${f.item}: ${f.error}`);
+      };
       switch (sub) {
         case 'adopt': {
           const sets = str(a, 'set', '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -346,6 +362,7 @@ const COMMANDS: Record<string, Command> = {
           if (json) print(added);
           else for (const x of added) console.log(`adopted ${x.id.padEnd(28)} ${x.kind.padEnd(7)} ${x.file}`);
           console.log(`${added.length} asset${added.length === 1 ? '' : 's'} added to video/library.json`);
+          if (added.length) await cacheCheap(added.map((x) => x.id));
           return EXIT.ok;
         }
         case 'add': {
@@ -357,11 +374,58 @@ const COMMANDS: Record<string, Command> = {
             tags: str(a, 'tag', '').split(',').map((s) => s.trim()).filter(Boolean),
             ...(priv ? { private: true } : {}),
             ...(useOf() ? { use: useOf()! } : {}),
+            ...(a.values.link === true ? { link: true } : {}),
           });
           if (json) print(r);
           else {
-            for (const x of r.added) console.log(`added ${x.id} (${x.kind}, ${size(x.size)}${x.media ? `, ${media(x)}` : ''}) as video/assets/${x.file}`);
+            for (const x of r.added) console.log(`added ${x.id} (${x.kind}, ${size(x.size)}${x.media ? `, ${media(x)}` : ''}) ${x.linked ? `linked to ${rest.find((p) => path.basename(p) === x.original) ?? x.original}` : `as video/assets/${x.file}`}`);
             for (const d of r.duplicates) console.log(`same content as ${d.id}: ${d.path} (not copied)`);
+          }
+          if (r.added.length) await cacheCheap(r.added.map((x) => x.id));
+          return EXIT.ok;
+        }
+        case 'cache': {
+          const r = await cacheAssets(ref, { ids: rest, ...(progressJson ? { onProgress: progressLine } : {}) });
+          const pruned = a.values.prune === true ? pruneCache(ref) : [];
+          if (json) print({ ...r, pruned });
+          else {
+            console.log(`cache: ${r.made.length} file${r.made.length === 1 ? '' : 's'} made, ${r.failed.length} failed${pruned.length ? `, ${pruned.length} folder${pruned.length === 1 ? '' : 's'} pruned` : ''} (${path.relative(process.cwd(), path.join(ref.dir, 'out/cache/assets'))})`);
+            for (const f of r.failed) console.log(`failed ${f.id} ${f.item}: ${f.error}`);
+            if (r.unlinked.length) console.log(`linked with no file here: ${r.unlinked.join(', ')} (pve assets relink --search <folder>)`);
+          }
+          return r.failed.length ? EXIT.error : EXIT.ok;
+        }
+        case 'relink': {
+          const dirs = str(a, 'search', '').split(',').map((s) => s.trim()).filter(Boolean);
+          if (!dirs.length || rest.length) throw new UsageError('assets relink takes --search <folder>[,<folder>]');
+          const r = relinkAssets(ref, dirs);
+          if (json) print(r);
+          else {
+            for (const x of r.relinked) console.log(`relinked ${x.id} to ${x.path}`);
+            for (const id of r.missing) console.log(`not found: ${id}`);
+            if (!r.relinked.length && !r.missing.length) console.log('every linked asset has its file');
+          }
+          return r.missing.length ? EXIT.error : EXIT.ok;
+        }
+        case 'derive': {
+          const [id, ...command] = rest;
+          if (!id || !command.length) throw new UsageError('assets derive takes <id> --from <ids> --tool <name> --version <v> -- <command...>');
+          const from = str(a, 'from', '').split(',').map((s) => s.trim()).filter(Boolean);
+          const tool = str(a, 'tool', ''), version = str(a, 'version', '');
+          if (!from.length || !tool || !version) throw new UsageError('assets derive needs --from, --tool and --version');
+          show(deriveAsset(ref, id, { from, tool, version, command }));
+          return EXIT.ok;
+        }
+        case 'rebake': {
+          const id = one('<id>');
+          if (progressJson) progressLine({ status: 'running', id });
+          try {
+            const x = await rebakeAsset(ref, id, (line) => (progressJson ? progressLine({ status: 'running', id, line }) : console.log(line)));
+            if (progressJson) progressLine({ status: 'complete', id, sha256: x.sha256 });
+            else console.log(`rebaked ${id}: SHA-256 ${x.sha256.slice(0, 12)}, ${size(x.size)}`);
+          } catch (e) {
+            if (progressJson) progressLine({ status: 'error', id, error: (e as Error).message });
+            throw e;
           }
           return EXIT.ok;
         }
@@ -432,7 +496,7 @@ const COMMANDS: Record<string, Command> = {
         }
         case 'rm': {
           const x = removeAsset(ref, one('<id>'), { force: a.values.force === true, deleteFile: a.values.delete === true });
-          console.log(`removed ${x.id} from video/library.json${a.values.delete ? ` and deleted video/assets/${x.file}` : ` (video/assets/${x.file} stays)`}`);
+          console.log(`removed ${x.id} from video/library.json${x.linked ? ' and its link (the linked file stays where it is)' : a.values.delete ? ` and deleted video/assets/${x.file}` : ` (video/assets/${x.file} stays)`}`);
           return EXIT.ok;
         }
         case 'refresh': {
@@ -446,7 +510,7 @@ const COMMANDS: Record<string, Command> = {
           if (rest.length) throw new UsageError(`assets ${sub} takes no arguments`);
           break;
         default:
-          throw new UsageError('assets takes adopt, add, list, find, info, usage, tag, set, mv, rm, refresh, pack or fetch');
+          throw new UsageError('assets takes adopt, add, list, find, info, usage, tag, set, mv, rm, refresh, cache, relink, derive, rebake, pack or fetch');
       }
       if (sub === 'pack') {
         const r = packAssets(ref);

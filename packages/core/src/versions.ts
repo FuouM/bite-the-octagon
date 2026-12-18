@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { emptyLibrary, ENGINE_FILES, LIBRARY_FILE, validateLibrary, type Library } from './library.ts';
+import { readLinks } from './links.ts';
 import { REPO } from './projects.ts';
 import { codeTokens, SyntaxKind } from './tokens.ts';
 import type { ResolvedClip, ResolvedTransition, ResolvedVideo, SceneVersion } from './types.ts';
@@ -164,6 +165,7 @@ export function sceneVersions(dir: string, inputs: string, only?: string[]): Rec
   const library = readLibrary(dir);
   const byId = new Map(library.assets.map((a) => [a.id, a]));
   const ids = new Set(byId.keys());
+  const links = library.assets.some((a) => a.linked) ? readLinks(dir) : {};
   const scenesDir = path.join(dir, 'video/scenes');
   const names = only ?? readdirSync(scenesDir).filter((n) => n.endsWith('.ts')).map((n) => n.slice(0, -3));
   const out: Record<string, SceneVersion> = {};
@@ -176,6 +178,13 @@ export function sceneVersions(dir: string, inputs: string, only?: string[]): Rec
       assets = namedIds(deps, ids);
       for (const id of assets) {
         const a = byId.get(id)!;
+        if (a.linked) {
+          // a linked file can be many GB: its SHA-256 of the library stands for it (relink and refresh check it)
+          const p = Object.hasOwn(links, id) ? links[id]! : '';
+          if (!p || !existsSync(p)) throw new Error(`asset ${id}: no linked file`);
+          h.update(`${id} ${a.kind} linked ${a.sha256}\n`);
+          continue;
+        }
         if (!existsSync(path.join(assetsDir, a.file))) throw new Error(`asset ${id}: no file ${a.file}`);
         h.update(`${id} ${a.kind} ${a.file} ${assetHash(dir, a.file, a.kind === 'set')}\n`);
       }

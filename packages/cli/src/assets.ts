@@ -95,9 +95,13 @@ export interface PackResult {
   upload: string;
 }
 
-/** Writes video/assets.json from the files of video/assets/. */
+/** The file names of the linked assets: they are never release assets (the file stays outside the project). */
+const linkedFiles = (ref: ProjectRef) => new Set(readLibrary(ref.dir).assets.filter((a) => a.linked).map((a) => a.file));
+
+/** Writes video/assets.json from the files of video/assets/. A file with the name of a linked asset stays out. */
 export function packAssets(ref: ProjectRef): PackResult {
-  const names = listAssets(ref);
+  const linked = linkedFiles(ref);
+  const names = listAssets(ref).filter((n) => !linked.has(n));
   if (!names.length) throw new CliError({ rule: 'assets', message: `${ASSETS_DIR}/ has no files` });
   // the release of the repository is public: a private asset never goes into it
   const secret = readLibrary(ref.dir).assets.filter((a) => a.rights?.private && names.includes(a.file)).map((a) => a.id);
@@ -143,9 +147,14 @@ export interface FetchResult {
   fetched: string[];
 }
 
-/** Downloads the missing and changed files of the manifest, then checks every one of them against its SHA-256. */
+/**
+ * Downloads the missing and changed files of the manifest, then checks every one of them against its SHA-256. An entry
+ * with the name of a linked asset is skipped: relink finds that file.
+ */
 export async function fetchAssets(ref: ProjectRef, download: Download = ghDownload): Promise<FetchResult> {
-  const manifest = readManifest(ref);
+  const read = readManifest(ref);
+  const linked = linkedFiles(ref);
+  const manifest = { ...read, assets: read.assets.filter((a) => !linked.has(a.path)) };
   const todo = verifyAssets(ref, manifest);
   const names = todo.map((p) => p.path);
   if (names.length) {

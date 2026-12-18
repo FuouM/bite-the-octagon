@@ -30,11 +30,21 @@ export function projectAssets(dir: string, fontUrl: (rel: string) => string) {
   return { palette, fonts };
 }
 
-/** The library of the project as the page reads it (engine Assets): kind, path, the files of a set, media info. */
-export function pageLibrary(dir: string): AssetMap {
+/**
+ * The library of the project as the page reads it (engine Assets): kind, path, the files of a set, media info.
+ * `linked` gives the URL of a linked asset (a file outside the project). Without it (the static site) a linked asset
+ * is left out: the site has no server that can reach the file.
+ */
+export function pageLibrary(dir: string, linked?: (assetId: string) => string): AssetMap {
   const map: AssetMap = {};
   for (const a of readLibrary(dir).assets) {
-    map[a.id] = { kind: a.kind, path: a.file, ...(a.kind === 'set' ? { files: setFiles(dir, a.file) } : {}), ...(a.media ? { media: a.media } : {}) };
+    if (a.linked && !linked) continue;
+    map[a.id] = {
+      kind: a.kind, path: a.file,
+      ...(a.kind === 'set' ? { files: setFiles(dir, a.file) } : {}),
+      ...(a.media ? { media: a.media } : {}),
+      ...(a.linked && linked ? { url: linked(a.id) } : {}),
+    };
   }
   return map;
 }
@@ -74,10 +84,14 @@ export function engineLines(song: Song): LyricsInputLine[] {
   });
 }
 
-/** How the page reaches the files of a project: `mix` is the URL of the mix, `font` the URL of a font file. */
+/**
+ * How the page reaches the files of a project: `mix` is the URL of the mix, `font` the URL of a font file, `linked`
+ * the URL of a linked asset (dev server only).
+ */
 export interface InputUrls {
   mix: (song: Song) => string;
   font: (rel: string) => string;
+  linked?: (assetId: string) => string;
 }
 
 /** Reads project `id` in `dir` into the body of the page's ProjectInputs. */
@@ -91,6 +105,6 @@ export async function projectInputs(id: string, dir: string, urls: InputUrls) {
     lines: engineLines(song),
     mix: urls.mix(song),
     assets: projectAssets(dir, urls.font),
-    library: pageLibrary(dir),
+    library: pageLibrary(dir, urls.linked),
   };
 }

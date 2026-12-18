@@ -66,6 +66,11 @@ export interface Asset {
   media?: MediaInfo;
   rights?: Rights;
   derived?: Provenance;
+  /**
+   * The file lives outside the repository. `file` is then a name only (`<id>.<ext>`), no file under video/assets/: the
+   * path on this machine is in out/cache/links.json (@pve/core/links). A set is never linked.
+   */
+  linked?: true;
   /** ISO date. */
   added: string;
 }
@@ -166,6 +171,7 @@ export function validateLibrary(doc: unknown): { library?: Library; problems: Li
     if (a.derived !== undefined && (!isRecord(a.derived) || !Array.isArray(a.derived.from) || !isRecord(a.derived.sourceSha))) {
       bad(`${at}.derived`, 'must have from (ids) and sourceSha (id -> SHA-256)');
     }
+    if (a.linked !== undefined && (a.linked !== true || a.kind === 'set')) bad(`${at}.linked`, 'must be true, and a set is never linked');
   });
   // a file inside the folder of a set is part of the set, not an asset of its own
   for (const a of doc.assets as Asset[]) {
@@ -185,6 +191,41 @@ export function formatLibrary(lib: Library): string {
 }
 
 export const emptyLibrary = (): Library => ({ v: 1, bins: [], smart: [], assets: [] });
+
+/**
+ * How restrictive a use is. `unknown` is the most restrictive: nothing is cleared, so a derived asset of an unknown
+ * source cannot claim even non-commercial use. Then `non-commercial`, then `commercial-ok`.
+ */
+export const USE_RANK: Record<AssetUse, number> = { 'commercial-ok': 0, 'non-commercial': 1, unknown: 2 };
+
+/** Licence ids (SPDX, lower case) that allow commercial use. */
+const COMMERCIAL_LICENCES: Record<string, true> = {
+  mit: true, 'apache-2.0': true, 'bsd-2-clause': true, 'bsd-3-clause': true, isc: true, 'cc0-1.0': true, 'cc-by-4.0': true,
+  'cc-by-sa-4.0': true, unlicense: true, 'mpl-2.0': true, 'ofl-1.1': true, zlib: true, 'gpl-3.0': true, 'agpl-3.0': true, 'lgpl-3.0': true,
+};
+
+/** The use that a licence text allows: an `nc` part or "non-commercial" is non-commercial, a known open licence is commercial-ok, else unknown. */
+export function licenceUse(licence: string): AssetUse {
+  const l = licence.trim().toLowerCase();
+  if (/(^|[^a-z])nc([^a-z]|$)|non-?commercial/.test(l)) return 'non-commercial';
+  return Object.hasOwn(COMMERCIAL_LICENCES, l) ? 'commercial-ok' : 'unknown';
+}
+
+/**
+ * The use that a derived asset may have at most: the most restrictive (USE_RANK) of the uses of its sources and of
+ * the licences of its models. A source with no rights counts as unknown. Undefined for an asset that is not derived.
+ */
+export function carriedUse(lib: Library, a: Asset): { use: AssetUse; by: string[] } | undefined {
+  if (!a.derived) return undefined;
+  const uses: [string, AssetUse][] = [
+    ...a.derived.from.map((id): [string, AssetUse] => [id, lib.assets.find((x) => x.id === id)?.rights?.use ?? 'unknown']),
+    ...(a.derived.models ?? []).map((m): [string, AssetUse] => [`model ${m.id}`, licenceUse(m.licence)]),
+  ];
+  if (!uses.length) return undefined;
+  const top = Math.max(...uses.map(([, u]) => USE_RANK[u]));
+  const use = (Object.keys(USE_RANK) as AssetUse[]).find((u) => USE_RANK[u] === top)!;
+  return { use, by: uses.filter(([, u]) => u === use).map(([id]) => id) };
+}
 
 /** What a search can know beyond the library: the ids that something uses. */
 export interface SearchContext { used?: ReadonlySet<string> }

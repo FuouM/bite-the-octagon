@@ -4,9 +4,11 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  ENGINE_FILES, freeId, formatLibrary, ID_RE, idFromName, kindOf, LIBRARY_FILE, searchAssets,
+  carriedUse, ENGINE_FILES, freeId, formatLibrary, ID_RE, idFromName, kindOf, LIBRARY_FILE, searchAssets, USE_RANK,
   type Asset, type AssetUse as AssetRightsUse, type Library, type MediaInfo,
 } from '@pve/core/library';
+import { assetPath, LINKS_FILE, readLinks, writeLinks } from '@pve/core/links';
+import { REPO } from '@pve/core/projects';
 import { codeTokens, SyntaxKind } from '@pve/core/tokens';
 import { assetHash, closure, codeStrings, fileHash, readLibrary, setFiles } from '@pve/core/versions';
 import { ASSETS_DIR } from './assets';
@@ -70,13 +72,27 @@ export function probeMedia(file: string): MediaInfo | undefined {
 
 const MEDIA_KINDS: Record<string, true> = { footage: true, audio: true, image: true };
 
-/** A new library entry for the file or set at `file` (path under video/assets/). */
-function entry(ref: ProjectRef, id: string, file: string, set: boolean, extra: Partial<Asset> = {}): Asset {
-  const abs = path.join(ref.dir, ASSETS_DIR, file);
+/**
+ * A new library entry for the file or set at `file` (path under video/assets/). `linked`: the absolute path of a
+ * linked file, which is read instead.
+ */
+function entry(ref: ProjectRef, id: string, file: string, set: boolean, extra: Partial<Asset> = {}, linked?: string): Asset {
+  const abs = linked ?? path.join(ref.dir, ASSETS_DIR, file);
   const kind = set ? 'set' : kindOf(file);
   const size = set ? setFiles(ref.dir, file).reduce((n, f) => n + statSync(path.join(abs, f)).size, 0) : statSync(abs).size;
   const media = Object.hasOwn(MEDIA_KINDS, kind) ? probeMedia(abs) : undefined;
-  return { id, kind, file, sha256: assetHash(ref.dir, file, set), size, ...(media ? { media } : {}), added: new Date().toISOString().slice(0, 10), ...extra };
+  const sha256 = linked ? fileHash(linked) : assetHash(ref.dir, file, set);
+  return { id, kind, file, sha256, size, ...(media ? { media } : {}), added: new Date().toISOString().slice(0, 10), ...extra, ...(linked ? { linked: true as const } : {}) };
+}
+
+/** The largest file of a GitHub release: a bigger file can only be a linked asset. */
+export const RELEASE_MAX_BYTES = 2 * 1024 ** 3;
+
+/** The link of linked asset `a`, or a CliError that names relink. */
+function linkOf(ref: ProjectRef, a: Asset): string {
+  const p = assetPath(ref.dir, a);
+  if (!p || !existsSync(p)) throw new CliError({ rule: 'asset-missing', message: `linked asset '${a.id}': ${p ? `no file ${p}` : `no path in ${LINKS_FILE}`}`, fix: `pve assets relink --search <folder> -p ${ref.id}` });
+  return p;
 }
 
 /** Paths under video/assets/ that the registry does not cover: no asset, not inside a set, not an engine file or code. */
@@ -131,12 +147,17 @@ function binId(lib: Library, binPath: string): string {
   return b.id;
 }
 
-export interface AddOptions { id?: string; bin?: string; tags?: string[]; private?: boolean; use?: AssetRightsUse }
+export interface AddOptions {
+  id?: string; bin?: string; tags?: string[]; private?: boolean; use?: AssetRightsUse;
+  /** Register the files where they are (no copy): the path goes into out/cache/links.json. */
+  link?: boolean;
+}
 export interface AddResult { added: Asset[]; duplicates: { path: string; id: string }[] }
 
 /**
  * Copies files (or folders, as sets) into video/assets/ as `<id>.<ext>` and registers them. A file with the SHA-256 of an
- * asset is not copied again: that asset gets the tags and bin.
+ * asset is not copied again: that asset gets the tags and bin. `link`: files stay where they are (a folder cannot be
+ * linked). A file over 2 GiB needs `link`, because a release asset cannot be that big.
  */
 export function addAssets(ref: ProjectRef, paths: string[], o: AddOptions): AddResult {
   if (o.id !== undefined && paths.length !== 1) throw new CliError({ rule: 'library', message: '--id takes one path' });
@@ -150,10 +171,16 @@ export function addAssets(ref: ProjectRef, paths: string[], o: AddOptions): AddR
     if (o.private || o.use) a.rights = { ...(a.rights ?? { use: 'unknown' }), ...(o.use ? { use: o.use } : {}), ...(o.private ? { private: true } : {}) };
   };
   mkdirSync(path.join(ref.dir, ASSETS_DIR), { recursive: true });
+  const links = o.link ? readLinks(ref.dir) : {};
   for (const src of paths.map((p) => path.resolve(p))) {
     if (!existsSync(src)) throw new CliError({ rule: 'library', message: `${src}: no such file or folder` });
-    const set = statSync(src).isDirectory();
+    const st = statSync(src);
+    const set = st.isDirectory();
     const name = path.basename(src);
+    if (set && o.link) throw new CliError({ rule: 'library', message: `${src}: a folder cannot be linked`, fix: 'add the files of the folder with --link, or add the folder without --link' });
+    if (!set && !o.link && st.size > RELEASE_MAX_BYTES) {
+      throw new CliError({ rule: 'library', message: `${name} is ${(st.size / 1024 ** 3).toFixed(1)} GiB: a release asset can be 2 GiB at most`, fix: 'add it with --link (the file stays where it is)' });
+    }
     if (!set) {
       const sha = fileHash(src);
       const dup = lib.assets.find((a) => a.sha256 === sha && a.kind !== 'set');
@@ -169,15 +196,123 @@ export function addAssets(ref: ProjectRef, paths: string[], o: AddOptions): AddR
     const file = `${id}${ext}`;
     const dest = path.join(ref.dir, ASSETS_DIR, file);
     if (existsSync(dest)) throw new CliError({ rule: 'library', message: `${ASSETS_DIR}/${file} exists and is no asset`, fix: 'pve assets adopt, or move the file away' });
-    cpSync(src, dest, { recursive: set });
+    if (o.link) links[id] = src;
+    else cpSync(src, dest, { recursive: set });
     taken.add(id);
-    const a = entry(ref, id, file, set, { original: name });
+    const a = entry(ref, id, file, set, { original: name }, o.link ? src : undefined);
     mark(a);
     lib.assets.push(a);
     r.added.push(a);
   }
+  if (o.link) writeLinks(ref.dir, links);
   saveLibrary(ref, lib);
   return r;
+}
+
+export interface RelinkResult {
+  /** Linked assets that got a new path. */
+  relinked: { id: string; path: string }[];
+  /** Linked assets whose file was found nowhere. */
+  missing: string[];
+}
+
+/**
+ * Finds the files of the linked assets whose path is missing below the folders `search`: a file of the same size,
+ * then of the same SHA-256 (so a file of the same name and other content is never taken). Writes links.json.
+ */
+export function relinkAssets(ref: ProjectRef, search: string[]): RelinkResult {
+  const lib = loadLibrary(ref);
+  const links = readLinks(ref.dir);
+  const lost = lib.assets.filter((a) => a.linked && !(Object.hasOwn(links, a.id) && existsSync(links[a.id]!)));
+  const r: RelinkResult = { relinked: [], missing: [] };
+  if (!lost.length) return r;
+  const sizes = new Set(lost.map((a) => a.size));
+  const bySize = new Map<number, string[]>();
+  for (const root of search.map((s) => path.resolve(s))) {
+    if (!existsSync(root) || !statSync(root).isDirectory()) throw new CliError({ rule: 'library', message: `--search ${root}: no such folder` });
+    for (const e of readdirSync(root, { recursive: true, withFileTypes: true })) {
+      if (!e.isFile()) continue;
+      const f = path.join(e.parentPath, e.name);
+      const size = statSync(f).size;
+      if (!sizes.has(size)) continue;
+      const list = bySize.get(size) ?? [];
+      list.push(f);
+      bySize.set(size, list);
+    }
+  }
+  for (const a of lost) {
+    // the same name first: it is the likely one, and its hash is often the only one needed
+    const want = a.original ?? path.basename(a.file);
+    const candidates = [...(bySize.get(a.size) ?? [])].sort((x, y) => Number(path.basename(y) === want) - Number(path.basename(x) === want));
+    const hit = candidates.find((f) => fileHash(f) === a.sha256);
+    if (hit) {
+      links[a.id] = hit;
+      r.relinked.push({ id: a.id, path: hit });
+    } else r.missing.push(a.id);
+  }
+  writeLinks(ref.dir, links);
+  return r;
+}
+
+/** The SHA-256 of the content of asset `a` now: the file or set under video/assets/, or the linked file. */
+function currentHash(ref: ProjectRef, a: Asset): string {
+  return a.linked ? fileHash(linkOf(ref, a)) : assetHash(ref.dir, a.file, a.kind === 'set');
+}
+
+export interface DeriveOptions {
+  from: string[];
+  tool: string;
+  version: string;
+  command: string[];
+  params?: Record<string, unknown>;
+}
+
+/** Records how asset `id` was made (Provenance): its sources with their SHA-256 now, the tool, the command, the date. */
+export function deriveAsset(ref: ProjectRef, id: string, o: DeriveOptions): Asset {
+  const lib = loadLibrary(ref);
+  const a = assetOf(lib, id);
+  if (!o.from.length) throw new CliError({ rule: 'library', message: 'derive needs --from <ids>' });
+  if (o.from.includes(id)) throw new CliError({ rule: 'library', message: `'${id}' cannot be made from itself` });
+  if (!o.command.length) throw new CliError({ rule: 'library', message: 'derive needs the command after --', fix: `pve assets derive ${id} --from <ids> --tool <name> --version <v> -- <command...>` });
+  const sourceSha = Object.fromEntries(o.from.map((s) => [s, currentHash(ref, assetOf(lib, s))]));
+  a.derived = { from: o.from, sourceSha, tool: o.tool, version: o.version, command: o.command, params: o.params ?? a.derived?.params ?? {}, ...(a.derived?.models ? { models: a.derived.models } : {}), made: new Date().toISOString() };
+  saveLibrary(ref, lib);
+  return a;
+}
+
+/**
+ * Runs the stored command of derived asset `id` (in the repository root), then takes the new SHA-256, size and media
+ * of the asset and the SHA-256 of its sources now. `onLine` gets each line that the command writes.
+ */
+export async function rebakeAsset(ref: ProjectRef, id: string, onLine: (line: string) => void = () => {}, cwd = REPO): Promise<Asset> {
+  const a0 = assetOf(loadLibrary(ref), id);
+  if (!a0.derived) throw new CliError({ rule: 'library', message: `'${id}' has no recipe`, fix: `pve assets derive ${id} --from <ids> --tool <name> --version <v> -- <command...>` });
+  const proc = Bun.spawn(a0.derived.command, { cwd, stdout: 'pipe', stderr: 'pipe' });
+  const pump = async (s: ReadableStream<Uint8Array>) => {
+    let buf = '';
+    const dec = new TextDecoder();
+    for await (const chunk of s) {
+      buf += dec.decode(chunk, { stream: true });
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() ?? '';
+      for (const l of lines) onLine(l);
+    }
+    if (buf) onLine(buf);
+  };
+  const [code] = await Promise.all([proc.exited, pump(proc.stdout), pump(proc.stderr)]);
+  if (code !== 0) throw new CliError({ rule: 'library', message: `rebake ${id}: ${a0.derived.command.join(' ')} failed (exit ${code})` });
+  // the command can have written the library itself: read it again
+  const lib = loadLibrary(ref);
+  const a = assetOf(lib, id);
+  const fresh = entry(ref, a.id, a.file, a.kind === 'set', {}, a.linked ? linkOf(ref, a) : undefined);
+  a.sha256 = fresh.sha256;
+  a.size = fresh.size;
+  if (fresh.media) a.media = fresh.media;
+  else delete a.media;
+  const d = a.derived ?? a0.derived;
+  a.derived = { ...d, sourceSha: Object.fromEntries(d.from.map((s) => [s, currentHash(ref, assetOf(lib, s))])), made: new Date().toISOString() };
+  saveLibrary(ref, lib);
+  return a;
 }
 
 /** Where an asset is used. */
@@ -302,6 +437,7 @@ export const isUsed = (u: AssetUsage | undefined) => !!u && (u.refs.length > 0 |
  */
 export function renameAsset(ref: ProjectRef, from: string, to: string): { code: string[]; params: number; file?: string } {
   if (!ID_RE.test(to)) throw new CliError({ rule: 'library', message: `'${to}': lower-case ASCII letters, digits and single dashes` });
+  // (the asset cache is keyed by SHA-256, so a rename keeps it)
   const lib = loadLibrary(ref);
   const a = assetOf(lib, from);
   if (lib.assets.some((x) => x.id === to)) throw new CliError({ rule: 'library', message: `the library has the id '${to}'` });
@@ -319,7 +455,7 @@ export function renameAsset(ref: ProjectRef, from: string, to: string): { code: 
   let file: string | undefined;
   if (base === `${from}${ext}`) {
     file = dir === '.' ? `${to}${ext}` : `${dir}/${to}${ext}`;
-    if (existsSync(path.join(ref.dir, ASSETS_DIR, file))) throw new CliError({ rule: 'library', message: `${ASSETS_DIR}/${file} exists` });
+    if (!a.linked && existsSync(path.join(ref.dir, ASSETS_DIR, file))) throw new CliError({ rule: 'library', message: `${ASSETS_DIR}/${file} exists` });
   }
   const code: string[] = [];
   for (const f of codeFiles(ref)) {
@@ -333,8 +469,17 @@ export function renameAsset(ref: ProjectRef, from: string, to: string): { code: 
   }
   if (params.length) writeFileSync(videoFile, videoText.split(quoted).join(JSON.stringify(to)));
   if (file) {
-    renameSync(path.join(ref.dir, ASSETS_DIR, a.file), path.join(ref.dir, ASSETS_DIR, file));
+    // a linked file keeps its place: only its name in the library changes
+    if (!a.linked) renameSync(path.join(ref.dir, ASSETS_DIR, a.file), path.join(ref.dir, ASSETS_DIR, file));
     a.file = file;
+  }
+  if (a.linked) {
+    const links = readLinks(ref.dir);
+    if (Object.hasOwn(links, from)) {
+      links[to] = links[from]!;
+      delete links[from];
+      writeLinks(ref.dir, links);
+    }
   }
   a.id = to;
   for (const x of lib.assets) {
@@ -347,7 +492,10 @@ export function renameAsset(ref: ProjectRef, from: string, to: string): { code: 
   return { code, params: params.length, ...(file ? { file } : {}) };
 }
 
-/** Removes asset `id` from the library (`deleteFile`: and its file or folder). A used asset needs `force`. */
+/**
+ * Removes asset `id` from the library (`deleteFile`: and its file or folder). A used asset needs `force`. A linked
+ * asset loses its link: its file outside the project is never deleted.
+ */
 export function removeAsset(ref: ProjectRef, id: string, o: { force?: boolean; deleteFile?: boolean }): Asset {
   const lib = loadLibrary(ref);
   const a = assetOf(lib, id);
@@ -357,7 +505,13 @@ export function removeAsset(ref: ProjectRef, id: string, o: { force?: boolean; d
   }
   lib.assets = lib.assets.filter((x) => x !== a);
   saveLibrary(ref, lib);
-  if (o.deleteFile) rmSync(path.join(ref.dir, ASSETS_DIR, a.file), { recursive: true, force: true });
+  if (a.linked) {
+    const links = readLinks(ref.dir);
+    if (Object.hasOwn(links, id)) {
+      delete links[id];
+      writeLinks(ref.dir, links);
+    }
+  } else if (o.deleteFile) rmSync(path.join(ref.dir, ASSETS_DIR, a.file), { recursive: true, force: true });
   return a;
 }
 
@@ -431,8 +585,8 @@ export function refreshAssets(ref: ProjectRef, ids: string[]): string[] {
   const list = ids.length ? ids.map((id) => assetOf(lib, id)) : lib.assets;
   const changed: string[] = [];
   for (const a of list) {
-    if (!existsSync(path.join(ref.dir, ASSETS_DIR, a.file))) throw new CliError({ rule: 'asset-missing', message: `asset '${a.id}': no file ${ASSETS_DIR}/${a.file}` });
-    const fresh = entry(ref, a.id, a.file, a.kind === 'set');
+    if (!a.linked && !existsSync(path.join(ref.dir, ASSETS_DIR, a.file))) throw new CliError({ rule: 'asset-missing', message: `asset '${a.id}': no file ${ASSETS_DIR}/${a.file}` });
+    const fresh = entry(ref, a.id, a.file, a.kind === 'set', {}, a.linked ? linkOf(ref, a) : undefined);
     if (fresh.sha256 !== a.sha256) changed.push(a.id);
     a.sha256 = fresh.sha256;
     a.size = fresh.size;
@@ -462,7 +616,21 @@ export function libraryProblems(ref: ProjectRef): { problems: Problem[]; summary
   const problems: Problem[] = [];
   const at = (i: number) => `assets[${i}]`;
   const current = new Map<string, string>();
+  const links = readLinks(ref.dir);
   lib.assets.forEach((a, i) => {
+    if (a.linked) {
+      // a linked file can be many GB: check takes its size, refresh and relink take its SHA-256
+      const p = assetPath(ref.dir, a, links);
+      if (!p || !existsSync(p)) {
+        problems.push({ severity: 'error', rule: 'asset-missing', file: LINKS_FILE, at: at(i), message: `linked asset '${a.id}' (${a.original ?? a.file}): ${p ? `no file ${p}` : 'no path on this machine'}`, fix: `pve assets relink --search <folder> -p ${ref.id}` });
+        return;
+      }
+      current.set(a.id, a.sha256);
+      if (statSync(p).size !== a.size) {
+        problems.push({ severity: 'error', rule: 'asset-changed', file: LIBRARY_FILE, at: at(i), message: `linked asset '${a.id}': ${p} has another size than in the library`, fix: `pve assets refresh ${a.id} -p ${ref.id} when the change is meant, else pve assets relink` });
+      }
+      return;
+    }
     if (!existsSync(path.join(ref.dir, ASSETS_DIR, a.file))) {
       problems.push({ severity: 'error', rule: 'asset-missing', file: LIBRARY_FILE, at: at(i), message: `asset '${a.id}': no file ${ASSETS_DIR}/${a.file}`, fix: 'pve assets fetch, or put the file back, or pve assets rm' });
       return;
@@ -476,7 +644,12 @@ export function libraryProblems(ref: ProjectRef): { problems: Problem[]; summary
   lib.assets.forEach((a, i) => {
     if (!a.derived) return;
     const stale = a.derived.from.filter((s) => current.get(s) !== a.derived!.sourceSha[s]);
-    if (stale.length) problems.push({ severity: 'warning', rule: 'asset-stale', file: LIBRARY_FILE, at: at(i), message: `asset '${a.id}' was made from ${stale.join(', ')}, which changed since`, fix: `run again: ${a.derived.command.join(' ')}` });
+    if (stale.length) problems.push({ severity: 'warning', rule: 'asset-stale', file: LIBRARY_FILE, at: at(i), message: `asset '${a.id}' was made from ${stale.join(', ')}, which changed since`, fix: `pve assets rebake ${a.id} -p ${ref.id}` });
+    const carried = carriedUse(lib, a);
+    const use = a.rights?.use ?? 'unknown';
+    if (carried && USE_RANK[use] < USE_RANK[carried.use]) {
+      problems.push({ severity: 'warning', rule: 'asset-licence', file: LIBRARY_FILE, at: at(i), message: `derived asset '${a.id}' has use ${use}, but ${carried.by.join(', ')} allow${carried.by.length === 1 ? 's' : ''} only ${carried.use}`, fix: `pve assets set ${a.id} --use ${carried.use} -p ${ref.id}` });
+    }
   });
   const usage = assetUsage(ref, lib);
   for (const u of usage.unknown) {
