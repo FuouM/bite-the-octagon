@@ -46,6 +46,7 @@ Do the steps in this order. The cheapest evidence comes first.
 - Figure or scene: `pve still <times> --figures --precision float --sheet <out.png>` renders the figures alone, clean, on a transparent ground, at their place and size in the video (a figure renderer calls `recordFigure`; docs/ENGINE.md "The figure pass"). Compare two runs with `pve diff --figures a.figures.png b.figures.png`: a difference there is on a figure, a difference only in the normal stills is on the scene.
 - Time and lyric questions: `pve at "bar:129+2b"`, `pve at "bar 38..42" --syl` (syllables, words, glyphs and phrases with times) and `pve at "<text>"` answer them. Do not write a script for this.
 - Join the segments of a render into one MP4: `pve render --name <name> --encode-only`. It names the first missing segment.
+- Continue a stopped render: `pve render --resume --name <name>`. It keeps the frames and settings of that job. To change them, start a new render with another name.
 - Commit: `pve commit -p <id> -m "<summary>"` runs the gate, then commits `projects/<id>/` and the `--paths` (comma-separated) and nothing else. The message gets a `Ran:` list of the steps that passed. Run it only when the human asks for a commit.
 
 ## video.json
@@ -84,6 +85,10 @@ Use expressions, not seconds. Then a cut follows the song when the human re-time
 | `end` | The end of the song. |
 
 After the target: `@beat<=` snaps to the beat at or before it (20 ms tolerance), `@beat~` to the nearest beat, `@downbeat<=` and `@downbeat~` to downbeats. Then offsets: `+2b` (beats), `-1bar`, `+3f` (frames), `+0.1s`. `A || B` uses B when A does not resolve.
+
+By default, a beat offset is 60 / BPM seconds of the song and a bar offset is 4 beats. When the tempo or the meter changes, `bar:12+1bar` is then not `bar:13`. Set `"timing": { "offsets": "measured" }` in `video.json` to move each `b` and `bar` offset along the measured beat and downbeat grid. Frame and second offsets do not change. The default is `"linear"`.
+
+A marker name can contain `-`. `@hook-2` resolves to the marker `hook-2` when it exists. Otherwise it is the marker `hook` minus 2 seconds. To subtract, put a space before the offset (`@hook -2`). `pve check` warns when both markers exist. Every time must be finite, and a clip must end after its start: `pve check` reports a clip that does not as an error.
 
 `pve find <text>` prints every match with an expression that resolves, and its distance from the beat. It searches the romaji, and the Japanese and English of the lyric map when the song has one.
 

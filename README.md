@@ -62,8 +62,10 @@ This repository contains five code-rendered music videos:
 ## Requirements
 
 - [Bun](https://bun.sh) (v1.4+)
-- Google Chrome (headless renderer driven via playwright-core)
-- FFmpeg (with libx264 and AAC support)
+- Google Chrome (headless renderer driven via playwright-core). To use another Chrome or Chromium build, set `PVE_CHROME` to the path of its executable. When `PVE_CHROME` is not set or is empty, the commands use the installed Google Chrome. When the path is not an executable file, each command stops at once with an error that names the path. A render server (`pve serve`) serves only the commands that select the same executable.
+- FFmpeg and ffprobe (with libx264 and AAC support). `pve render` encodes with NVENC by default. Without an NVIDIA GPU, use `--encoder x264`.
+
+Run `bun run pve doctor` to check these tools. It starts Chrome as the commands do and shows a part of its error output when it does not start. It encodes a few frames with the encoder of `pve render` (`--encoder x264` checks the CPU encoder) and starts Vite with the command of the renders.
 - Sibling repository `../Lyric-Sync` (see Setup in `AGENTS.md`)
 
 ## Studio and Preview
@@ -137,9 +139,21 @@ bun run pve gate -p god_ish --quick
 
 The render pipeline operates in two stages:
 1. **Render**: Headless Chrome renders chunks of frames. Chrome streams raw frames over WebSocket to FFmpeg workers. Workers write lossless FFV1 segments in Matroska containers (`yuv420p` BT.709).
-2. **Encode**: FFmpeg concatenates the segments and encodes the final H.264 MP4 with AAC audio on the GPU (`h264_nvenc -preset p7 -tune hq -cq 16`). Use `--encoder x264` to encode on the CPU.
+2. **Encode**: FFmpeg concatenates the segments and encodes the final H.264 MP4 with AAC audio on the GPU (`h264_nvenc -preset p7 -tune hq -cq 16`). Use `--encoder x264` to encode on the CPU. Before it renders frames, `pve render` encodes a few frames with the selected encoder. When that fails, the command stops before the render and names the other encoder. It never changes the encoder by itself.
 
 In the studio UI, users can also export directly to MP4 using browser WebCodecs hardware encoding.
+
+Outputs:
+- The master MP4 is `out/render/<name>/<id>-<name>.mp4`, with `full` at scale 1, `4k` at scale 2. Only a render of the whole edit at a whole scale writes it.
+- A range, a loop range, a WebCodecs export and a scale under 1 make a preview. A preview goes to `out/render/preview/<id>-<w>x<h>-f<f0>-<f1>-<run>.mp4`. It never replaces a master.
+- FFmpeg writes a temporary file next to the output. The output is replaced only when FFmpeg succeeds and ffprobe accepts the file. A failed or cancelled encode keeps the earlier file.
+- A new render removes only the segment files of its folder. "Clear Segments" in the studio does the same. MP4 files and other files stay.
+- `pve render --resume --name <name>` renders the same frames with the same settings as the first run of that job. To change the range or a setting, start a new render.
+- Each segment has a record next to it (`NNNNNN-NNNNNN.json`). The record holds the settings that made the segment and a signature. The signature covers the scene, the files that the scene imports, the asset files, the song data and the edit. A record is written only after FFmpeg finishes the segment.
+- A resume reuses a segment only when its record matches the job. A change of the encode quality or the encoder keeps the segments.
+- The studio shows a segment as stale when its signature changed. It shows a segment as unknown when the segment has no record or a scene import cannot be read. "Encode Final" waits until every segment is up to date.
+- The Master Pipeline renders whole scales (1×, 2×). WebCodecs exports also render 0.5×. The studio offers only the scales of the pipeline that it uses.
+- A WebCodecs export sends whole frames and the exact frame rate. The audio starts at the same frame as the picture.
 
 ## Verification
 

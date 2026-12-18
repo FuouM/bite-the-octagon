@@ -2,11 +2,12 @@
 // pve: the command line of the editor (DESIGN 8.2). Exit 0 = success, 1 = error, 2 = usage error.
 // Every command except init works on one project: --project <id|path>, else PVE_PROJECT, else the folder
 // (or the nearest folder above it) that has video/video.json.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, watch, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { runBench } from './bench';
-import { readServe, ROOT, withPage, type FigureCallInfo } from './browser';
+import { angleOf, readServe, ROOT, serveMatches, withPage, type FigureCallInfo, type ServeState } from './browser';
+import { chromeId } from './chrome';
 import { addBoard, BOARD_T0, renderBoard } from './board';
 import { checkProject } from './check';
 import { importAup } from './aup';
@@ -21,7 +22,9 @@ import { PROJECTS } from '@pve/core/projects';
 import { renderName } from '@pve/core';
 import { runPerf } from './perf';
 import { formatLive, liveAngle, runLive } from './live';
-import { encodeVideo, parseSamples, renderFrames, renderRecord, sheet, stills, type SegmentCodec, type SheetTile } from './render';
+import { encodeVideo, parseSamples, probeEncoder, readManifest as readRenderManifest, renderFrames, renderRecord, sheet, stills, type SegmentCodec, type SheetTile } from './render';
+import { jobSettings } from './renderjob';
+import { segmentSignatures } from '@pve/core/versions';
 import { camStep, cropStrip, frameState, framesAt, judgeSyllable, jumps, JUMP_FLOOR, mainCamera, lyricTargets, marksAt, nameMatcher, union, type LyricCheck, type Rect } from './probe';
 import { audioLanes, audioSummary, candidates, drawGraph, selectTracks, summarize, type FeatureData, type Track } from './motion';
 import type { CamRecord } from '@pve/engine/marks';
@@ -205,6 +208,11 @@ async function runCheck(ref: ProjectRef, json: boolean, compact: boolean): Promi
     console.log(`${errors ? 'FAIL' : 'ok'}  ${ref.id}: ${clips}${r.sceneFiles} scene files, ${fmtCounts(r.problems)} (${ms} ms)`);
   }
   return errors;
+}
+
+/** One line of `serve start` and `serve status`. */
+function serveLine(s: ServeState): string {
+  return `render server pid ${s.pid}: ${s.url}, Chrome ${s.cdp} (${s.angle}, ${s.chrome ?? 'chrome'}), since ${s.since}, stops after ${s.idleMin} min idle`;
 }
 
 /** --golden, --skip, --only, --quick and --keep-going of `gate` and `commit`. */
@@ -1246,9 +1254,9 @@ const COMMANDS: Record<string, Command> = {
       ...PROJECT_OPT, ...SAMPLE_OPT,
       from: sOpt('start: seconds or a time expression (default 0)'),
       to: sOpt('end: seconds or a time expression (default the end of the song)'),
-      name: sOpt('render folder out/render/<name>/ (default <from>_<to> for a range, else full, 4k at --scale 2, or <height>p)'),
-      clips: sOpt('render the segments of these clips (comma-separated) of the render --name again, then encode'),
-      resume: bOpt('render the segments of the render --name that are not complete, then encode'),
+      name: sOpt('render folder out/render/<name>/ (default <from>_<to> for a range, else full, 4k at --scale 2, or <height>p). The master names (full, 4k, <height>p) take only the whole edit at their own scale'),
+      clips: sOpt('render the segments of these clips (comma-separated) of the render --name again, then encode. It keeps the fps and scale of the job, and the range of a job that is not a master'),
+      resume: bOpt('render the segments of the render --name that are not complete, then encode. It keeps the frames and settings of the job (render.json): a different --samples, --shutter, --fps or --scale is an error'),
       'no-encode': bOpt('render the segments only, no MP4'),
       'encode-only': bOpt('render nothing: encode the segments of the render --name'),
       frames: sOpt('root folder of the segments (default PVE_FRAMES, else out/render/<name>/frames): the segments go to <root>/<project>/<name>'),
@@ -1263,7 +1271,7 @@ const COMMANDS: Record<string, Command> = {
       chunk: sOpt('frames that a page renders per request (default 8)'),
       'mem-gb': sOpt('GB of finished frames that may wait for the segment writer before the pages pause (default 1)'),
       noaudio: bOpt('no audio track (default: the song mix, AAC)'),
-      out: sOpt('MP4 file (default out/render/<name>/<project>-<name>.mp4)'),
+      out: sOpt('MP4 file (default out/render/<name>/<project>-<name>.mp4). The encode writes a temporary file next to it and replaces it only after a check'),
       headed: bOpt('show the Chrome windows'),
       'progress-json': bOpt('print PROGRESS: <json> lines (frames, fps, eta, clips) for a UI'),
       'first-frame': sOpt('after the encode, replace frame 0 of the MP4 with this image (thumbnail, as pve first-frame)'),
@@ -1279,24 +1287,59 @@ const COMMANDS: Record<string, Command> = {
       const dir = path.join(p.dir, 'out/render', name);
       const redo = typeof a.values.clips === 'string' ? a.values.clips.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
       const mode = redo ? 'clips' : a.values.resume ? 'resume' : 'new';
-      if (mode !== 'new' && ranged) throw new UsageError(`--${mode} works on an earlier render: give --name, not --from/--to`);
       if (redo && a.values.resume) throw new UsageError('give --clips or --resume, not both');
       const segCodec = str(a, 'segment-codec', 'ffv1') as SegmentCodec;
       if (segCodec !== 'ffv1' && segCodec !== 'x264' && segCodec !== 'nvenc') throw new UsageError('--segment-codec takes ffv1, x264 or nvenc');
       const encoder = str(a, 'encoder', 'nvenc');
       if (encoder !== 'nvenc' && encoder !== 'x264') throw new UsageError('--encoder takes nvenc or x264');
-      const encode = { mix: a.values.noaudio ? null : p.song.prompt.mixPath, encoder, quality: str(a, 'quality', '16'), preset: str(a, 'preset', 'slow'), x264: str(a, 'x264', 'aq-mode=3'), out: typeof a.values.out === 'string' ? path.resolve(a.values.out) : undefined } as const;
+      const thumb = a.values['first-frame'] as string | undefined;
+      // a new frame 0 goes into the encoded file before its check, so a failure leaves the earlier MP4
+      const finish = thumb ? (file: string) => {
+        console.log(`replacing frame 0 with ${thumb}...`);
+        const withThumb = path.join(path.dirname(file), `${path.basename(file, path.extname(file))}.thumb${path.extname(file)}`);
+        try {
+          replaceFirstFrame({ video: file, image: path.resolve(thumb), out: withThumb });
+          copyFileSync(withThumb, file);
+        } finally {
+          rmSync(withThumb, { force: true });
+        }
+        console.log(`replaced frame 0 with ${path.relative(process.cwd(), path.resolve(thumb))}`);
+      } : undefined;
+      const encode = { mix: a.values.noaudio ? null : p.song.prompt.mixPath, encoder, quality: str(a, 'quality', '16'), preset: str(a, 'preset', 'slow'), x264: str(a, 'x264', 'aq-mode=3'), out: typeof a.values.out === 'string' ? path.resolve(a.values.out) : undefined, finish } as const;
       const root = typeof a.values.frames === 'string' ? a.values.frames : process.env.PVE_FRAMES;
       const framesDir = root ? path.resolve(root, id, name) : path.join(dir, 'frames');
+      // the range and settings of the job: --resume and --clips keep those of the earlier job (render.json)
+      const job = jobSettings({
+        project: id, mode, name, duration: p.resolved.duration,
+        from: timeOf(p, fromExpr), to: a.values.to !== undefined ? timeOf(p, toExpr) : p.resolved.duration,
+        fps: num(a, 'fps', p.resolved.fps), ...o, webcodecs: a.values.webcodecs === true,
+        given: {
+          range: ranged, fps: a.values.fps !== undefined, scale: a.values.scale !== undefined, samples: a.values.samples !== undefined,
+          shutter: a.values.shutter !== undefined, webcodecs: a.values.webcodecs !== undefined,
+        },
+      }, mode !== 'new' && existsSync(path.join(dir, 'render.json')) ? readRenderManifest(dir) : null);
+      // only the master job writes a master MP4, also through --out
+      const masterOut = encode.out ? /-(full|4k|\d+p)\.mp4$/.exec(encode.out)?.[1] : undefined;
+      if (masterOut && masterOut !== name && encode.out === path.join(p.dir, 'out/render', masterOut, `${id}-${masterOut}.mp4`)) {
+        throw new UsageError(`--out is the master MP4 of '${masterOut}': only the render of the whole edit with --name ${masterOut} writes it`);
+      }
+      // the encoder of the encode stage must work before the frames render, not at the end of a long render. The
+      // command keeps the encoder that it gets (no fallback to another one): the error names the other choice.
+      if (!a.values['no-encode']) {
+        const copies = mode === 'new' && !a.values['encode-only'] ? a.values.webcodecs === true : existsSync(path.join(dir, 'render.json')) && readRenderManifest(dir).webcodecs === true;
+        const probe = copies ? null : probeEncoder(encode);
+        if (probe && !probe.ok) throw new Error(`--encoder ${encoder}: ${probe.detail}. ${encoder === 'nvenc' ? 'Render with --encoder x264 (H.264 on the CPU), or run' : 'Run'} pve doctor --encoder ${encoder}`);
+      }
 
       if (!a.values['encode-only']) {
         const { commit, dirty } = gitState();
         const r = await renderFrames({
-          project: id, dir, name, framesDir, fps: num(a, 'fps', p.resolved.fps), ...o,
-          from: timeOf(p, fromExpr), to: a.values.to !== undefined ? timeOf(p, toExpr) : p.resolved.duration, clips: p.resolved.clips.map((c) => ({ id: c.id, start: c.start })), mode, redo,
+          project: id, dir, name, framesDir, ...job,
+          clips: p.resolved.clips.map((c) => ({ id: c.id, start: c.start })), mode, redo,
           workers: num(a, 'workers', 2), chunk: num(a, 'chunk', 8), memGb: num(a, 'mem-gb', 1), headed: a.values.headed === true,
           segmentCodec: segCodec,
-          webcodecs: a.values.webcodecs === true,
+          // what each segment depends on: its record keeps it, resume and the studio compare it
+          signatures: (segs) => segmentSignatures(p.dir, p.resolved, p.song, segs),
           onProgress: a.values['progress-json'] ? (p) => {
             process.stdout.write(`\nPROGRESS: ${JSON.stringify(p)}\n`);
           } : undefined,
@@ -1320,15 +1363,6 @@ const COMMANDS: Record<string, Command> = {
       console.log(`\nwrote ${path.relative(process.cwd(), e.out)} (encode ${e.seconds.toFixed(1)} s)`);
       if (a.values['progress-json']) {
         process.stdout.write(`\nPROGRESS: ${JSON.stringify({ status: 'complete', outputFile: path.relative(process.cwd(), e.out) })}\n`);
-      }
-      const thumb = a.values['first-frame'] as string | undefined;
-      if (thumb) {
-        console.log(`replacing frame 0 with ${thumb}...`);
-        const tmpOut = path.join(path.dirname(e.out), `${path.basename(e.out, path.extname(e.out))}.thumb-tmp${path.extname(e.out)}`);
-        replaceFirstFrame({ video: e.out, image: path.resolve(thumb), out: tmpOut });
-        copyFileSync(tmpOut, e.out);
-        try { unlinkSync(tmpOut); } catch {}
-        console.log(`replaced frame 0 with ${path.relative(process.cwd(), path.resolve(thumb))}`);
       }
       return EXIT.ok;
     },
@@ -1439,11 +1473,13 @@ const COMMANDS: Record<string, Command> = {
   },
   doctor: {
     args: '',
-    summary: 'Bun, ffmpeg, Chrome, GPU, timer query support, Lyric-Sync link, Vite',
-    options: JSON_OPT,
+    summary: 'Bun, ffmpeg and a short encode with the encoder of pve render, ffprobe, Chrome (PVE_CHROME), GPU, timer query support, Lyric-Sync link, Vite and the command that starts it',
+    options: { ...JSON_OPT, encoder: sOpt('the encoder to check: nvenc (default, as pve render) or x264') },
     async run(a) {
       const t0 = performance.now();
-      const found = await doctor();
+      const encoder = str(a, 'encoder', 'nvenc');
+      if (encoder !== 'nvenc' && encoder !== 'x264') throw new UsageError('--encoder takes nvenc or x264');
+      const found = await doctor({ encoder });
       if (a.values.json) print(found);
       else {
         console.log(table(found.map((f) => [f.name, f.ok ? 'ok' : 'FAIL', f.detail]), undefined, ''));
@@ -1607,7 +1643,7 @@ const COMMANDS: Record<string, Command> = {
   },
   serve: {
     args: 'start | stop | status | run',
-    summary: 'the render server: keeps a dev server and a headless Chrome running between commands. While it runs, every command opens its pages in that Chrome (no start of Vite and Chrome), and still, look, probe, seam and nan reuse a warm page of the same clips (no page boot). A warm page with older sources than the files closes and boots again. start: in the background, prints the state (and returns at once when one runs); stop; status: the state and the pages; run: in this process. It serves the commands of its ANGLE backend only (PVE_ANGLE). PVE_NO_SERVE=1 makes a command start its own',
+    summary: 'the render server: keeps a dev server and a headless Chrome running between commands. While it runs, every command opens its pages in that Chrome (no start of Vite and Chrome), and still, look, probe, seam and nan reuse a warm page of the same clips (no page boot). A warm page with older sources than the files closes and boots again. start: in the background, prints the state (and returns at once when one runs); stop; status: the state and the pages; run: in this process. It serves the commands of its ANGLE backend (PVE_ANGLE) and Chrome binary (PVE_CHROME) only. PVE_NO_SERVE=1 makes a command start its own',
     options: {
       ...JSON_OPT,
       idle: sOpt('minutes without a command, then the server stops (default 30)'),
@@ -1620,7 +1656,8 @@ const COMMANDS: Record<string, Command> = {
       if (sub === 'run') { await runServe(idle); return EXIT.ok; }
       if (sub === 'start') {
         const s = await startServe(idle);
-        console.log(a.values.json ? JSON.stringify(s) : `render server pid ${s.pid}: ${s.url}, Chrome ${s.cdp} (${s.angle}), since ${s.since}, stops after ${s.idleMin} min idle`);
+        console.log(a.values.json ? JSON.stringify(s) : serveLine(s));
+        if (!a.values.json && !serveMatches(s)) console.error(`note: the render server runs ${s.chrome ?? 'chrome'} (${s.angle}), this shell selects ${chromeId()} (${angleOf()}): commands of this shell start their own Chrome. Stop the server with pve serve stop, then start it again`);
         return EXIT.ok;
       }
       if (sub === 'stop') {
@@ -1633,7 +1670,7 @@ const COMMANDS: Record<string, Command> = {
         if (!s) { console.log(a.values.json ? 'null' : 'no render server runs (start one with pve serve start)'); return EXIT.ok; }
         const ps = await servePages(s);
         if (a.values.json) { console.log(JSON.stringify({ ...s, pages: ps })); return EXIT.ok; }
-        console.log(`render server pid ${s.pid}: ${s.url}, Chrome ${s.cdp} (${s.angle}), since ${s.since}, stops after ${s.idleMin} min idle`);
+        console.log(serveLine(s));
         for (const pg of ps) console.log(`  ${pg.project}  clips ${pg.only}  ${pg.leased ? `in use by pid ${pg.leased}` : pg.warm ? `warm, idle ${pg.idleS} s` : 'in use (not warm)'}`);
         return EXIT.ok;
       }
@@ -1778,7 +1815,7 @@ const COMMANDS: Record<string, Command> = {
   },
   'verify-export': {
     args: '',
-    summary: 'check a full render: it decodes with no stream errors, its duration is the song duration (within 0.05 s), the video is H.264 at the size and fps of video.json, the audio is AAC with 2 channels at the sample rate of the mix',
+    summary: 'check a full render: it decodes with no stream errors, its duration is the song duration (within 0.05 s), the video is H.264 at the size and fps of video.json (fps compared as a number), the audio is AAC with 2 channels at the sample rate of the mix, the video and the audio each start at 0 s and end at the song duration (within 0.05 s)',
     options: { ...PROJECT_OPT, input: sOpt('MP4 file (default <project>/out/render/full/<id>-full.mp4, the render with no range)') },
     async run(a) {
       if (a.positionals.length) throw new UsageError('verify-export takes no arguments');

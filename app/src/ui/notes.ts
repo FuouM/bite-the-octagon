@@ -7,6 +7,7 @@ import { EditorState } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo, undoDepth, redoDepth } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { apiJson, apiUrl, postJson } from './api';
+import { fmtBarBeatText, frameAt, type BarBeat } from './timecode';
 
 export interface NoteItem {
   id: string; // Small random hash e.g. "a7f3"
@@ -18,7 +19,10 @@ export interface NoteItem {
 export interface PlaybackContext {
   getTime: () => number;
   getClip: () => string;
-  getBarBeat: () => { bar: number; beat: number };
+  /** The project frame rate of video.json: note frame numbers count these frames. */
+  getFps: () => number;
+  /** Bar and beat at getTime() (barBeatAt). */
+  getBarBeat: () => BarBeat;
   pause: () => void;
 }
 
@@ -367,7 +371,7 @@ export class NotesEditor {
     const m = Math.floor(t / 60);
     const s = t % 60;
     const timeStr = `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`;
-    const barStr = `${String(Math.max(1, Math.floor(bb.bar) + 1)).padStart(3, '0')}.${Math.floor(bb.beat % 4) + 1}`;
+    const barStr = fmtBarBeatText(bb);
 
     const block = [
       '```pvemd',
@@ -375,7 +379,7 @@ export class NotesEditor {
       `  "note": "${activeHash}",`,
       `  "time": "${timeStr}",`,
       `  "seconds": ${Number(t.toFixed(3))},`,
-      `  "frame": ${Math.floor(t * 30)},`,
+      `  "frame": ${frameAt(t, this.ctx.getFps())},`,
       `  "bar": "${barStr}",`,
       `  "clip": "${clipId}"`,
       '}',
@@ -484,13 +488,13 @@ export class NotesEditor {
     const m = Math.floor(t / 60);
     const s = t % 60;
     const timeStr = `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`;
-    const barStr = `${String(Math.max(1, Math.floor(bb.bar) + 1)).padStart(3, '0')}.${Math.floor(bb.beat % 4) + 1}`;
+    const barStr = fmtBarBeatText(bb);
 
     const pvemdJson = {
       note: activeHash,
       time: timeStr,
       seconds: Number(t.toFixed(3)),
-      frame: Math.floor(t * 30),
+      frame: frameAt(t, this.ctx.getFps()),
       bar: barStr,
       clip: clipId,
       rect: [frameX, frameY, frameW, frameH],

@@ -3,7 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { at, coordinate, pointAt } from '../src/locate';
 import { CliError } from '../src/out';
-import { openView } from '../src/project';
+import { openView, timeOf } from '../src/project';
 import { makeProject } from './fixture';
 
 const O = { syl: false, frames: false, max: 20 };
@@ -96,4 +96,37 @@ test('a raw file that changed after the map was written is an error that names t
   const raw = path.join(noEdit.dir, 'user_input/lyrics.raw.jp.txt');
   writeFileSync(raw, 'ハロ世\n歌猫\n');
   await expect(openView(noEdit.dir)).rejects.toMatchObject({ problem: { rule: 'lyric-map', at: 'lines[1].jp' } });
+});
+
+test('colon forms and numeric expressions read as the timeline reads them; `bar 1.3` stays bar.beat', () => {
+  // bar:1.3 is 0.3 bar after bar 1 (0.5 + 0.3 x 2 s). bar 1.3 is beat 3 of bar 1.
+  for (const q of ['bar:1.3', 'bar:1.3+0s', 'bar:2', 'bar:3', 'beat:3', '2+1b', '2@beat~', '1.2@beat<= +1b']) {
+    expect(coordinate(v, q)).toBe(timeOf(v, q));
+    expect(at(v, q, O)[0]!.t).toBe(Math.round(timeOf(v, q) * 1000) / 1000);
+  }
+  expect(at(v, 'bar:1.3', O)[0]!.t).toBe(1.1);
+  expect(at(v, 'bar:1.3+0s', O)[0]!.t).toBe(at(v, 'bar:1.3', O)[0]!.t);
+  expect(at(v, '2+1b', O)[0]!.t).toBe(2.5);
+  expect(at(v, '2@beat~', O)[0]!.t).toBe(2);
+  expect(at(v, 'bar 1.3', O)[0]!.t).toBe(1.5);
+  expect(at(v, 'bar1.3', O)[0]!.t).toBe(1.5);
+  expect(at(v, 'beat 3', O)[0]!.t).toBe(2);
+});
+
+test('a line without words gives the line and no syllable; asking for its syllable is a locator error', async () => {
+  const p = makeProject();
+  try {
+    const file = path.join(p.dir, 'user_input/lyrics.calibrated.json');
+    const doc = JSON.parse(readFileSync(file, 'utf8'));
+    doc.lines[0].words = [];
+    writeFileSync(file, JSON.stringify(doc));
+    const empty = await openView(p.dir);
+    const [point] = at(empty, '1', O);
+    expect(point!.line).toMatchObject({ i: 0 });
+    expect(point!.syl).toBeUndefined();
+    expect(pointAt(empty, 1, { ...O, syl: true }).line).toMatchObject({ i: 0, syl: [], wd: [] });
+    expect(() => at(empty, 'syl 0.0', O)).toThrow(CliError);
+  } finally {
+    p.cleanup();
+  }
 });
