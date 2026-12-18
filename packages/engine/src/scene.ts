@@ -30,6 +30,12 @@ export interface SceneCtx {
   /** The library entry of asset `id`: kind, path, the files of a set, media info. Throws for an unknown id. */
   assetInfo(id: string): AssetInfo;
   /**
+   * Registers an asynchronous step of each frame (a decode of footage, see footage.ts). Engine.prepare calls `hook` with
+   * the span of song times [from, to] of the frame (its sub-frames included) when the span overlaps this clip, and every
+   * caller awaits it before Engine.render. The hook returns null when its inputs of the span are ready.
+   */
+  beforeFrame(hook: FrameHook): void;
+  /**
    * For a `moving` entry of Scene.tileMasked, before drawing into it in a sub-frame: its texel at uv is read
    * on screen at uv * map.xy + map.zw this sub-frame (a zoom or pan), so its tile mask is mapped there; null
    * draws it whole. A no-op outside masked sub-frames.
@@ -69,6 +75,9 @@ export function perRenderer<T>(make: (ctx: SceneCtx) => Promise<T>): (ctx: Scene
     return shared;
   };
 }
+
+/** A step before a frame (SceneCtx.beforeFrame): null when ready, else a promise that resolves when ready. */
+export type FrameHook = (from: number, to: number) => Promise<void> | null;
 
 export interface Frame {
   /** Song time (s). In sub-frame rendering (motion blur), this is the sub-frame's time. */

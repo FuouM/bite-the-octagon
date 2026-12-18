@@ -119,7 +119,7 @@ export async function runPerf(o: PerfOptions): Promise<PerfResult> {
           return promise;
         };
         // warm-up: the first frame of a clip pays its lazy set-up once
-        p.still(n0 / fps);
+        await p.still(n0 / fps);
         for (let i = 0; i < 5; i++) await frame();
         const out: { n: number; t: number; cpu: number; interval: number; tag?: string }[] = [];
         // the counters: three keeps, for each material, the facts that its program came from. A fact that is new after a draw made
@@ -178,7 +178,7 @@ export async function runPerf(o: PerfOptions): Promise<PerfResult> {
           const tCur = n / fps;
           tNow = tCur;
           const w0 = performance.now();
-          p.still(tCur);
+          await p.still(tCur);
           const cpu = performance.now() - w0;
           const now = await frame();
           let tag: string | undefined;

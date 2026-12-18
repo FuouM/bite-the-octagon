@@ -87,9 +87,9 @@ export async function rigCheck(page: Page, src: string, id: string, spec: RigSpe
 async function record(page: Page, times: number[], o: Omit<StillOptions, 'scale'>) {
   await page.evaluate(() => { (window as unknown as RigWindow).__pveRigCapture = []; });
   for (const t of times) {
-    await deadline(page.evaluate(({ t, samples, shutter, fps }) => {
+    await deadline(page.evaluate(async ({ t, samples, shutter, fps }) => {
       const w = window as unknown as RigWindow, list = w.__pveRigCapture!, from = list.length;
-      w.__pve!.still(t, samples, shutter, fps);
+      await w.__pve!.still(t, samples, shutter, fps);
       for (let i = from; i < list.length; i++) { list[i]!.frame = t; list[i]!.n = i - from; }
     }, { t, samples: o.samples, shutter: o.shutter, fps: o.fps }), FRAME_MS, `the frame at ${t} s`);
   }
@@ -146,7 +146,7 @@ export async function rigMatrix(page: Page, src: string, id: string, tiles: RigT
 async function grabTile(page: Page, i: number): Promise<Image> {
   const b64 = await deadline(page.evaluate(async (t) => {
     const p = (window as unknown as PveWindow).__pve!;
-    p.still(t, 1, 0.5);
+    await p.still(t, 1, 0.5);
     const px = await p.engine.readPixelsAsync();
     let s = '';
     for (let k = 0; k < px.length; k += 0x8000) s += String.fromCharCode(...px.subarray(k, k + 0x8000));

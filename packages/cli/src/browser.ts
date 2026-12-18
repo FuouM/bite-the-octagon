@@ -43,7 +43,7 @@ export interface PveExport {
   duration: number;
   errors: string[];
   timeline: { id: string; start: number; end: number }[];
-  still(t: number, samples?: number | AdaptiveSampling, shutter?: number, fps?: number): number;
+  still(t: number, samples?: number | AdaptiveSampling, shutter?: number, fps?: number): Promise<number>;
   png(): Promise<string>;
   /** The named objects of the last rendered frame (scenes call `mark` from @pve/engine/marks). */
   marks(): Mark[];

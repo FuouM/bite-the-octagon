@@ -14,6 +14,7 @@ import { importAup } from './aup';
 import { fetchAssets, MANIFEST_FILE, packAssets, readManifest } from './assets';
 import { addAssets, adoptAssets, assetUsage, deriveAsset, findAssets, isUsed, loadLibrary, rebakeAsset, refreshAssets, relinkAssets, removeAsset, renameAsset, setAsset, tagAsset, type AssetUsage, type SetFields } from './library';
 import { cacheAssets, CHEAP_ITEMS, pruneCache, type CacheProgress } from './assetcache';
+import { makeIntra } from './intra';
 import type { Asset, AssetUse } from '@pve/core/library';
 import { initProject } from './init';
 import { at } from './locate';
@@ -281,8 +282,8 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   assets: {
-    args: 'adopt | add <path...> | list [query] | find <query> | info <id> | usage [id] | tag <id> <+tag|-tag...> | set <id> | mv <id> <new-id> | rm <id> | refresh [id...] | cache [id...] | relink | derive <id> -- <command...> | rebake <id> | pack | fetch',
-    summary: 'the asset library video/library.json: each file of video/assets/ that a scene reads has a stable id (ctx.asset(id)), a kind, its SHA-256, marks and rights. adopt: register the files that have no asset (--set folders become one set asset each). add: copy files or folders in as <id>.<ext> and register them (a file with the SHA-256 of an asset gets that asset\'s tags). list/find: search (words; kind: tag: bin: flag: use:ok|nc private:yes used:yes|no dur:>10 w:>=1920 fps:60 size: rating:; - excludes). info: one asset and its use. usage: where each asset is used (code strings, scenes, clips). tag, set: marks and rights. mv: a new id, in the library, the file name, the code and the clip params. rm: take an asset out (a used one needs --force). refresh: hash and probe again after a meant change. pack/fetch: the flat files of video/assets/ are assets of the GitHub release <id>-assets (video/assets.json): pack writes the manifest and prints the gh release upload command (not run) and refuses private assets, fetch downloads missing or changed files and checks each SHA-256 (both skip linked assets). cache: make the missing or outdated preview files in out/cache/assets/<sha>/ (probe.json, poster.webp, strip.webp, proxy.mp4 for footage above 1080p, with variable frame rate or a codec Chrome cannot play), one at a time; --prune removes the folders of content no asset has. add and adopt make the probe and poster at once. add --link registers a file where it is (the path goes into out/cache/links.json, never git). relink --search <folders>: find the moved files of linked assets by size, then SHA-256. derive <id> --from <ids> --tool <t> --version <v> -- <command...>: record how an asset was made. rebake <id>: run that command again (in the repository root) and take the new SHA-256s',
+    args: 'adopt | add <path...> | list [query] | find <query> | info <id> | usage [id] | tag <id> <+tag|-tag...> | set <id> | mv <id> <new-id> | rm <id> | refresh [id...] | cache [id...] | intra <id...> | relink | derive <id> -- <command...> | rebake <id> | pack | fetch',
+    summary: 'the asset library video/library.json: each file of video/assets/ that a scene reads has a stable id (ctx.asset(id)), a kind, its SHA-256, marks and rights. adopt: register the files that have no asset (--set folders become one set asset each). add: copy files or folders in as <id>.<ext> and register them (a file with the SHA-256 of an asset gets that asset\'s tags). list/find: search (words; kind: tag: bin: flag: use:ok|nc private:yes used:yes|no dur:>10 w:>=1920 fps:60 size: rating:; - excludes). info: one asset and its use. usage: where each asset is used (code strings, scenes, clips). tag, set: marks and rights. mv: a new id, in the library, the file name, the code and the clip params. rm: take an asset out (a used one needs --force). refresh: hash and probe again after a meant change. intra: encode footage to an all-intra H.264 pack in out/cache/assets/ (frame-exact footage in scenes, engine footageLayer). pack/fetch: the flat files of video/assets/ are assets of the GitHub release <id>-assets (video/assets.json): pack writes the manifest and prints the gh release upload command (not run) and refuses private assets, fetch downloads missing or changed files and checks each SHA-256 (both skip linked assets). cache: make the missing or outdated preview files in out/cache/assets/<sha>/ (probe.json, poster.webp, strip.webp, proxy.mp4 for footage above 1080p, with variable frame rate or a codec Chrome cannot play), one at a time; --prune removes the folders of content no asset has. add and adopt make the probe and poster at once. add --link registers a file where it is (the path goes into out/cache/links.json, never git). relink --search <folders>: find the moved files of linked assets by size, then SHA-256. derive <id> --from <ids> --tool <t> --version <v> -- <command...>: record how an asset was made. rebake <id>: run that command again (in the repository root) and take the new SHA-256s',
     options: {
       ...PROJECT_OPT, ...JSON_OPT,
       set: sOpt('adopt: folders of video/assets/ that become one set asset each (comma-separated)'),
@@ -299,7 +300,7 @@ const COMMANDS: Record<string, Command> = {
       author: sOpt('set: who made it'),
       licence: sOpt('set: its licence (OFL-1.1, CC-BY-4.0, ...)'),
       people: sOpt('set: yes when it shows real people, no otherwise'),
-      force: bOpt('rm: also when the asset is used'),
+      force: bOpt('rm: also when the asset is used. intra: make the pack again when it is current'),
       delete: bOpt('rm: also delete the file or folder'),
       link: bOpt('add: register the files where they are, with no copy (the path goes into out/cache/links.json); needed for a file over 2 GiB'),
       search: sOpt('relink: folders to search below for the files of linked assets whose path is missing (comma-separated)'),
@@ -505,12 +506,23 @@ const COMMANDS: Record<string, Command> = {
           else console.log(changed.length ? `new SHA-256: ${changed.join(', ')}` : 'no asset changed');
           return EXIT.ok;
         }
+        case 'intra': {
+          // the intra pack of footage (engine footage.ts): an all-intra H.264 stream and its index in the asset's cache folder
+          if (!rest.length) throw new UsageError('assets intra takes one or more footage ids');
+          const lib = loadLibrary(ref);
+          const missing = rest.find((id) => !lib.assets.some((x) => x.id === id));
+          if (missing) throw new CliError({ rule: 'library', message: `no asset '${missing}'`, fix: 'pve assets list' });
+          const made = rest.map((id) => makeIntra(ref, lib.assets.find((x) => x.id === id)!, { force: a.values.force === true }));
+          if (json) print(made);
+          else for (const r of made) console.log(`${r.id}: ${r.made ? 'made' : 'current'} ${r.frames} frames ${r.width}x${r.height} at ${r.fps[0]}/${r.fps[1]} fps, ${size(r.bytes)} in ${r.folder}`);
+          return EXIT.ok;
+        }
         case 'pack':
         case 'fetch':
           if (rest.length) throw new UsageError(`assets ${sub} takes no arguments`);
           break;
         default:
-          throw new UsageError('assets takes adopt, add, list, find, info, usage, tag, set, mv, rm, refresh, cache, relink, derive, rebake, pack or fetch');
+          throw new UsageError('assets takes adopt, add, list, find, info, usage, tag, set, mv, rm, refresh, cache, intra, relink, derive, rebake, pack or fetch');
       }
       if (sub === 'pack') {
         const r = packAssets(ref);

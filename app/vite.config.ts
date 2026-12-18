@@ -9,6 +9,7 @@ import { perfApi } from './scripts/api-perf';
 import { chatApi } from './scripts/api-chat';
 import { renderApi } from './scripts/api-render';
 import { assetJobsApi, linkedUrl } from './scripts/api-assetjobs';
+import { assetCacheApi } from './scripts/api-assetcache';
 import { projectInputs } from './scripts/inputs';
 import { inputsHash, sceneVersions } from './scripts/versions';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
@@ -110,6 +111,7 @@ function projects(): Plugin {
         if (await perfApi(req, res, url)) return;
         if (await renderRoute(req, res, url)) return;
         if (await assetJobsRoute(req, res, url)) return;
+        if (await assetCacheApi(req, res, url)) return;
         const m = /^\/api\/project(?:\/([^/?#]*))?(?:[?#].*)?$/.exec(url);
         if (!m) return next();
         try {
@@ -120,6 +122,7 @@ function projects(): Plugin {
             mix: (song) => `/projects/${id}/${normalizePath(path.relative(dir, song.prompt.mixPath)).split('/').map(encodeURIComponent).join('/')}`,
             font: (rel) => `/projects/${id}/video/assets/fonts/${rel}`,
             linked: (asset) => linkedUrl(id, asset),
+            cache: (sha, file) => `/api/project/${encodeURIComponent(id)}/assets/cache/${sha}/${file}`,
           });
           // (without the library: a scene's version hashes the assets that its code names, see sceneVersions)
           const { library: _library, ...versioned } = body;

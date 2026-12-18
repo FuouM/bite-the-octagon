@@ -20,6 +20,14 @@ export interface MediaInfo {
   audio?: { codec: string; rate: number; channels: number };
 }
 
+/** The URLs of the intra pack of a footage asset (`pve assets intra`, engine footage.ts): its index and its stream. */
+export interface AssetIntra {
+  /** intra.json (IntraIndex). */
+  index: string;
+  /** intra.h264: the all-intra H.264 stream; the server answers range requests. */
+  stream: string;
+}
+
 /** An asset as the page sees it. */
 export interface AssetInfo {
   kind: AssetKind;
@@ -30,6 +38,8 @@ export interface AssetInfo {
   media?: MediaInfo;
   /** The URL of a linked asset (a file outside the project, served by id): it replaces the base URL + path. */
   url?: string;
+  /** Footage only: the intra pack, when it exists and is made by the current recipe. Never on the static site. */
+  intra?: AssetIntra;
 }
 
 /** Asset id -> asset. */

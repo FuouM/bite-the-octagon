@@ -53,7 +53,7 @@ export async function stills(page: Page, items: { t: number; file: string }[], o
       arrived = Promise.withResolvers<Uint8Array>();
       const got = await deadline(page.evaluate(async ([t, s, sh, fps, url]) => {
         const p = (window as unknown as PveWindow).__pve!;
-        const n = p.still(t, s, sh, fps);
+        const n = await p.still(t, s, sh, fps);
         // (a Blob body: Chrome sends a typed array body about ten times slower)
         const sent = await fetch(url, { method: 'POST', body: new Blob([await p.engine.readPixelsAsync()]) });
         if (!sent.ok) throw new Error(`the pixels of the still were not taken (HTTP ${sent.status})`);
@@ -109,7 +109,7 @@ export async function sheet(page: Page, tiles: SheetTile[], cols: number, out: s
     await deadline(page.evaluate(async ({ tile, x, y, cw, ch, lab, samples, shutter, fps, crop, figures }) => {
       const w = window as unknown as SheetWindow;
       const p = w.__pve!;
-      p.still(tile.t, samples, shutter, fps);
+      await p.still(tile.t, samples, shutter, fps);
       const c = w.__sheet!.getContext('2d')!;
       let frame: CanvasImageSource & { width: number } = document.getElementById('c') as HTMLCanvasElement;
       if (figures) {

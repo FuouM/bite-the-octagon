@@ -586,6 +586,38 @@ A step where the whole figure switches gives no `jump` and no `slide`. Two kinds
 - The use of a derived asset is at most the most restrictive use of its sources and of the licences of its models. The order, from the most restrictive: `unknown`, `non-commercial`, `commercial-ok`. A source with no rights is `unknown`. A model licence with an `nc` part or "non-commercial" is `non-commercial`. A known open licence (MIT, Apache-2.0, CC-BY-4.0, ...) is `commercial-ok`. Any other licence is `unknown`. `pve check` warns when the asset claims a less restrictive use (`asset-licence`).
 - The dev server starts cache and rebake jobs at `POST /api/project/<id>/assets/jobs/cache` (`{ ids?, prune? }`) and `.../jobs/rebake` (`{ id }`). It sends each progress line as the event `pve:asset-job`. `GET .../assets/jobs` gives the job that runs now, and `POST .../jobs/cancel` stops it.
 
+### Footage
+
+A scene shows a footage asset frame-exact by song time with `footageLayer` (`@pve/engine/footage`). The same song time always gives the same frame and the same pixels, in stills, in exports and in any render order.
+
+1. Run `pve assets intra <id> -p <project>`. It encodes the footage with ffmpeg to an all-intra H.264 stream (every frame is a key frame with its own SPS and PPS, 8-bit 4:2:0, BT.709, at most 1920 px wide, at the exact frame rate of the asset). It writes `intra.h264` and its index `intra.json` (codec, size, fps, the byte range and the time of each frame) to the cache folder of the asset, `out/cache/assets/<sha[0:2]>/<sha>/`. Git ignores that folder. `--force` makes the pack again.
+2. In `init`, ask for a layer. In `render`, ask for the texture of the frame time.
+
+```ts
+import type * as THREE from 'three';
+import { footageLayer, type FootageLayer } from '@pve/engine/footage';
+import { Scene, type Frame } from '@pve/engine/scene';
+
+export default class Footage extends Scene {
+  private layer!: FootageLayer;
+  async init() {
+    // footage time = (song time - offset) * speed
+    this.layer = await footageLayer(this.ctx, 'teto-dance', { offset: this.ctx.start, speed: 1 });
+  }
+  render(f: Frame, out: THREE.WebGLRenderTarget) {
+    this.ctx.comp.draw(this.ctx.renderer, this.layer.texture(f.t), out, { mode: 'replace', premult: false });
+  }
+}
+```
+
+- The frame at song time `t` is `floor((t - offset) * speed * fps + 1e-6)`, clamped to the first and the last frame. The default offset is the start of the clip.
+- `layer.texture(t)` is a linear RGB texture of the footage size. The layer holds one frame at a time: a second call for another frame draws over the first texture. Make two layers to show two frames at once.
+- The page decodes a frame with WebCodecs (the software decoder) from its own bytes. H.264 decoding is exact, and a shader converts the planes to RGB. A decode is asynchronous, so the engine decodes before the frame: every caller of `Engine.render` first awaits `Engine.prepare(t)` (the CLI, the exports and the benchmarks do). A live loop (the studio, the player) calls `Engine.liveReady(t)` and renders when it returns true. A scene registers its own asynchronous step with `ctx.beforeFrame(hook)`.
+- Without a current pack, `footageLayer` throws an error that names `pve assets intra <id>`.
+- Do not show footage in a stateful scene: its preroll renders frames that `Engine.prepare` did not decode.
+- The static site carries no intra packs: they are large, and footage can show private people. `site-data.ts` fails when a clip uses a footage asset.
+- The dev server sends the files of a cache folder at `/api/project/<id>/assets/cache/<sha>/<file>` (byte ranges, immutable).
+
 ## Real interface code (the DOM interpreter)
 
 `@pve/engine/dom` shows real HTML and CSS as objects of a scene. The interface code lives in a hidden frame of the page. The browser parses it, applies the cascade and lays it out. The interpreter reads the computed style and the boxes, paints them on a canvas, and gives a textured object. The read is synchronous: a scene sets the state of the interface from the song time and calls `update()`, so a frame depends only on `t`.

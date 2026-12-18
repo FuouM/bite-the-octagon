@@ -1,0 +1,354 @@
+// Footage in the picture, frame-exact by song time. `pve assets intra <id>` encodes a footage asset to an all-intra H.264
+// stream: every frame is a key frame with its own parameter sets, so one frame decodes from its own bytes alone. The
+// index (intra.json) gives the byte range of each frame. The page decodes a frame with WebCodecs (software decoder), copies
+// its 8-bit 4:2:0 planes to the CPU and converts them to linear RGB in a shader. H.264 decoding is exact (the standard
+// gives every output sample), and the frame of a song time is a pure function of that time, so a frame has the same
+// pixels in any render order (stills, exports, the determinism check).
+//
+// Decoding is asynchronous and Scene.render is not: the engine awaits Engine.prepare(t) before it renders the frame at t,
+// and each footage layer decodes the frames of that span there (SceneCtx.beforeFrame). In render, `layer.texture(t)`
+// only uploads a decoded frame.
+import * as THREE from 'three';
+import type { AssetIntra } from './assets';
+import { FSPass, makeRT } from './gl';
+import type { SceneCtx } from './scene';
+
+/** intra.json: the index of an intra pack (written by `pve assets intra`). */
+export interface IntraIndex {
+  v: 1;
+  /** WebCodecs codec string of the stream, e.g. `avc1.640028`. */
+  codec: string;
+  width: number;
+  height: number;
+  /** Frame rate as an exact fraction [num, den]: frame i shows from i * den / num s of footage time. */
+  fps: [number, number];
+  /** YCbCr matrix and range of the samples. */
+  matrix: 'bt709';
+  range: 'tv';
+  /** Per frame: byte offset and byte length in the stream, and the presentation time in microseconds. */
+  frames: [number, number, number][];
+}
+
+/** Reads `length` bytes of the stream from `offset`. */
+export type ByteSource = (offset: number, length: number) => Promise<Uint8Array>;
+
+/** A ByteSource over HTTP range requests (the dev server's asset cache route answers them). */
+export function rangeSource(url: string): ByteSource {
+  return async (offset, length) => {
+    const res = await fetch(url, { headers: { range: `bytes=${offset}-${offset + length - 1}` } });
+    if (res.status !== 206) throw new Error(`footage stream ${url}: HTTP ${res.status} for a range request (expected 206)`);
+    const b = new Uint8Array(await res.arrayBuffer());
+    if (b.length !== length) throw new Error(`footage stream ${url}: ${b.length} bytes for a range of ${length}`);
+    return b;
+  };
+}
+
+/** Checks the fields of an intra.json that the page reads. */
+function checkIndex(x: unknown, where: string): IntraIndex {
+  const i = x as Partial<IntraIndex>;
+  const ok = i && i.v === 1 && typeof i.codec === 'string' && Number.isInteger(i.width) && Number.isInteger(i.height)
+    && Array.isArray(i.fps) && i.fps.length === 2 && i.fps[0]! > 0 && i.fps[1]! > 0
+    && i.matrix === 'bt709' && i.range === 'tv' && Array.isArray(i.frames) && i.frames.length > 0;
+  if (!ok) throw new Error(`${where}: not an intra index of version 1 (run pve assets intra again)`);
+  return i as IntraIndex;
+}
+
+/**
+ * The decoded frames of one intra stream: a small cache of 8-bit 4:2:0 planes (Y, then U, then V, without padding), and the
+ * decoder that fills it. Frames decode in batches, one batch at a time.
+ */
+export class Footage {
+  readonly width: number;
+  readonly height: number;
+  /** Frames kept decoded (least recently used goes first). At least the frames of one batch stay. */
+  keep = 12;
+  private readonly cache = new Map<number, Uint8Array>();
+  private readonly byPts = new Map<number, number>();
+  private decoder: VideoDecoder | null = null;
+  private outputs: Promise<void>[] = [];
+  private failure: Error | null = null;
+  private queue: Promise<void> = Promise.resolve();
+  /** Frames in a batch that has not finished: frame -> the batch. */
+  private readonly pending = new Map<number, Promise<void>>();
+
+  constructor(readonly index: IntraIndex, private readonly read: ByteSource, readonly name: string) {
+    this.width = index.width;
+    this.height = index.height;
+    index.frames.forEach((f, i) => this.byPts.set(f[2], i));
+  }
+
+  get count() { return this.index.frames.length; }
+
+  /** The frame shown at footage time `s` (seconds from the first frame), clamped to the stream. */
+  frameAt(s: number): number {
+    const [num, den] = this.index.fps;
+    return Math.min(this.count - 1, Math.max(0, Math.floor((s * num) / den + 1e-6)));
+  }
+
+  has(i: number): boolean { return this.cache.has(i); }
+
+  /** The planes of decoded frame `i`. Throws when it is not decoded. */
+  planes(i: number): Uint8Array {
+    const b = this.cache.get(i);
+    if (!b) throw new Error(`footage ${this.name}: frame ${i} is not decoded: await Engine.prepare(t) before Engine.render(t)`);
+    this.cache.delete(i);
+    this.cache.set(i, b);
+    return b;
+  }
+
+  /** Decodes the frames of `list` that are not decoded yet. Null when all are. */
+  need(list: readonly number[]): Promise<void> | null {
+    const waits = new Set<Promise<void>>();
+    const missing: number[] = [];
+    for (const i of new Set(list)) {
+      if (this.cache.has(i)) continue;
+      const p = this.pending.get(i);
+      if (p) waits.add(p);
+      else missing.push(i);
+    }
+    if (missing.length) {
+      missing.sort((a, b) => a - b);
+      const batch = this.queue.then(() => this.decode(missing));
+      this.queue = batch.catch(() => {});
+      for (const i of missing) this.pending.set(i, batch);
+      void batch.finally(() => { for (const i of missing) if (this.pending.get(i) === batch) this.pending.delete(i); }).catch(() => {});
+      waits.add(batch);
+    }
+    if (!waits.size) return null;
+    return Promise.all(waits).then(() => {
+      for (const i of list) if (!this.cache.has(i)) throw new Error(`footage ${this.name}: frame ${i} was decoded but is no longer kept (more frames in one frame span than Footage.keep)`);
+    });
+  }
+
+  private openDecoder(): VideoDecoder {
+    if (this.decoder && this.decoder.state === 'configured') return this.decoder;
+    this.failure = null;
+    const d = new VideoDecoder({
+      output: (frame) => {
+        this.outputs.push(this.take(frame));
+      },
+      error: (e) => { this.failure = e instanceof Error ? e : new Error(String(e)); },
+    });
+    d.configure({ codec: this.index.codec, codedWidth: this.width, codedHeight: this.height, hardwareAcceleration: 'prefer-software', optimizeForLatency: true });
+    this.decoder = d;
+    return d;
+  }
+
+  /** Copies the planes of a decoded frame into the cache. */
+  private async take(frame: VideoFrame): Promise<void> {
+    try {
+      const i = this.byPts.get(frame.timestamp);
+      if (i === undefined) throw new Error(`footage ${this.name}: the decoder gave a frame at ${frame.timestamp} us, which the index does not have`);
+      if (frame.format !== 'I420') throw new Error(`footage ${this.name}: the decoder gave ${frame.format} frames, not I420 (run pve assets intra again)`);
+      const w = this.width, h = this.height, cw = w >> 1, ch = h >> 1;
+      if (frame.visibleRect?.width !== w || frame.visibleRect?.height !== h) throw new Error(`footage ${this.name}: frame ${i} is ${frame.visibleRect?.width}x${frame.visibleRect?.height}, the index says ${w}x${h}`);
+      const buf = new Uint8Array(w * h + 2 * cw * ch);
+      await frame.copyTo(buf, { layout: [{ offset: 0, stride: w }, { offset: w * h, stride: cw }, { offset: w * h + cw * ch, stride: cw }] });
+      this.cache.set(i, buf);
+    } finally {
+      frame.close();
+    }
+  }
+
+  private async decode(list: number[]): Promise<void> {
+    const f = this.index.frames;
+    // one read per run of frames that follow each other in the stream
+    const chunks: { i: number; data: Uint8Array }[] = [];
+    for (let a = 0; a < list.length;) {
+      let b = a + 1;
+      while (b < list.length && list[b] === list[b - 1]! + 1) b++;
+      const first = f[list[a]!]!, last = f[list[b - 1]!]!;
+      const bytes = await this.read(first[0], last[0] + last[1] - first[0]);
+      for (let k = a; k < b; k++) {
+        const [off, len] = f[list[k]!]!;
+        chunks.push({ i: list[k]!, data: bytes.subarray(off - first[0], off - first[0] + len) });
+      }
+      a = b;
+    }
+    const d = this.openDecoder();
+    this.outputs = [];
+    for (const c of chunks) d.decode(new EncodedVideoChunk({ type: 'key', timestamp: f[c.i]![2], data: c.data }));
+    try {
+      await d.flush();
+    } catch (e) {
+      throw this.failure ?? e;
+    }
+    await Promise.all(this.outputs);
+    if (this.failure) throw this.failure;
+    for (const c of chunks) if (!this.cache.has(c.i)) throw new Error(`footage ${this.name}: the decoder gave no picture for frame ${c.i}`);
+    // the frames of this batch stay; older ones go first
+    const keep = Math.max(this.keep, list.length);
+    for (const k of this.cache.keys()) {
+      if (this.cache.size <= keep) break;
+      if (!list.includes(k)) this.cache.delete(k);
+    }
+  }
+
+  close() {
+    if (this.decoder && this.decoder.state !== 'closed') this.decoder.close();
+    this.cache.clear();
+  }
+}
+
+const opened = new Map<string, Promise<Footage>>();
+
+/** The footage of an intra pack, shared by every layer of the page that shows it. */
+export function openFootage(intra: AssetIntra, name: string): Promise<Footage> {
+  let p = opened.get(intra.stream);
+  if (!p) {
+    p = (async () => {
+      const res = await fetch(intra.index);
+      if (!res.ok) throw new Error(`footage ${name}: ${intra.index}: HTTP ${res.status}`);
+      const index = checkIndex(await res.json(), `footage ${name}`);
+      const s = await VideoDecoder.isConfigSupported({ codec: index.codec, codedWidth: index.width, codedHeight: index.height, hardwareAcceleration: 'prefer-software' });
+      if (!s.supported) throw new Error(`footage ${name}: this browser has no software decoder for ${index.codec} ${index.width}x${index.height}`);
+      return new Footage(index, rangeSource(intra.stream), name);
+    })();
+    opened.set(intra.stream, p);
+    p.catch(() => opened.delete(intra.stream));
+  }
+  return p;
+}
+
+/** Footage time = (song time - offset) * speed. */
+export interface FootageOptions {
+  /** Song time (s) of footage time 0. Default: the start of the clip. */
+  offset?: number;
+  /** Footage seconds per song second. Default 1. Negative plays backwards. */
+  speed?: number;
+  /** Frames decoded ahead of each prepared span, in the direction of play (smooth playback). Default 3. */
+  ahead?: number;
+}
+
+/** BT.709 limited-range 4:2:0 planes -> linear RGB, upright (texture row 0 is the bottom row of the picture). */
+const YUV_FRAG = /* glsl */ `
+uniform sampler2D yTex, uTex, vTex;
+uniform vec2 size;
+float chroma(sampler2D t, vec2 p) {
+  // p in chroma texels, between texel centres; 4 taps in float (no filtering by the texture unit)
+  ivec2 n = ivec2(size) / 2 - 1;
+  vec2 f = floor(p), w = p - f;
+  ivec2 a = clamp(ivec2(f), ivec2(0), n), b = clamp(ivec2(f) + 1, ivec2(0), n);
+  float s00 = texelFetch(t, ivec2(a.x, a.y), 0).r, s10 = texelFetch(t, ivec2(b.x, a.y), 0).r;
+  float s01 = texelFetch(t, ivec2(a.x, b.y), 0).r, s11 = texelFetch(t, ivec2(b.x, b.y), 0).r;
+  return mix(mix(s00, s10, w.x), mix(s01, s11, w.x), w.y);
+}
+void main() {
+  // the picture position in luma px, y down (row 0 of the planes is the top row)
+  vec2 X = vec2(vUv.x * size.x, size.y - vUv.y * size.y);
+  float y = texelFetch(yTex, ivec2(floor(X)), 0).r;
+  // 4:2:0 chroma sits on the left luma column and between two luma rows (H.264 chroma location 0)
+  vec2 pc = vec2(X.x * 0.5 - 0.25, X.y * 0.5 - 0.5);
+  float u = chroma(uTex, pc), v = chroma(vTex, pc);
+  float Y = (y * 255.0 - 16.0) / 219.0, Cb = (u * 255.0 - 128.0) / 224.0, Cr = (v * 255.0 - 128.0) / 224.0;
+  vec3 rgb = vec3(Y + 1.5748 * Cr, Y - 0.187324 * Cb - 0.468124 * Cr, Y + 1.8556 * Cb);
+  fragColor = vec4(toLinear(clamp(rgb, 0.0, 1.0)), 1.0);
+}`;
+
+function plane(w: number, h: number): THREE.DataTexture {
+  const t = new THREE.DataTexture(new Uint8Array(w * h), w, h, THREE.RedFormat, THREE.UnsignedByteType);
+  t.minFilter = THREE.NearestFilter;
+  t.magFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  t.unpackAlignment = 1;
+  t.flipY = false;
+  return t;
+}
+
+/**
+ * One footage asset on screen: the frame of a song time as a linear RGB texture of the footage's size. The layer holds one
+ * frame at a time: `texture(t)` of another frame draws over the texture of the last call.
+ */
+export class FootageLayer {
+  readonly rt: THREE.WebGLRenderTarget;
+  readonly offset: number;
+  readonly speed: number;
+  readonly ahead: number;
+  private readonly y: THREE.DataTexture;
+  private readonly u: THREE.DataTexture;
+  private readonly v: THREE.DataTexture;
+  private readonly pass: FSPass;
+  private shown = -1;
+
+  constructor(private readonly renderer: THREE.WebGLRenderer, readonly footage: Footage, o: FootageOptions & { offset: number }) {
+    this.offset = o.offset;
+    this.speed = o.speed ?? 1;
+    this.ahead = o.ahead ?? 3;
+    if (!Number.isFinite(this.speed) || this.speed === 0) throw new Error(`footage ${footage.name}: speed must be a number other than 0`);
+    const { width: w, height: h } = footage;
+    this.y = plane(w, h);
+    this.u = plane(w >> 1, h >> 1);
+    this.v = plane(w >> 1, h >> 1);
+    this.rt = makeRT(w, h, { pxScale: 1, depthBuffer: false });
+    this.pass = new FSPass(YUV_FRAG, { yTex: { value: this.y }, uTex: { value: this.u }, vTex: { value: this.v }, size: { value: new THREE.Vector2(w, h) } });
+  }
+
+  get width() { return this.footage.width; }
+  get height() { return this.footage.height; }
+
+  /** The footage frame at song time `t`. */
+  frame(t: number): number {
+    return this.footage.frameAt((t - this.offset) * this.speed);
+  }
+
+  /** Decodes the frames of song times [from, to] (SceneCtx.beforeFrame), and starts the next `ahead` frames. */
+  prepare(from: number, to: number): Promise<void> | null {
+    const a = this.frame(from), b = this.frame(to);
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    const list: number[] = [];
+    for (let i = lo; i <= hi; i++) list.push(i);
+    const wait = this.footage.need(list);
+    if (this.ahead > 0) {
+      const dir = this.speed > 0 ? 1 : -1, next: number[] = [];
+      for (let k = 1; k <= this.ahead; k++) {
+        const i = (dir > 0 ? hi : lo) + dir * k;
+        if (i >= 0 && i < this.footage.count) next.push(i);
+      }
+      // (a frame that fails here fails again, with its error, when a frame span needs it)
+      if (next.length) void (wait ?? Promise.resolve()).then(() => this.footage.need(next)).catch(() => {});
+    }
+    return wait;
+  }
+
+  /** The frame at song time `t` as a linear RGB texture (footage size, upright). The frame must be prepared. */
+  texture(t: number): THREE.Texture {
+    const i = this.frame(t);
+    if (i !== this.shown) {
+      const b = this.footage.planes(i), w = this.footage.width, h = this.footage.height, n = w * h, c = (w >> 1) * (h >> 1);
+      this.y.image.data = b.subarray(0, n);
+      this.u.image.data = b.subarray(n, n + c);
+      this.v.image.data = b.subarray(n + c, n + 2 * c);
+      this.y.needsUpdate = this.u.needsUpdate = this.v.needsUpdate = true;
+      const keep = this.renderer.getRenderTarget();
+      this.pass.render(this.renderer, this.rt);
+      this.renderer.setRenderTarget(keep);
+      this.shown = i;
+    }
+    return this.rt.texture;
+  }
+
+  dispose() {
+    this.rt.dispose();
+    this.pass.dispose();
+    this.y.dispose();
+    this.u.dispose();
+    this.v.dispose();
+  }
+}
+
+/**
+ * Footage asset `id` on screen in a clip. Call it in Scene.init; then `layer.texture(f.t)` in render gives the frame of the
+ * song time. Footage time = (song time - offset) * speed, frame = floor(footage time * fps + 1e-6), clamped to the first
+ * and the last frame. Needs the intra pack of the asset: `pve assets intra <id>`. Write the id as a string literal.
+ */
+export async function footageLayer(ctx: SceneCtx, id: string, o: FootageOptions = {}): Promise<FootageLayer> {
+  // (ctx.asset refuses an id that the code of the scene does not name: the memo of the studio must see it)
+  ctx.asset(id);
+  const info = ctx.assetInfo(id);
+  if (info.kind !== 'footage') throw new Error(`asset '${id}' is ${info.kind}, not footage`);
+  if (!info.intra) throw new Error(`asset '${id}' has no current intra pack: run pve assets intra ${id} (the static site carries no intra packs)`);
+  const footage = await openFootage(info.intra, `'${id}'`);
+  const layer = new FootageLayer(ctx.renderer, footage, { ...o, offset: o.offset ?? ctx.start });
+  ctx.beforeFrame((from, to) => layer.prepare(from, to));
+  return layer;
+}
