@@ -46,6 +46,7 @@ Do the steps in this order. The cheapest evidence comes first.
 - Figure or scene: `pve still <times> --figures --precision float --sheet <out.png>` renders the figures alone, clean, on a transparent ground, at their place and size in the video (a figure renderer calls `recordFigure`; docs/ENGINE.md "The figure pass"). Compare two runs with `pve diff --figures a.figures.png b.figures.png`: a difference there is on a figure, a difference only in the normal stills is on the scene.
 - Time and lyric questions: `pve at "bar:129+2b"`, `pve at "bar 38..42" --syl` (syllables, words, glyphs and phrases with times) and `pve at "<text>"` answer them. Do not write a script for this.
 - Join the segments of a render into one MP4: `pve render --name <name> --encode-only`. It names the first missing segment.
+- Continue a stopped render: `pve render --resume --name <name>`. It keeps the frames and settings of that job. To change them, start a new render with another name.
 - Commit: `pve commit -p <id> -m "<summary>"` runs the gate, then commits `projects/<id>/` and the `--paths` (comma-separated) and nothing else. The message gets a `Ran:` list of the steps that passed. Run it only when the human asks for a commit.
 
 ## video.json

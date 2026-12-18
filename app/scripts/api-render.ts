@@ -1,14 +1,17 @@
 // `/api/project/<id>/render[/<sub>[/<action>]]` (no id: PVE_PROJECT): the render dialog of the studio.
 // GET (or sub status, ?scale): the clips with their segment state and the final MP4. POST cancel: stops the render.
-// POST delete `{ clipId | all, scale }`: removes segments. POST webcodecs/<action>: see api-webcodecs.ts.
-// POST: starts `pve render --progress-json` and sends its progress lines to the page (event pve:render-progress).
+// POST delete `{ clipId | all, scale }`: removes segment files of the master job at that scale, nothing else (no MP4). It is
+// refused while a render runs. POST webcodecs/<action>: see api-webcodecs.ts.
+// POST: starts `pve render --progress-json` and sends its progress lines to the page (event pve:render-progress). The output
+// comes from renderOutput (@pve/core): the whole edit is the master, a loop range is a preview with its own file.
 import { execSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { ViteDevServer } from 'vite';
-import { renderMp4Name, renderName, resolveVideo, segmentName, TimingData, type ResolvedVideo, type VideoJson } from '@pve/core';
+import { isMasterScale, newRunId, renderMp4Name, renderName, renderOutput, resolveVideo, segmentName, TimingData, type ResolvedVideo, type VideoJson } from '@pve/core';
 import { loadSong } from '@pve/core/load';
 import { REPO, VIDEO_FILE, projectDir } from '@pve/core/projects';
+import { clearSegments } from '@pve/core/renderfiles';
 import { errorText, json, readBody, routeProject, type ApiHandler } from './api';
 import { webcodecsApi } from './api-webcodecs';
 
@@ -26,16 +29,20 @@ async function resolvedProject(dir: string): Promise<ResolvedVideo> {
   return resolveVideo(video, new TimingData(song.timing));
 }
 
-async function renderStatus(id: string, scale = 1) {
-  const dir = projectDir(id);
+/** The message of a request for segments at a scale that has no master job. */
+const NO_MASTER_SCALE = (scale: number) => `the master pipeline renders whole scales (1, 2): scale ${scale} has no segments`;
+
+async function renderStatus(id: string, dir: string, scale = 1) {
   try {
     const resolved = await resolvedProject(dir);
     const fps = resolved.fps;
+    // (a scale under 1 has no master job: its folder name would be the one of scale 1)
+    const master = isMasterScale(scale);
     const out = path.join(dir, 'out/render', renderName(scale));
     const clips = resolved.clips.map((c) => {
       const f0 = Math.round(c.start * fps), f1 = Math.round(c.end * fps);
       const segFile = path.join(out, 'frames', segmentName(f0, f1));
-      const hasSegment = existsSync(segFile);
+      const hasSegment = master && existsSync(segFile);
       const segStat = hasSegment ? statSync(segFile) : null;
       const sceneFile = path.join(dir, 'video/scenes', `${c.id}.ts`);
       const hasScene = existsSync(sceneFile);
@@ -55,7 +62,7 @@ async function renderStatus(id: string, scale = 1) {
     });
     const allRendered = clips.length > 0 && clips.every((c) => c.hasSegment);
     const mp4Path = path.join(out, renderMp4Name(id, scale));
-    const finalMp4 = existsSync(mp4Path) ? {
+    const finalMp4 = master && existsSync(mp4Path) ? {
       path: path.relative(REPO, mp4Path).replace(/\\/g, '/'),
       size: statSync(mp4Path).size,
       mtime: statSync(mp4Path).mtimeMs,
@@ -66,10 +73,20 @@ async function renderStatus(id: string, scale = 1) {
   }
 }
 
+/** What the render route uses. Tests replace it to work in a temporary folder. */
+export interface RenderApiDeps {
+  /** The project folder of an id (default projectDir). */
+  dirOf?: (id: string) => string;
+  /** The command that runs the CLI (default bun packages/cli/src/main.ts). */
+  cli?: string[];
+}
+
 /** The handler of the render route. It keeps the one render that can run at a time. */
-export function renderApi(server: ViteDevServer): ApiHandler {
+export function renderApi(server: Pick<ViteDevServer, 'ws'>, deps: RenderApiDeps = {}): ApiHandler {
   let currentRender: ActiveRenderJob | null = null;
-  const webcodecs = webcodecsApi();
+  const dirOf = deps.dirOf ?? projectDir;
+  const cli = deps.cli ?? ['bun', path.join(REPO, 'packages/cli/src/main.ts')];
+  const webcodecs = webcodecsApi(dirOf);
   const progress = (data: Record<string, unknown>) => server.ws.send({ type: 'custom', event: 'pve:render-progress', data });
 
   return async (req, res, url) => {
@@ -85,7 +102,7 @@ export function renderApi(server: ViteDevServer): ApiHandler {
     }
     if (req.method === 'GET' || sub === 'status') {
       const scale = parseFloat(params.get('scale') ?? '1') || 1;
-      json(res, { active: !!currentRender, status: currentRender?.status ?? null, ...(await renderStatus(id, scale)) });
+      json(res, { active: !!currentRender, status: currentRender?.status ?? null, ...(await renderStatus(id, dirOf(id), scale)) });
       return true;
     }
     if (req.method === 'POST' && sub === 'cancel') {
@@ -105,18 +122,32 @@ export function renderApi(server: ViteDevServer): ApiHandler {
         const raw = await readBody(req);
         const data = (raw ? JSON.parse(raw) : {}) as { clipId?: string; all?: boolean; scale?: number };
         const scale = data.scale || 1;
-        const dir = projectDir(id);
+        if (currentRender) {
+          json(res, { error: 'A render is in progress: cancel it before you delete segments' }, 409);
+          return true;
+        }
+        if (!isMasterScale(scale)) {
+          json(res, { error: NO_MASTER_SCALE(scale) }, 400);
+          return true;
+        }
+        const dir = dirOf(id);
+        const framesDir = path.join(dir, 'out/render', renderName(scale), 'frames');
+        const removed: string[] = [];
         if (data.all) {
-          rmSync(path.join(dir, 'out/render', renderName(scale)), { recursive: true, force: true });
+          // only the segment files: the MP4s and other files of the folder stay
+          removed.push(...clearSegments(framesDir));
         } else if (data.clipId) {
           const resolved = await resolvedProject(dir);
           const clip = resolved.clips.find((c) => c.id === data.clipId);
           if (clip) {
             const fps = resolved.fps;
-            rmSync(path.join(dir, 'out/render', renderName(scale), 'frames', segmentName(Math.round(clip.start * fps), Math.round(clip.end * fps))), { force: true });
+            const name = segmentName(Math.round(clip.start * fps), Math.round(clip.end * fps));
+            for (const f of [name, `${name}.part`]) {
+              if (existsSync(path.join(framesDir, f))) { rmSync(path.join(framesDir, f), { force: true }); removed.push(f); }
+            }
           }
         }
-        json(res, { ok: true, ...(await renderStatus(id)) });
+        json(res, { ok: true, removed, ...(await renderStatus(id, dir, scale)) });
       } catch (err) {
         json(res, { error: errorText(err) }, 500);
       }
@@ -139,19 +170,40 @@ export function renderApi(server: ViteDevServer): ApiHandler {
         encodeOnly?: boolean;
         resume?: boolean;
       };
-      const cliArgs = ['bun', path.join(REPO, 'packages/cli/src/main.ts'), 'render', '-p', id, '--progress-json'];
-      const name = renderName(data.scale || 1);
+      const scale = data.scale || 1;
+      if (!isMasterScale(scale)) {
+        json(res, { error: NO_MASTER_SCALE(scale) }, 400);
+        return true;
+      }
+      if (data.clips && !data.clips.length) {
+        json(res, { error: 'no clips to render: the list of clips is empty' }, 400);
+        return true;
+      }
+      const cliArgs = [...cli, 'render', '-p', id, '--progress-json'];
+      if (scale !== 1) cliArgs.push('--scale', String(scale));
+      const master = renderName(scale);
+      let outputFile: string | undefined;
       if (data.encodeOnly) {
-        cliArgs.push('--encode-only', '--name', name);
-        if (data.scale && data.scale !== 1) cliArgs.push('--scale', String(data.scale));
+        cliArgs.push('--encode-only', '--name', master);
       } else {
-        if (data.from !== undefined) cliArgs.push('--from', String(data.from));
-        if (data.to !== undefined) cliArgs.push('--to', String(data.to));
+        const ranged = data.from !== undefined || data.to !== undefined;
+        if (ranged) {
+          // a range is a preview: its own render folder and its own MP4, never the master
+          const dir = dirOf(id);
+          const resolved = await resolvedProject(dir);
+          const fps = resolved.fps;
+          const f0 = Math.round((data.from ?? 0) * fps), f1 = Math.round((data.to ?? resolved.duration) * fps);
+          const out = renderOutput({ project: id, purpose: 'preview', scale, f0, f1, frames: Math.round(resolved.duration * fps), runId: newRunId() });
+          outputFile = path.join(dir, out.file);
+          cliArgs.push('--from', String(data.from ?? 0));
+          if (data.to !== undefined) cliArgs.push('--to', String(data.to));
+          cliArgs.push('--name', out.job, '--out', outputFile);
+        } else {
+          cliArgs.push('--name', master);
+        }
         if (data.clips && data.clips.length) cliArgs.push('--clips', data.clips.join(','), '--no-encode');
         if (data.resume) cliArgs.push('--resume');
         if (data.samples !== undefined) cliArgs.push('--samples', String(data.samples));
-        if (data.scale && data.scale !== 1) cliArgs.push('--scale', String(data.scale));
-        cliArgs.push('--name', name);
       }
       const proc = Bun.spawn(cliArgs, { cwd: REPO, stdout: 'pipe', stderr: 'pipe' });
       currentRender = { proc, status: { status: data.encodeOnly ? 'encoding' : 'starting' } };
@@ -185,7 +237,7 @@ export function renderApi(server: ViteDevServer): ApiHandler {
         }
       })();
 
-      json(res, { ok: true, started: true });
+      json(res, { ok: true, started: true, ...(outputFile ? { outputFile: path.relative(REPO, outputFile).replace(/\\/g, '/') } : {}) });
     } catch (err) {
       json(res, { error: errorText(err) }, 500);
     }
