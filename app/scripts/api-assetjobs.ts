@@ -1,11 +1,15 @@
 // Dev-server routes of the asset jobs and of linked assets:
 //   GET  /api/project/<id>/assets/linked/<asset>  the file of a linked asset (outside the project), with Range support
-//   GET  /api/project/<id>/assets/jobs            the job that runs now, or null
+//   GET  /api/project/<id>/assets/jobs            the job that runs now (or null) and the jobs that wait
 //   POST /api/project/<id>/assets/jobs/cache      { ids?: string[], prune?: boolean }: pve assets cache
 //   POST /api/project/<id>/assets/jobs/rebake     { id: string }: pve assets rebake
-//   POST /api/project/<id>/assets/jobs/cancel     stops the job
+//   POST /api/project/<id>/assets/jobs/relink     { search: string[] }: pve assets relink --search
+//   POST /api/project/<id>/assets/jobs/intra      { ids: string[] }: pve assets intra (the intra pack of footage)
+//   POST /api/project/<id>/assets/jobs/cancel     stops the job that runs and drops the jobs that wait
 // A job spawns the CLI with --progress-json (as the render route does) and sends each PROGRESS line to the page as
-// the event `pve:asset-job`. One job runs at a time.
+// the event `pve:asset-job`. One job runs at a time, the others wait in line. No job starts while a render runs
+// (renderGate of api-render.ts): it waits (status `waiting`) and starts when the render ends. The last event of a job
+// has the status `done`, `error` or `aborted`.
 import { execSync } from 'node:child_process';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -14,12 +18,13 @@ import { readLibrary } from '@pve/core/versions';
 import { assetPath } from '@pve/core/links';
 import { REPO, projectDir } from '@pve/core/projects';
 import { errorText, json, readBody, routeProject, type ApiHandler } from './api';
+import { renderGate } from './api-render';
 
 /** The URL of linked asset `asset` of project `id`. */
 export const linkedUrl = (id: string, asset: string) => `/api/project/${encodeURIComponent(id)}/assets/linked/${encodeURIComponent(asset)}`;
 
 const LINKED_ROUTE = /^\/api\/project\/([^/?#]*)\/assets\/linked\/([^/?#]+)(?:[?#].*)?$/;
-const JOBS_ROUTE = /^\/api\/project(?:\/([^/?#]*))?\/assets\/jobs(?:\/(cache|rebake|cancel))?(?:[?#].*)?$/;
+const JOBS_ROUTE = /^\/api\/project(?:\/([^/?#]*))?\/assets\/jobs(?:\/(cache|rebake|relink|intra|cancel))?(?:[?#].*)?$/;
 
 const MIME: Record<string, string> = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
@@ -27,10 +32,14 @@ const MIME: Record<string, string> = {
   '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.opus': 'audio/ogg',
 };
 
+export type AssetJobKind = 'cache' | 'rebake' | 'relink' | 'intra';
+
 interface AssetJob {
-  proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
   project: string;
-  kind: 'cache' | 'rebake';
+  kind: AssetJobKind;
+  /** The arguments of `pve assets`. */
+  args: string[];
+  proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | null;
   status: Record<string, unknown>;
 }
 
@@ -39,15 +48,100 @@ export interface AssetJobsDeps {
   dirOf?: (id: string) => string;
   /** The command that runs the CLI (default bun packages/cli/src/main.ts). */
   cli?: string[];
+  /** After each job (done, error or aborted): the library or the cache of `project` can have changed. */
+  onEnd?: (project: string, kind: AssetJobKind) => void;
 }
 
-export function assetJobsApi(server: Pick<ViteDevServer, 'ws'>, deps: AssetJobsDeps = {}): ApiHandler {
+export interface AssetJobsHandler extends ApiHandler {
+  /** Puts a job in line. Returns an error text when the data is not valid. */
+  start(project: string, kind: AssetJobKind, data: { ids?: string[]; prune?: boolean; id?: string; search?: string[] }): string | undefined;
+}
+
+/** The arguments of `pve assets <kind>` for the data of a POST, or an error text. */
+function jobArgs(project: string, kind: AssetJobKind, data: { ids?: string[]; prune?: boolean; id?: string; search?: string[] }): string[] | string {
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.trim()) : []);
+  const base = ['assets', kind, '-p', project, '--progress-json'];
+  switch (kind) {
+    case 'cache':
+      return [...base, ...strings(data.ids), ...(data.prune === true ? ['--prune'] : [])];
+    case 'rebake':
+      return typeof data.id === 'string' && data.id ? [...base, data.id] : 'rebake needs { id }';
+    case 'intra': {
+      const ids = strings(data.ids);
+      return ids.length ? [...base, ...ids] : 'intra needs { ids }';
+    }
+    case 'relink': {
+      const dirs = strings(data.search);
+      if (!dirs.length) return 'relink needs { search: [folders] }';
+      if (dirs.some((d) => d.includes(','))) return 'a relink folder cannot hold a comma';
+      return [...base, '--search', dirs.join(',')];
+    }
+  }
+}
+
+export function assetJobsApi(server: Pick<ViteDevServer, 'ws'>, deps: AssetJobsDeps = {}): AssetJobsHandler {
   const dirOf = deps.dirOf ?? projectDir;
   const cli = deps.cli ?? ['bun', path.join(REPO, 'packages/cli/src/main.ts')];
   let job: AssetJob | null = null;
+  const queue: AssetJob[] = [];
   const send = (data: Record<string, unknown>) => server.ws.send({ type: 'custom', event: 'pve:asset-job', data });
 
-  return async (req, res, url) => {
+  const finish = (j: AssetJob, last: Record<string, unknown>) => {
+    send({ projectId: j.project, kind: j.kind, ...last });
+    deps.onEnd?.(j.project, j.kind);
+    if (job === j) job = null;
+    void next();
+  };
+
+  /** Runs the next job of the line, after the render that runs now. */
+  async function next(): Promise<void> {
+    if (job || !queue.length) return;
+    const j = queue.shift()!;
+    job = j;
+    while (renderGate.busy()) {
+      j.status = { status: 'waiting', reason: 'a render runs' };
+      send({ projectId: j.project, kind: j.kind, ...j.status });
+      await renderGate.idle();
+      if (job !== j) return; // canceled while it waited
+    }
+    const proc = Bun.spawn([...cli, ...j.args], { cwd: REPO, stdout: 'pipe', stderr: 'pipe' });
+    j.proc = proc;
+    j.status = { status: 'running' };
+    send({ projectId: j.project, kind: j.kind, status: 'running' });
+    let buf = '';
+    const dec = new TextDecoder();
+    const errText = new Response(proc.stderr).text();
+    for await (const chunk of proc.stdout) {
+      buf += dec.decode(chunk, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t.startsWith('PROGRESS: ')) continue;
+        try {
+          const p = JSON.parse(t.slice('PROGRESS: '.length)) as Record<string, unknown>;
+          if (job === j) j.status = p;
+          send({ projectId: j.project, kind: j.kind, ...p });
+        } catch {}
+      }
+    }
+    const code = await proc.exited;
+    const err = await errText;
+    if (job !== j) return; // canceled: finish ran in the cancel route
+    if (code === 0) finish(j, { status: 'done' });
+    else finish(j, { status: 'error', error: `${j.kind} failed with exit code ${code}: ${err.trim().split('\n').slice(-2).join(' ')}` });
+  }
+
+  const start: AssetJobsHandler['start'] = (project, kind, data) => {
+    const args = jobArgs(project, kind, data);
+    if (typeof args === 'string') return args;
+    queue.push({ project, kind, args, proc: null, status: { status: 'queued' } });
+    send({ projectId: project, kind, status: 'queued' });
+    void next();
+    return undefined;
+  };
+
+  const handler: ApiHandler = async (req, res, url) => {
     const lm = LINKED_ROUTE.exec(url);
     if (lm && (req.method === 'GET' || req.method === 'HEAD')) {
       const id = routeProject(lm[1]), assetId = decodeURIComponent(lm[2]!);
@@ -94,73 +188,39 @@ export function assetJobsApi(server: Pick<ViteDevServer, 'ws'>, deps: AssetJobsD
       json(res, { error: 'project id required' }, 400);
       return true;
     }
+    const view = (j: AssetJob) => ({ project: j.project, kind: j.kind, status: j.status });
     if (req.method === 'GET' && !action) {
-      json(res, { job: job ? { project: job.project, kind: job.kind, status: job.status } : null });
+      json(res, { job: job ? view(job) : null, queued: queue.map(view) });
       return true;
     }
     if (req.method !== 'POST' || !action) return false;
     if (action === 'cancel') {
-      if (job) {
-        try {
-          if (process.platform === 'win32') execSync(`taskkill /PID ${job.proc.pid} /T /F`);
-          else job.proc.kill(9);
-        } catch {}
-        send({ projectId: job.project, kind: job.kind, status: 'aborted' });
+      const dropped = queue.splice(0);
+      for (const j of dropped) send({ projectId: j.project, kind: j.kind, status: 'aborted' });
+      const j = job;
+      if (j) {
         job = null;
+        if (j.proc) {
+          try {
+            if (process.platform === 'win32') execSync(`taskkill /PID ${j.proc.pid} /T /F`);
+            else j.proc.kill(9);
+          } catch {}
+        }
+        finish(j, { status: 'aborted' });
       }
       json(res, { ok: true });
       return true;
     }
-    if (job) {
-      json(res, { error: `an asset job (${job.kind} of ${job.project}) is running` }, 409);
-      return true;
-    }
     try {
       const raw = await readBody(req);
-      const data = (raw ? JSON.parse(raw) : {}) as { ids?: string[]; prune?: boolean; id?: string };
-      const args = [...cli, 'assets', action, '-p', id, '--progress-json'];
-      if (action === 'cache') {
-        args.push(...(data.ids ?? []));
-        if (data.prune) args.push('--prune');
-      } else {
-        if (!data.id) {
-          json(res, { error: 'rebake needs { id }' }, 400);
-          return true;
-        }
-        args.push(data.id);
-      }
-      const proc = Bun.spawn(args, { cwd: REPO, stdout: 'pipe', stderr: 'pipe' });
-      const kind = action as AssetJob['kind'];
-      job = { proc, project: id, kind, status: { status: 'starting' } };
-      void (async () => {
-        let buf = '';
-        const dec = new TextDecoder();
-        const errText = new Response(proc.stderr).text();
-        for await (const chunk of proc.stdout) {
-          buf += dec.decode(chunk, { stream: true });
-          const lines = buf.split('\n');
-          buf = lines.pop() ?? '';
-          for (const line of lines) {
-            const t = line.trim();
-            if (!t.startsWith('PROGRESS: ')) continue;
-            try {
-              const p = JSON.parse(t.slice('PROGRESS: '.length)) as Record<string, unknown>;
-              if (job?.proc === proc) job.status = p;
-              send({ projectId: id, kind, ...p });
-            } catch {}
-          }
-        }
-        const code = await proc.exited;
-        const err = await errText;
-        if (job?.proc === proc) {
-          if (code !== 0) send({ projectId: id, kind, status: 'error', error: `${kind} failed with exit code ${code}: ${err.trim().split('\n').slice(-2).join(' ')}` });
-          job = null;
-        }
-      })();
-      json(res, { ok: true, started: true });
+      const data = (raw ? JSON.parse(raw) : {}) as Parameters<AssetJobsHandler['start']>[2];
+      const error = start(id, action as AssetJobKind, data);
+      if (error) json(res, { error }, 400);
+      else json(res, { ok: true, queued: queue.length });
     } catch (e) {
       json(res, { error: errorText(e) }, 500);
     }
     return true;
   };
+  return Object.assign(handler, { start });
 }

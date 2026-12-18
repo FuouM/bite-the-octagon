@@ -5,8 +5,8 @@
 // scroll, a write, the event pve:library of the dev server. It does no work per frame.
 import type { AssetMap } from '@pve/engine/assets';
 import type { TimelineEntry } from '@pve/engine/engine';
-import { searchAssets, type Asset, type AssetKind, type AssetUse, type Library } from '@pve/core/library';
-import { segmented } from 'soulwindow/vanilla';
+import { carriedUse, searchAssets, USE_RANK, type Asset, type AssetKind, type AssetUse, type Library } from '@pve/core/library';
+import { progressBar, segmented } from 'soulwindow/vanilla';
 import { apiUrl } from './api';
 
 /** Where an asset is used (packages/cli/src/library.ts AssetUsage). */
@@ -24,7 +24,31 @@ interface LibraryState {
   usage: Record<string, AssetUsage>;
   unregistered: string[];
   missing: string[];
+  /** Linked asset id -> its path on this machine. */
+  links: Record<string, string>;
+  /** Derived asset id -> the sources that changed since it was made. */
+  stale: Record<string, string[]>;
+  /** Asset id -> URLs of its current poster.webp and strip.webp. */
+  previews: Record<string, { poster?: string; strip?: string }>;
+  /** Footage ids with a current intra pack. */
+  intra: string[];
 }
+
+/** An event of an asset job (app/scripts/api-assetjobs.ts): its kind, status and the progress of the CLI. */
+interface JobEvent {
+  projectId: string;
+  kind: 'cache' | 'rebake' | 'relink' | 'intra';
+  status: string;
+  done?: number;
+  total?: number;
+  id?: string;
+  item?: string;
+  line?: string;
+  error?: string;
+  reason?: string;
+}
+/** The last status of a job. */
+const JOB_END: Record<string, true> = { done: true, error: true, aborted: true };
 
 /** The answer of a write: the state, and what the write made. */
 interface WriteReply extends LibraryState {
@@ -46,7 +70,7 @@ export interface LibraryPaneOptions {
 type Scope = { kind: 'all' } | { kind: 'bin'; path: string } | { kind: 'smart'; id: string };
 type Sort = 'name' | 'added' | 'duration' | 'size' | 'uses';
 type View = 'list' | 'tiles';
-type Tab = 'info' | 'usage' | 'rights';
+type Tab = 'info' | 'usage' | 'lineage' | 'rights';
 
 /** Built-in smart collections: a test on the asset and the state. */
 const BUILT_IN: { id: string; name: string; test: (a: Asset, s: LibraryState) => boolean }[] = [
@@ -66,8 +90,8 @@ const TILE_EXTRA = 46;
 /** Rows drawn above and below the view. */
 const OVERSCAN = 4;
 const STRIP_FRAMES = 20;
-/** Kinds that get poster.webp and strip.webp in the asset cache (media slice). */
-const POSTER_KINDS: Partial<Record<AssetKind, true>> = { footage: true, image: true };
+/** Kinds that have cache files (`pve assets cache`): probe, poster, strip. */
+const CACHE_KINDS: Partial<Record<AssetKind, true>> = { footage: true, image: true, audio: true };
 const KIND_BADGE: Record<AssetKind, string> = { footage: 'VID', image: 'IMG', audio: 'AUD', font: 'FNT', model: '3D', data: 'DAT', text: 'TXT', code: 'BIN', set: 'SET' };
 
 const STORAGE_OPEN = 'pve.studio.library';
@@ -116,6 +140,67 @@ function mediaText(a: Asset): string {
 
 const encodePath = (p: string) => p.split('/').map(encodeURIComponent).join('/');
 
+/**
+ * A SoulWindow dialog (.ds-modal-*): `body` in the window, buttons in the footer. Resolves with the value of the button
+ * that closed it (Escape and a click on the backdrop: undefined). Keys inside it do not reach the studio.
+ */
+function modal<T>(title: string, body: HTMLElement, buttons: { text: string; value: T; primary?: boolean; danger?: boolean }[], focus?: HTMLElement): Promise<T | undefined> {
+  const { promise, resolve } = Promise.withResolvers<T | undefined>();
+  const backdrop = h('div', 'ds-modal-backdrop');
+  const win = h('div', 'ds-modal-window nle-lib-modal');
+  win.setAttribute('role', 'dialog');
+  win.setAttribute('aria-label', title);
+  win.tabIndex = -1;
+  const head = h('div', 'ds-modal-header');
+  head.append(h('div', 'ds-modal-title', title));
+  const bodyEl = h('div', 'ds-modal-body');
+  bodyEl.append(body);
+  const foot = h('div', 'ds-modal-footer');
+  const close = (v: T | undefined) => {
+    backdrop.remove();
+    resolve(v);
+  };
+  for (const b of buttons) {
+    const el = h('button', `win-button${b.primary ? ' primary' : ''}${b.danger ? ' ds-btn-danger' : ''}`, b.text);
+    el.type = 'button';
+    el.addEventListener('click', () => close(b.value));
+    foot.append(el);
+  }
+  win.append(head, bodyEl, foot);
+  backdrop.append(win);
+  backdrop.addEventListener('pointerdown', (ev) => {
+    if (ev.target === backdrop) close(undefined);
+  });
+  backdrop.addEventListener('keydown', (ev) => {
+    ev.stopPropagation();
+    if (ev.key === 'Escape') close(undefined);
+  });
+  document.body.append(backdrop);
+  (focus ?? foot.querySelector<HTMLElement>('.primary, .ds-btn-danger') ?? win).focus();
+  return promise;
+}
+
+/** A yes/no question in a SoulWindow dialog. */
+async function askYes(o: { title: string; text: string; ok: string; danger?: boolean }): Promise<boolean> {
+  const p = h('p', 'nle-lib-modal-text', o.text);
+  return (await modal(o.title, p, [{ text: 'Cancel', value: false }, { text: o.ok, value: true, primary: !o.danger, danger: o.danger }])) === true;
+}
+
+/** One line of text in a SoulWindow dialog: the trimmed text, or undefined (canceled or empty). */
+async function askText(o: { title: string; label: string; value: string; ok: string }): Promise<string | undefined> {
+  const box = h('label', 'nle-lib-modal-field');
+  const input = h('input', 'input-field');
+  input.value = o.value;
+  input.spellcheck = false;
+  box.append(h('span', '', o.label), input);
+  const done = modal(o.title, box, [{ text: 'Cancel', value: false }, { text: o.ok, value: true, primary: true }], input);
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') input.closest('.ds-modal-window')?.querySelector<HTMLButtonElement>('.primary')?.click();
+  });
+  input.select();
+  return (await done) === true ? input.value.trim() || undefined : undefined;
+}
+
 export class LibraryPane {
   private pane = h('aside', 'nle-side-pane nle-lib-pane sw-hidden');
   private resizer = h('div', 'daw-splitter daw-splitter--v nle-lib-resizer sw-hidden');
@@ -132,6 +217,7 @@ export class LibraryPane {
   private body = h('div', 'daw-panel-body nle-lib-inspector-body');
   private footInfo = h('span', 'nle-lib-foot-info');
   private footStatus = h('span', 'nle-lib-foot-status');
+  private jobBar = progressBar({ thin: true, class: 'nle-lib-job-bar sw-hidden', ariaLabel: 'Asset job' });
   private menu = h('div', 'daw-menu-pop nle-lib-menu sw-hidden');
   private viewSwitch: HTMLDivElement & { set(v: View): void };
 
@@ -152,8 +238,8 @@ export class LibraryPane {
   /** Pooled row or tile elements, by index in `shown`. */
   private items = new Map<number, HTMLElement>();
   private renderQueued = false;
-  /** Cache files that answered 404: never asked again in this page. */
-  private noCache = new Set<string>();
+  /** The asset job that runs or waits (pve:asset-job), for the buttons of the inspector. */
+  private job: JobEvent | undefined;
 
   constructor(private projectId: string, private opts: LibraryPaneOptions) {
     this.viewSwitch = segmented<View>({
@@ -171,6 +257,9 @@ export class LibraryPane {
         if (d.rev === this.state?.rev) return;
         this.stale = true;
         if (this.enabled) void this.load();
+      });
+      import.meta.hot.on('pve:asset-job', (d: JobEvent) => {
+        if (d.projectId === this.projectId) this.jobEvent(d);
       });
     }
   }
@@ -295,7 +384,7 @@ export class LibraryPane {
     main.append(this.bins, binSplit, right);
 
     const footer = h('div', 'nle-pane-footer');
-    footer.append(this.footInfo, this.footStatus);
+    footer.append(this.footInfo, this.jobBar, this.footStatus);
     pane.append(header, bar1, bar2, main, footer);
     document.body.append(this.menu);
 
@@ -385,7 +474,7 @@ export class LibraryPane {
     });
 
     // inspector tabs
-    for (const [t, label] of [['info', 'Info'], ['usage', 'Usage'], ['rights', 'Rights']] as const) {
+    for (const [t, label] of [['info', 'Info'], ['usage', 'Usage'], ['lineage', 'Lineage'], ['rights', 'Rights']] as const) {
       const b = h('button', 'daw-tab', label);
       b.type = 'button';
       b.dataset.tab = t;
@@ -468,11 +557,17 @@ export class LibraryPane {
   private load(): Promise<void> {
     this.loading ??= (async () => {
       try {
+        const first = !this.state;
         const res = await fetch(apiUrl(this.projectId, 'assets'));
         const body = (await res.json()) as LibraryState & { error?: string };
         if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
         this.stale = false;
         this.apply(body);
+        if (first) {
+          // a job that started before this page: its events come later, its state now
+          const jobs = (await (await fetch(apiUrl(this.projectId, 'assets/jobs'))).json()) as { job: { project: string; kind: JobEvent['kind']; status: Record<string, unknown> } | null };
+          if (jobs.job?.project === this.projectId) this.jobEvent({ ...jobs.job.status, status: String(jobs.job.status.status ?? 'running'), projectId: this.projectId, kind: jobs.job.kind });
+        }
       } catch (e) {
         this.status((e as Error).message, true);
       } finally {
@@ -531,7 +626,7 @@ export class LibraryPane {
       this.status('Type a search first', true);
       return;
     }
-    const name = prompt('Name of the smart collection', query);
+    const name = await askText({ title: 'Save search', label: 'Name of the smart collection', value: query, ok: 'Save' });
     if (!name) return;
     const r = await this.sendJson('smart', 'POST', { name, query });
     if (r && typeof r.smartId === 'string') {
@@ -544,21 +639,21 @@ export class LibraryPane {
 
   private async deleteSmart(id: string) {
     const s = this.state?.library.smart.find((x) => x.id === id);
-    if (!s || !confirm(`Remove the smart collection '${s.name}'?`)) return;
+    if (!s || !(await askYes({ title: 'Remove smart collection', text: `Remove the smart collection '${s.name}'? The assets stay.`, ok: 'Remove', danger: true }))) return;
     await this.write(`smart/${encodeURIComponent(id)}?rev=${this.state!.rev}`, { method: 'DELETE' });
   }
 
   private async newBin() {
     const base = this.scope.kind === 'bin' ? `${this.scope.path}/` : '';
-    const p = prompt('Bin path (use / for a bin inside a bin)', base);
-    if (p?.trim()) await this.sendJson('bins', 'POST', { path: p });
+    const p = await askText({ title: 'New bin', label: 'Bin path (a / makes a bin inside a bin)', value: base, ok: 'Make bin' });
+    if (p) await this.sendJson('bins', 'POST', { path: p });
   }
 
   private async remove(id: string) {
     const u = this.state?.usage[id];
     const used = isUsed(u);
     const where = used ? `\n\nIt is used: ${u!.clips.length ? `clips ${u!.clips.join(', ')}` : u!.refs.map((r) => `${r.file}:${r.line}`).join(', ') || 'by the engine'}. Scenes that ask for it will fail.` : '';
-    if (!confirm(`Remove '${id}' from the library? The file stays in video/assets/.${where}`)) return;
+    if (!(await askYes({ title: 'Remove asset', text: `Remove '${id}' from the library? The file stays in video/assets/.${where}`, ok: 'Remove', danger: true }))) return;
     if (await this.sendJson(`item/${encodeURIComponent(id)}/remove`, 'POST', { force: used })) this.status(`Removed '${id}'`);
   }
 
@@ -794,28 +889,19 @@ export class LibraryPane {
     } else delete this.spacer.dataset.empty;
   }
 
-  private cacheUrl(a: Asset, file: string): string | undefined {
-    if (!POSTER_KINDS[a.kind] || this.noCache.has(`${a.sha256}/${file}`)) return undefined;
-    return apiUrl(this.projectId, `assets/cache/${a.sha256}/${file}`);
-  }
-
-  /** The poster of `a` (cache poster.webp), else its kind badge. */
+  /** The poster of `a` (poster.webp of the asset cache, when it is current), else its kind badge. */
   private thumb(a: Asset, cls: string): HTMLElement {
     const box = h('div', cls);
     const badge = h('span', 'nle-lib-kind', KIND_BADGE[a.kind]);
     badge.dataset.kind = a.kind;
     box.append(badge);
-    const url = this.cacheUrl(a, 'poster.webp');
+    const url = this.state?.previews[a.id]?.poster;
     if (url) {
       const img = h('img');
       img.alt = '';
       img.decoding = 'async';
       img.draggable = false;
       img.addEventListener('load', () => box.classList.add('has-poster'));
-      img.addEventListener('error', () => {
-        this.noCache.add(`${a.sha256}/poster.webp`);
-        img.remove();
-      });
       img.src = url;
       box.append(img);
     }
@@ -831,7 +917,9 @@ export class LibraryPane {
       if (title) e.title = title;
       c.append(e);
     };
-    if (s.missing.includes(a.id)) chip('MISSING', 'err', `no file video/assets/${a.file}`);
+    if (s.missing.includes(a.id)) chip('MISSING', 'err', a.linked ? 'linked: no file on this machine (Relink)' : `no file video/assets/${a.file}`);
+    if (s.stale[a.id]) chip('STALE', 'warn', `made from ${s.stale[a.id]!.join(', ')}, which changed since (Rebake)`);
+    if (a.linked) chip('LINK', undefined, s.links[a.id] ? `linked to ${s.links[a.id]}` : 'linked, no path on this machine');
     if (a.rights?.use === 'non-commercial') chip('NC', 'warn', 'Non-commercial');
     if (a.rights?.private) chip('PRIVATE', 'warn');
     if (a.flag === 'pick') chip('PICK', 'ok');
@@ -882,7 +970,7 @@ export class LibraryPane {
     const a = this.state?.library.assets.find((x) => x.id === tile.dataset.id);
     if (!a) return;
     if (!poster.dataset.strip) {
-      const url = this.cacheUrl(a, 'strip.webp');
+      const url = this.state?.previews[a.id]?.strip;
       if (!url) return;
       poster.dataset.strip = 'loading';
       const img = new Image();
@@ -891,7 +979,6 @@ export class LibraryPane {
         poster.style.setProperty('--strip', `url("${url}")`);
       });
       img.addEventListener('error', () => {
-        this.noCache.add(`${a.sha256}/strip.webp`);
         poster.dataset.strip = 'none';
       });
       img.src = url;
@@ -1005,11 +1092,168 @@ export class LibraryPane {
     }
     if (this.tab === 'info') this.body.replaceChildren(this.info(a, s));
     else if (this.tab === 'usage') this.body.replaceChildren(this.usage(a, s));
+    else if (this.tab === 'lineage') this.body.replaceChildren(this.lineage(a, s));
     else this.body.replaceChildren(this.rights(a));
   }
 
+  /** The URL of the file of `a`: under video/assets/, or the route of a linked file. */
   private fileUrl(a: Asset): string {
+    if (a.linked) return apiUrl(this.projectId, `assets/linked/${encodeURIComponent(a.id)}`);
     return `/projects/${encodeURIComponent(this.projectId)}/video/assets/${encodePath(a.file)}`;
+  }
+
+  // ── Jobs ─────────────────────────────────────────────────
+
+  /** Starts an asset job (app/scripts/api-assetjobs.ts). Its progress comes as pve:asset-job events. */
+  private async startJob(kind: JobEvent['kind'], data: Record<string, unknown>) {
+    try {
+      const res = await fetch(apiUrl(this.projectId, `assets/jobs/${kind}`), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        this.status(body.error ?? `HTTP ${res.status}`, true);
+      }
+    } catch (e) {
+      this.status((e as Error).message, true);
+    }
+  }
+
+  /** A pve:asset-job event: the status line and its bar. At the end of a job the pane reads the state again (new posters, links, packs). */
+  private jobEvent(d: JobEvent) {
+    const end = Object.hasOwn(JOB_END, d.status);
+    const started = !this.job && !end;
+    this.job = end ? undefined : d;
+    const what = `${d.kind}${d.id ? ` ${d.id}` : ''}`;
+    let text: string;
+    if (d.status === 'queued') text = `${d.kind}: queued`;
+    else if (d.status === 'waiting') text = `${d.kind}: waits, ${d.reason ?? 'another job runs'}`;
+    else if (d.status === 'error') text = `${d.kind} failed: ${d.error ?? ''}`;
+    else if (d.status === 'aborted') text = `${d.kind}: canceled`;
+    else if (d.status === 'done') text = `${d.kind}: done`;
+    else if (d.total) text = `${d.kind} ${d.done ?? 0}/${d.total}${d.id ? ` · ${d.id}` : ''}${d.item ? ` ${d.item}` : ''}`;
+    else text = `${what}: ${d.line ?? d.status}`;
+    this.status(text, d.status === 'error');
+    this.jobBar.classList.toggle('sw-hidden', end);
+    this.jobBar.set(d.total ? (d.done ?? 0) / d.total : undefined);
+    if (end) {
+      this.stale = true;
+      if (this.enabled) void this.load();
+    } else if (started) this.renderInspector(); // the job buttons are disabled now
+  }
+
+  /** The job buttons of an asset: previews and intra pack (`which: 'make'`), or rebake. A job that runs or waits disables them. */
+  private jobButtons(a: Asset, s: LibraryState, which: 'make' | 'rebake'): HTMLElement | undefined {
+    const bar = h('div', 'nle-lib-actions');
+    const add = (label: string, title: string, run: () => void) => {
+      const b = h('button', 'win-button ds-btn-xs', label);
+      b.type = 'button';
+      b.title = title;
+      b.disabled = !!this.job || s.missing.includes(a.id);
+      b.addEventListener('click', run);
+      bar.append(b);
+    };
+    if (which === 'rebake') {
+      if (a.derived) add('Rebake', `Run the recipe again: ${a.derived.command.join(' ')}`, () => void this.startJob('rebake', { id: a.id }));
+      return bar.childElementCount ? bar : undefined;
+    }
+    if (CACHE_KINDS[a.kind]) add('Make previews', 'pve assets cache: probe, poster, filmstrip (and a proxy when the footage needs one)', () => void this.startJob('cache', { ids: [a.id] }));
+    if (a.kind === 'footage') {
+      const current = s.intra.includes(a.id);
+      add(current ? 'Intra pack ✓' : 'Make intra pack', current ? 'The intra pack is current: make it again' : 'pve assets intra: the all-intra stream that footage scenes read frame by frame', () => void this.startJob('intra', { ids: [a.id] }));
+    }
+    return bar.childElementCount ? bar : undefined;
+  }
+
+  /** Relink of the linked assets whose file is missing: folders to search, one per line. */
+  private relinkBox(): HTMLElement {
+    const box = h('div', 'nle-lib-relink');
+    const area = h('textarea', 'input-field nle-lib-notes');
+    area.rows = 2;
+    area.placeholder = 'Folders to search below, one per line';
+    area.spellcheck = false;
+    const go = h('button', 'win-button ds-btn-xs', 'Relink');
+    go.type = 'button';
+    go.title = 'pve assets relink: find the files by size, then SHA-256';
+    go.disabled = !!this.job;
+    go.addEventListener('click', () => {
+      const search = area.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+      if (!search.length) this.status('Type a folder to search', true);
+      else void this.startJob('relink', { search });
+    });
+    box.append(area, go);
+    return box;
+  }
+
+  /** The Lineage tab: what the asset was made from (a tree), its recipe and models, the use they carry, and what was made from it. */
+  private lineage(a: Asset, s: LibraryState): HTMLElement {
+    const root = h('div', 'nle-lib-lineage');
+    const lib = s.library;
+    const byId = new Map(lib.assets.map((x) => [x.id, x]));
+    const stale = s.stale[a.id];
+    if (a.derived) {
+      const head = h('div', 'nle-lib-subhead', 'Made from');
+      if (stale) {
+        const chip = h('span', 'daw-chip daw-chip--warn', 'STALE');
+        chip.title = `${stale.join(', ')} changed since ${a.derived.made}`;
+        head.append(' ', chip);
+      }
+      root.append(head);
+      // the sources and their sources, as an indented tree (a cycle stops at the asset that repeats)
+      const tree = h('div', 'nle-lib-tree');
+      const walk = (id: string, depth: number, seen: Set<string>) => {
+        const x = byId.get(id);
+        const node = h('div', 'nle-lib-tree-node');
+        node.style.paddingInlineStart = `${depth * 14}px`;
+        const name = h('button', 'nle-lib-link', id);
+        name.type = 'button';
+        name.title = x ? `${x.kind} · video/assets/${x.file}` : 'not in the library';
+        if (x) name.addEventListener('click', () => this.select(id));
+        node.append(h('span', 'nle-lib-tree-mark', depth ? '└' : '•'), name);
+        if (!x) node.append(h('span', 'daw-chip daw-chip--err', 'UNKNOWN'));
+        else {
+          node.append(h('span', 'nle-lib-row-meta', ` ${x.kind}${x.derived ? ` · ${x.derived.tool}` : ''}`));
+          if (a.derived!.from.includes(id) && stale?.includes(id)) node.append(h('span', 'daw-chip daw-chip--warn', 'CHANGED'));
+        }
+        tree.append(node);
+        if (x?.derived && !seen.has(id)) for (const f of x.derived.from) walk(f, depth + 1, new Set([...seen, id]));
+      };
+      for (const f of a.derived.from) walk(f, 0, new Set([a.id]));
+      root.append(tree);
+      const grid = h('dl', 'nle-lib-fields');
+      const field = (label: string, value: HTMLElement | string) => {
+        grid.append(h('dt', '', label));
+        const dd = h('dd');
+        dd.append(value);
+        grid.append(dd);
+      };
+      field('Tool', `${a.derived.tool} ${a.derived.version}`);
+      field('Command', h('code', 'nle-lib-code', a.derived.command.join(' ')));
+      if (Object.keys(a.derived.params).length) field('Params', h('code', 'nle-lib-code', JSON.stringify(a.derived.params)));
+      for (const m of a.derived.models ?? []) field('Model', `${m.id} · ${m.licence} · ${m.sha256.slice(0, 12)}`);
+      field('Made', a.derived.made.replace('T', ' ').slice(0, 19));
+      const carried = carriedUse(lib, a);
+      if (carried) {
+        const use = a.rights?.use ?? 'unknown';
+        const text = `at most ${carried.use} (from ${carried.by.join(', ')})`;
+        // the rule asset-licence of pve check: the asset claims a freer use than its sources allow
+        field('Use', USE_RANK[use] < USE_RANK[carried.use] ? `${text}: the asset says ${use}` : text);
+      }
+      root.append(grid);
+    } else root.append(h('p', 'nle-lib-empty', 'Not derived: no recipe (pve assets derive records one).'));
+    const children = lib.assets.filter((x) => x.derived?.from.includes(a.id));
+    if (children.length) {
+      root.append(h('div', 'nle-lib-subhead', `Made into (${children.length})`));
+      for (const c of children) {
+        const b = h('button', 'nle-lib-link', c.id);
+        b.type = 'button';
+        b.addEventListener('click', () => this.select(c.id));
+        const row = h('div', 'nle-lib-tree-node');
+        row.append(b, h('span', 'nle-lib-row-meta', ` ${c.derived!.tool}${s.stale[c.id] ? ' · stale' : ''}`));
+        root.append(row);
+      }
+    }
+    const rebake = this.jobButtons(a, s, 'rebake');
+    if (rebake) root.append(rebake);
+    return root;
   }
 
   /** The preview of the Info tab: the picture, the player of a sound or video, a font sample. */
@@ -1043,6 +1287,11 @@ export class LibraryPane {
     const missing = s.missing.includes(a.id);
     const pv = this.preview(a, missing);
     if (pv) root.append(pv);
+    const jobs = this.jobButtons(a, s, 'make');
+    if (jobs) root.append(jobs);
+    if (a.linked && missing) {
+      root.append(h('p', 'nle-lib-note', 'The linked file is not on this machine. Relink searches folders for it.'), this.relinkBox());
+    }
     const grid = h('dl', 'nle-lib-fields');
     const field = (label: string, value: HTMLElement | string) => {
       grid.append(h('dt', '', label));
@@ -1074,7 +1323,8 @@ export class LibraryPane {
     idBox.append(h('code', '', a.id), copy);
     field('Id', idBox);
     field('Kind', a.kind);
-    field('File', `video/assets/${a.file}${missing ? ' (missing)' : ''}`);
+    if (a.linked) field('Linked', s.links[a.id] ?? 'no file on this machine');
+    else field('File', `video/assets/${a.file}${missing ? ' (missing)' : ''}`);
     field('Size', bytes(a.size));
     if (a.media) field('Media', mediaText(a));
     if (a.original) field('Original', a.original);
@@ -1142,9 +1392,7 @@ export class LibraryPane {
     notes.placeholder = 'Notes';
     notes.addEventListener('change', () => void this.patch(a.id, { set: { notes: notes.value } }));
     field('Notes', notes);
-    if (a.derived) {
-      field('Made from', `${a.derived.from.join(', ')} · ${a.derived.tool} ${a.derived.version} · ${a.derived.made}`);
-    }
+    if (a.derived) field('Made from', `${a.derived.from.join(', ')} · ${a.derived.tool} ${a.derived.version}${s.stale[a.id] ? ' · STALE' : ''} (Lineage)`);
     root.append(grid);
     return root;
   }

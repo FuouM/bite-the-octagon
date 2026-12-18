@@ -213,9 +213,31 @@
   .nle-lib-use { flex-direction: column; gap: 0; margin-bottom: 2px; padding: 3px 6px; }
   .nle-lib-ref { font: var(--font-xs) var(--sw-font-mono); overflow-wrap: anywhere; }
 
+  .nle-lib-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px; }
+  .nle-lib-relink { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 6px; }
+  .nle-lib-lineage .nle-lib-fields { margin: 6px 0; }
+  .nle-lib-tree { display: flex; flex-direction: column; }
+  .nle-lib-tree-node { display: flex; align-items: center; gap: 4px; min-height: 18px; }
+  .nle-lib-tree-mark { color: var(--sys-text-muted); font-family: var(--sw-font-mono); }
+  .nle-lib-link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--sys-link);
+    font: 600 var(--font-sm) var(--sw-font-mono);
+    cursor: pointer;
+  }
+  .nle-lib-link:hover { color: var(--sys-link-hover); text-decoration: underline; }
+  .nle-lib-code { font: var(--font-xs) var(--sw-font-mono); overflow-wrap: anywhere; user-select: text; }
+
   .nle-lib-foot-info { flex: none; }
+  .nle-lib-job-bar { flex: 0 0 60px; }
   .nle-lib-foot-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nle-lib-foot-status[data-tone="err"] { color: var(--sw-err); }
+
+  .nle-lib-modal { width: 420px; }
+  .nle-lib-modal-text { margin: 4px 0; white-space: pre-wrap; }
+  .nle-lib-modal-field { display: flex; flex-direction: column; gap: 4px; }
 
   /* the context menu: a SoulWindow menu pop-up at the pointer */
   .nle-lib-menu { position: fixed; top: 0; left: 0; min-width: 180px; z-index: var(--z-dropdown); }

@@ -9,7 +9,7 @@ import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import { searchAssets, type Asset, type Library } from '../packages/core/src/library';
-import { adoptAssets } from '../packages/cli/src/library';
+import { adoptAssets, deriveAsset } from '../packages/cli/src/library';
 import { assetsApi } from '../app/scripts/api-assets';
 
 const ID = 'lib';
@@ -17,7 +17,9 @@ const root = mkdtempSync(path.join(tmpdir(), 'pve-assets-api-'));
 const dir = path.join(root, ID);
 const libFile = path.join(dir, 'video/library.json');
 const sha = (b: string | Uint8Array) => createHash('sha256').update(b).digest('hex');
-const api = assetsApi({ dirOf: () => dir });
+/** The asset ids that an import gave to the cache job. */
+const cacheJobs: string[] = [];
+const api = assetsApi({ dirOf: () => dir, onImported: (_project, id) => cacheJobs.push(id) });
 
 /** The JSON of a reply: the state, or an error. */
 interface Body {
@@ -111,6 +113,7 @@ describe('import', () => {
     expect(a).toMatchObject({ file: 'drum-map.csv', kind: 'data', sha256: sha(data), size: data.length, original: 'Drum Map.CSV', tags: ['drums'] });
     expect(readFileSync(path.join(dir, 'video/assets/drum-map.csv'), 'utf8')).toBe(data);
     expect(imports()).toEqual([]);
+    expect(cacheJobs).toEqual(['drum-map']);
   });
 
   test('an upload with the content of an asset keeps no file: the asset gets the tags and bin', async () => {
@@ -125,6 +128,8 @@ describe('import', () => {
     expect(lib.bins.find((b) => b.id === calls.bin)?.path).toBe('Data/Timing');
     expect(readdirSync(path.join(dir, 'video/assets')).sort()).toEqual(before);
     expect(imports()).toEqual([]);
+    // a duplicate makes no new asset: no cache job
+    expect(cacheJobs).toEqual(['drum-map']);
   });
 
   test('a file of the folder with the name of the new id keeps its name: the import takes the next id', async () => {
@@ -134,6 +139,18 @@ describe('import', () => {
     expect(r.body.imported).toEqual({ id: 'beat-2', duplicate: false });
     expect(readFileSync(path.join(dir, 'video/assets/beat.txt'), 'utf8')).toBe('loose file, no asset\n');
     expect(r.body.unregistered).toEqual(['beat.txt']);
+  });
+});
+
+describe('state', () => {
+  test('a derived asset whose source changed is stale; it is fresh again when the recipe has the new SHA-256', async () => {
+    const ref = { id: ID, dir };
+    deriveAsset(ref, 'lyrics', { from: ['calls'], tool: 'cat', version: '1', command: ['cat'] });
+    expect((await call('GET', '')).body).toMatchObject({ stale: {} });
+    writeFileSync(path.join(dir, 'video/assets/calls.json'), '{"calls":[9]}\n');
+    expect((await call('GET', '')).body).toMatchObject({ stale: { lyrics: ['calls'] }, missing: [] });
+    deriveAsset(ref, 'lyrics', { from: ['calls'], tool: 'cat', version: '1', command: ['cat'] });
+    expect((await call('GET', '')).body).toMatchObject({ stale: {} });
   });
 });
 
