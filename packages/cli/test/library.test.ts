@@ -74,6 +74,24 @@ describe('usage and scene versions', () => {
   });
 });
 
+describe('parts', () => {
+  test('a part of a used asset counts as used and goes into the version of the scene', () => {
+    const ref = project();
+    adoptAssets(ref, ['glyphs']);
+    writeFileSync(path.join(ref.dir, 'video/assets/midi.bin'), 'channel');
+    adoptAssets(ref, []);
+    const lib = loadLibrary(ref);
+    lib.assets.find((a) => a.file === 'midi.bin')!.partOf = 'midi';
+    writeFileSync(path.join(ref.dir, 'video/library.json'), JSON.stringify(lib));
+    const part = lib.assets.find((a) => a.file === 'midi.bin')!.id;
+    expect(assetUsage(ref, loadLibrary(ref)).byId.get(part)).toMatchObject({ via: 'midi', clips: ['verse'] });
+    const v0 = sceneVersions(ref.dir, 'inputs').verse!;
+    expect(v0.assets).toContain(part);
+    writeFileSync(path.join(ref.dir, 'video/assets/midi.bin'), 'channel 2');
+    expect(sceneVersions(ref.dir, 'inputs').verse!.v).not.toBe(v0.v);
+  });
+});
+
 describe('pve assets mv', () => {
   test('renames the id in the code, the clip params and the file whose name is the id', () => {
     const video = { ...VIDEO, clips: VIDEO.clips.map((c) => (c.id === 'verse' ? { ...c, params: { data: 'midi' } } : c)) };

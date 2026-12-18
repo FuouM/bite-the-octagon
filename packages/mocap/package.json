@@ -1,0 +1,14 @@
+{
+  "name": "@pve/mocap",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts",
+    "./models.json": "./models.json"
+  },
+  "dependencies": {
+    "@pve/engine": "workspace:*",
+    "onnxruntime-node": "^1.30.0"
+  },
+  "trustedDependencies": ["onnxruntime-node"]
+}

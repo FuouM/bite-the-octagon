@@ -502,22 +502,42 @@ What a figure wears on its legs: stockings, socks, bands and the bare skin, as d
 
 The mannequin: a plain figure of the engine, built from the parts of `figure/part` on the body of `figure/body`. It shows that a body is code plus numbers: a build (`MannequinBuild`: the height, the head, the neck, the shoulders, the hips,…
 
-- const `NEUTRAL_BUILD: MannequinBuild` figure/mannequin.ts:68 — A plain adult body about 7.7 heads tall.
-- const `TALL_BUILD: MannequinBuild` figure/mannequin.ts:70 — A tall adult: long legs, broad shoulders, a smaller head for its height.
-- const `CHIBI_BUILD: MannequinBuild` figure/mannequin.ts:72 — A chibi: a big head (2.6 heads tall), a short neck, short thick limbs.
-- const `MANNEQUIN_BUILDS = { neutral, tall, chibi }` figure/mannequin.ts:74
-- fn `mannequinProportions(b: MannequinBuild): Proportions` figure/mannequin.ts:85 — The proportions (`figure/proportions`) of a build.
-- const `MANNEQUIN_PROPORTIONS: Proportions` figure/mannequin.ts:116 — The proportions of the neutral build.
-- const `MANNEQUIN_STYLE = new FigureStyle({ ink: '#16181c', paper: '#f4f1ea', accent: '#d8343c', …` figure/mannequin.ts:119 — The style of the mannequin: a dark ink, a warm paper, a red accent, plain greys.
-- const `MANNEQUIN_ACTS: readonly MannequinAct[]` figure/mannequin.ts:145
-- fn `mannequinAct(b: MannequinBuild, name: MannequinAct, t: number): FigurePose` figure/mannequin.ts:180 — The body fields of an act at time t for a body of build b.
-- fn `mannequinOf(b: MannequinBuild, style: FigureStyle = MANNEQUIN_STYLE, hairdo: MannequinHairdo = 'none'): Character<MannequinPose>` figure/mannequin.ts:696 — The mannequin character of a build, with its hair (`hairdo`; the hair's springs and head cards only with hair…
-- fn `mannequinPose(p: MannequinPose): MannequinPose` figure/mannequin.ts:723 — A pose with its act resolved for its build: the act's fields, then the pose's own over them.
-- fn `solveMannequin(p: MannequinPose, t = 0, motion?: FigureMotion<MannequinPose>): { ch: Character<MannequinPose>; S: CharacterSolve<MannequinPose, objec…` figure/mannequin.ts:730 — The solve of a mannequin pose (`Character.solve`), its act resolved.
-- fn `drawMannequin(c: CanvasRenderingContext2D, x: number, y: number, scale: number, p: MannequinPose, motion?: FigureMotion<MannequinPose>, renderer: Man…` figure/mannequin.ts:756 — Draw the mannequin with its feet at (x, y), `scale` px per unit.
-- fn `mannequinRig(ctx: SceneCtx): RigFigure<MannequinPose>` figure/mannequin.ts:831 — The mannequin as a `RigFigure` of `pve rig`: the acts as poses (`--set build=` for another body), the acts in…
-- const `mannequinBoard = rigBoard(mannequinRig)` figure/mannequin.ts:862 — The board of the mannequin for `pve rig` (a project module default-exports it: `pve rig --rig <file>`).
-- types: `MannequinBuild` :50, `MannequinBuildName` :75, `MannequinAct` :144, `MannequinPose` :153, `MannequinHairdo` :168, `MannequinRenderer` :736
+- const `NEUTRAL_BUILD: MannequinBuild` figure/mannequin.ts:69 — A plain adult body about 7.7 heads tall.
+- const `TALL_BUILD: MannequinBuild` figure/mannequin.ts:71 — A tall adult: long legs, broad shoulders, a smaller head for its height.
+- const `CHIBI_BUILD: MannequinBuild` figure/mannequin.ts:73 — A chibi: a big head (2.6 heads tall), a short neck, short thick limbs.
+- const `MANNEQUIN_BUILDS = { neutral, tall, chibi }` figure/mannequin.ts:75
+- fn `mannequinProportions(b: MannequinBuild): Proportions` figure/mannequin.ts:86 — The proportions (`figure/proportions`) of a build.
+- const `MANNEQUIN_PROPORTIONS: Proportions` figure/mannequin.ts:117 — The proportions of the neutral build.
+- const `MANNEQUIN_STYLE = new FigureStyle({ ink: '#16181c', paper: '#f4f1ea', accent: '#d8343c', …` figure/mannequin.ts:120 — The style of the mannequin: a dark ink, a warm paper, a red accent, plain greys.
+- const `MANNEQUIN_ACTS: readonly MannequinAct[]` figure/mannequin.ts:146
+- fn `mannequinAct(b: MannequinBuild, name: MannequinAct, t: number): FigurePose` figure/mannequin.ts:181 — The body fields of an act at time t for a body of build b.
+- fn `mannequinOf(b: MannequinBuild, style: FigureStyle = MANNEQUIN_STYLE, hairdo: MannequinHairdo = 'none'): Character<MannequinPose>` figure/mannequin.ts:697 — The mannequin character of a build, with its hair (`hairdo`; the hair's springs and head cards only with hair…
+- fn `mannequinPose(p: MannequinPose): MannequinPose` figure/mannequin.ts:724 — A pose with its act resolved for its build: the act's fields, then the pose's own over them.
+- fn `solveMannequin(p: MannequinPose, t = 0, motion?: FigureMotion<MannequinPose>): { ch: Character<MannequinPose>; S: CharacterSolve<MannequinPose, objec…` figure/mannequin.ts:731 — The solve of a mannequin pose (`Character.solve`), its act resolved.
+- fn `drawMannequin(c: CanvasRenderingContext2D, x: number, y: number, scale: number, p: MannequinPose, motion?: FigureMotion<MannequinPose>, renderer: Man…` figure/mannequin.ts:757 — Draw the mannequin with its feet at (x, y), `scale` px per unit.
+- fn `mannequinRig(ctx: SceneCtx): RigFigure<MannequinPose>` figure/mannequin.ts:832 — The mannequin as a `RigFigure` of `pve rig`: the acts as poses (`--set build=` for another body), the acts in…
+- const `mannequinBoard = rigBoard(mannequinRig)` figure/mannequin.ts:863 — The board of the mannequin for `pve rig` (a project module default-exports it: `pve rig --rig <file>`).
+- const `MANNEQUIN_MOCAP: MocapRig<MannequinPose>` figure/mannequin.ts:869 — The neutral mannequin as a target of `pve track` (`figure/mocap`): the retarget on its proportions, with the …
+- types: `MannequinBuild` :51, `MannequinBuildName` :76, `MannequinAct` :145, `MannequinPose` :154, `MannequinHairdo` :169, `MannequinRenderer` :737
+
+## @pve/engine/figure/mocap
+
+Motion capture tracks (`pve track`): a scene plays a baked track of a performer's motion on a figure. The bake reads footage, finds the 2D whole-body points of one person and retargets them to each rig. A scene only reads the baked numbers…
+
+- const `TRACK_KIND = 'pve-track'` figure/mocap.ts:19
+- const `MOCAP_FACE = ['eyeOpenL', 'eyeOpenR', 'browLift', 'browTilt', 'open', 'wide', 'round', 's…` figure/mocap.ts:23 — The face fields of the `face` channel, in its order.
+- fn `validateTrack(doc: unknown): { header?: TrackHeader; problems: string[] }` figure/mocap.ts:70 — Checks the shape of a parsed track header.
+- fn `encodePose(p: unknown, fields: readonly MocapField[]): number[]` figure/mocap.ts:166 — The row of a pose: one number per field (a choice as the index of its name).
+- fn `unwrapRows(rows: number[][], fields: readonly MocapField[]): number[][]` figure/mocap.ts:175 — Rows of poses with the angle fields unwrapped over time (`MocapField.wrap`).
+- class `class Mocap` figure/mocap.ts:207 — A baked track: samples of its channels at song time.
+  - n, footageTime(), frameAt(), span(), pose(), root(), face(), contact(), points()
+- fn `loadMocap(ctx: Pick<SceneCtx, 'asset' | 'assetInfo' | 'memo'>, id: string, rigs: readonly string[]): Promise<Mocap>` figure/mocap.ts:303 — Loads the track whose header is asset `id` (write the id as a string literal in the scene), with the poses of…
+- fn `blendMouth(lip: MouthShape, face: MocapFace, w: number): MouthShape` figure/mocap.ts:341 — The mouth of a frame: the lip-sync mouth `lip` (from `lipSync`: the syllables of the lyrics) mixed with the t…
+- fn `retarget2d<P extends FigurePose>(body: Body<P>, rec: MocapRecord, height: number): FigurePose` figure/mocap.ts:403 — The body fields of a pose from a record, for a figure `body` that stands `height` units tall: the turn, the b…
+- const `MOCAP_BODY_FIELDS: readonly MocapField[]` figure/mocap.ts:461 — The angle fields of `retarget2d` with their wrap, and its other fields: the body part of a rig's field list.
+- const `MOCAP_PART_FIELDS: readonly MocapField[]` figure/mocap.ts:476 — The face and hand fields of `mocapParts`, for a figure with the face of `figure/face` and the hands of `figur…
+- fn `mocapParts(rec: MocapRecord): { eyeOpenR: number; eyeOpenL: number; browLift: number; browTilt: number; mouthShape: MouthShape; handR: 'open' | 'fist…` figure/mocap.ts:491 — The face (`figure/face`: eyes, brows, a continuous mouth) and the hands (`figure/hand`: open or fist) of a re…
+- types: `MocapFaceField` :24, `MocapFace` :25, `TrackChannel` :28, `TrackHeader` :45, `MocapField` :142, `MocapRig` :145, `MocapData` :189, `MocapSample` :201, `FramePair` :204, `Bone2D` :352, `MocapBone` :355, `MocapRecord` :361
 
 ## @pve/engine/figure/paint2d
 

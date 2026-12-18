@@ -56,6 +56,8 @@ import { verifyExport } from './verify-export';
 import type { Subtitles } from '../../../app/src/subtitles';
 import { formatDiff, formatIssues, parseSet, parseSpec, parseSweep, rigCaptured, rigCheck, rigCost, rigFilm, rigList, rigMatrix, rigNumbers, rigRegress, rigTiles, specLabel } from './rig';
 import type { RigApi, RigDebug, RigSpec, RigTile, RigValue } from '@pve/engine/rig';
+import { bakeRecord, DETECTOR, MOCAP_RIGS, POSE_MODEL, footagePng, readTrack, trackBake, trackCheck, trackSheet, type SheetItem } from './track';
+import { fetchModel, MODELS, MODELS_DIR } from '@pve/mocap/models';
 import type { Page } from 'playwright-core';
 
 interface Args {
@@ -533,6 +535,115 @@ const COMMANDS: Record<string, Command> = {
       } else {
         const r = await fetchAssets(ref);
         console.log(JSON.stringify({ release: readManifest(ref).release, present: r.present, fetched: r.fetched.length }));
+      }
+      return EXIT.ok;
+    },
+  },
+  track: {
+    args: '<footage-id> --name <name> | sheet <name> <times...> | check <name>',
+    summary: 'motion capture from footage (docs/ENGINE.md "Tracks"). <footage-id>: bake the footage asset into the track <name>: decode (ffmpeg), find and follow one person (YOLOX), 133 whole-body points (RTMW) on the GPU (DirectML), fill gaps, smooth, foot contacts, the face, and the pose of each rig (teto, mannequin). Writes video/assets/track/<name>.json and the channels video/assets/<name>.*.f32/f64/u8, registered as derived assets of the footage. Stop the render server first (the models need the GPU memory); run long clips as a job. sheet: the footage frame with its points next to the video frame at each song time. check: gaps, low-score ranges, front-back flips, contacts',
+    options: {
+      ...PROJECT_OPT, ...JSON_OPT, ...SAMPLE_OPT,
+      name: sOpt('the name of the track (its header asset id)'),
+      from: sOpt('footage second where the bake starts (default 0)'),
+      to: sOpt('footage second where it ends (default: the end)'),
+      person: sOpt('largest (default: the largest person of the first frame with people) or n: the n-th person from the left'),
+      offset: sOpt('song second where the first tracked frame plays (default 0)'),
+      pose: sOpt(`pose model: ${MODELS.filter((m) => m.role === 'pose').map((m) => m.id).join(' or ')} (default ${POSE_MODEL})`),
+      cpu: bOpt('run the models on the CPU'),
+      rigs: sOpt(`rigs to retarget to (default ${Object.keys(MOCAP_RIGS).join(',')})`),
+      threshold: sOpt('score under which a point is missing (default 0.3)'),
+      gap: sOpt('longest gap (s) that is interpolated; longer gaps hold (default 0.25)'),
+      smooth: sOpt('sigma (s) of the two-sided smoothing of the points (default 0.04)'),
+      'progress-json': bOpt('print PROGRESS: <json> lines (frame, footage time, fps) for a UI'),
+      'no-record': bOpt('do not append the bake time to bench/results.jsonl'),
+      out: sOpt('sheet: PNG file (default <project>/out/track/<name>-sheet.png)'),
+      cols: sOpt('sheet: tiles a row (default 2)'),
+      crop: sOpt('sheet: x,y,w,h of the video frame in 1920x1080 px (default the whole frame)'),
+      step: sOpt('sheet: seconds between the times of a range (default 0.5)'),
+    },
+    async run(a) {
+      const [sub, ...rest] = a.positionals;
+      if (!sub) throw new UsageError('track takes a footage asset id, sheet or check');
+      if (sub === 'check') {
+        if (rest.length !== 1) throw new UsageError('track check takes <name>');
+        const ref = findProject(projectOf(a));
+        const r = trackCheck(readTrack(ref, rest[0]!), rest[0]!);
+        if (a.values.json) { print(r); return EXIT.ok; }
+        const span = (x: { from: number; to: number }) => `${x.from.toFixed(2)}-${x.to.toFixed(2)}`;
+        console.log(`track ${r.name}: ${r.frames} frames, ${r.seconds.toFixed(2)} s of footage; body score median ${r.score.median.toFixed(2)}, p10 ${r.score.p10.toFixed(2)}`);
+        console.log(`gaps (body not seen): ${r.gaps.length ? r.gaps.map(span).join(' ') : 'none'}`);
+        for (const [k, v] of Object.entries(r.low)) console.log(`low ${k}: ${v.length} range${v.length === 1 ? '' : 's'}, ${v.reduce((s, x) => s + x.to - x.from, 0).toFixed(2)} s: ${v.slice(0, 8).map(span).join(' ')}${v.length > 8 ? ' ...' : ''}`);
+        console.log(`flips (shoulders swap sides): ${r.flips.length ? r.flips.map((f) => f.t.toFixed(2)).join(' ') : 'none'}`);
+        console.log(`planted: right ${(r.planted[0] * 100).toFixed(0)} %, left ${(r.planted[1] * 100).toFixed(0)} % of the frames`);
+        return EXIT.ok;
+      }
+      if (sub === 'sheet') {
+        if (rest.length < 2) throw new UsageError('track sheet takes <name> and one or more song times');
+        const p = await openProject(projectOf(a));
+        const trk = readTrack(p, rest[0]!);
+        const times = expandTimes(p, rest.slice(1), num(a, 'step', 0.5), 48);
+        const o = { ...sampling(a, '1'), fps: p.resolved.fps };
+        const src = path.join(p.dir, 'video/assets', trk.header.source.file), H = 480;
+        const items: SheetItem[] = times.map((t) => {
+          const ft = trk.footageTime(t), [w, h] = trk.header.source.size, c = trk.contact(t);
+          return { t, w, h, png: footagePng(src, ft, H).toString('base64'), points: Array.from(trk.points(ft)), label: `${frameLabel(p, t)}  footage ${ft.toFixed(2)} s${c[0] ? '  R planted' : ''}${c[1] ? '  L planted' : ''}` };
+        });
+        const out = path.resolve(str(a, 'out', path.join(p.dir, 'out/track', `${rest[0]}-sheet.png`)));
+        const crop = typeof a.values.crop === 'string' ? cropRect(a.values.crop) : [0, 0, 1920, 1080] as [number, number, number, number];
+        await withPage(servedId(p), { scale: o.scale, only: onlyOf(p, times), warm: true }, (page) => trackSheet(page, items, num(a, 'cols', 2), out, o, crop, trk.header.clean.threshold));
+        console.log(`${path.relative(process.cwd(), out)}  (${items.length} tiles)`);
+        return EXIT.ok;
+      }
+      if (rest.length) throw new UsageError('track <footage-id> takes no more arguments');
+      const ref = findProject(projectOf(a), undefined, undefined, SONG_FILE);
+      const name = a.values.name;
+      if (typeof name !== 'string') throw new UsageError('track <footage-id> needs --name <name>');
+      const personArg = str(a, 'person', 'largest');
+      const person = personArg === 'largest' ? 'largest' as const : Number(personArg);
+      if (person !== 'largest' && !(Number.isInteger(person) && person >= 1)) throw new UsageError('--person takes largest or a whole number from 1');
+      const pose = str(a, 'pose', POSE_MODEL);
+      if (!MODELS.some((m) => m.id === pose && m.role === 'pose')) throw new UsageError(`--pose takes ${MODELS.filter((m) => m.role === 'pose').map((m) => m.id).join(' or ')}`);
+      const device = a.values.cpu ? 'cpu' as const : 'gpu' as const;
+      const progress = a.values['progress-json'] === true;
+      const t0 = performance.now();
+      const r = await trackBake(ref, sub, {
+        name, from: num(a, 'from', 0), to: num(a, 'to', Infinity), person, offset: num(a, 'offset', 0), pose, device,
+        threshold: num(a, 'threshold', 0.3), gap: num(a, 'gap', 0.25), smooth: num(a, 'smooth', 0.04),
+        rigs: str(a, 'rigs', Object.keys(MOCAP_RIGS).join(',')).split(',').map((s) => s.trim()).filter(Boolean),
+        command: ['pve', 'track', ...process.argv.slice(3)],
+        onProgress: (q) => {
+          if (progress) process.stdout.write(`\nPROGRESS: ${JSON.stringify(q)}\n`);
+          else if (q.frame % 150 === 0) console.log(`frame ${q.frame}  footage ${q.t.toFixed(2)} s  ${q.fps.toFixed(1)} fps`);
+        },
+      });
+      const b = r.baked, n = b.time.length;
+      console.log(`track ${name}: ${n} frames of ${sub} (${b.time[0]!.toFixed(2)}-${b.time[n - 1]!.toFixed(2)} s, ${b.info.w}x${b.info.h}), person ${b.personId}; found by box ${b.found.box}, by memory ${b.found.memory}, lost ${b.found.lost}`);
+      console.log(`models: ${DETECTOR} + ${pose} on ${device}: ${((b.inferS * 1000) / n).toFixed(1)} ms a frame on average, median ${[...b.frameMs].sort((x, y) => x - y)[n >> 1]!.toFixed(1)} ms (decode and models), clean-up and retarget ${((b.cleanS * 1000) / n).toFixed(2)} ms a frame, total ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+      console.log(`wrote video/assets/${r.files.join(', video/assets/')} (use: ${r.header.use})`);
+      if (!a.values['no-record']) {
+        appendRecords([bakeRecord(ref, b, pose, device)]);
+        console.log(`bench record track.bake.${pose} appended to bench/results.jsonl`);
+      }
+      if (progress) process.stdout.write(`\nPROGRESS: ${JSON.stringify({ status: 'complete', header: `video/assets/track/${name}.json` })}\n`);
+      return EXIT.ok;
+    },
+  },
+  models: {
+    args: 'list | fetch [id...]',
+    summary: `the ONNX models of pve track (packages/mocap/models.json: source, SHA-256, size, licence, the date the licence was checked). fetch: download the models (all, or the ids) from their source into ${path.relative(ROOT, MODELS_DIR).replaceAll('\\', '/')}/ and check them`,
+    options: { ...JSON_OPT },
+    async run(a) {
+      const [sub, ...ids] = a.positionals;
+      if (sub === 'list') {
+        if (a.values.json) { print(MODELS); return EXIT.ok; }
+        console.log(table(MODELS.map((m) => [m.id, m.role, `${m.input[0]}x${m.input[1]}`, `${(m.fileSize / 2 ** 20).toFixed(0)} MB`, m.licence, m.checked, existsSync(path.join(MODELS_DIR, m.file)) ? 'fetched' : '-']), ['id', 'role', 'input', 'size', 'licence', 'checked', 'here']));
+        return EXIT.ok;
+      }
+      if (sub !== 'fetch') throw new UsageError('models takes list or fetch');
+      for (const id of ids.length ? ids : MODELS.map((m) => m.id)) {
+        const got = await fetchModel(id, (l) => console.log(l));
+        if (!got) console.log(`${id}: present and checked`);
       }
       return EXIT.ok;
     },

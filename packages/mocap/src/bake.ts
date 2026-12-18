@@ -1,0 +1,96 @@
+// A bake: footage in, the channels of a track out. Decode (ffmpeg), detect and follow one person, whole-body points,
+// then the clean-up (gaps, two-sided smoothing), the records, the foot contacts, the face and the pose of each rig.
+// Nothing here writes files: `pve track` writes the channels and the header (packages/cli/src/track.ts).
+import { encodePose, unwrapRows, type MocapRig } from '@pve/engine/figure/mocap';
+import { fillGaps, footContacts, smoothSeries } from './clean';
+import { decodeFrames, probeVideo, type VideoInfo } from './decode';
+import { faceFields, faceMeasure } from './face';
+import { Follower } from './follow';
+import { Detector, KP, PoseModel } from './infer';
+import type { InferenceDevice } from './onnx';
+import { clipRecords } from './record';
+
+export interface BakeOptions {
+  file: string;
+  /** Footage seconds of the range (`to` past the end: the end). */
+  from: number;
+  to: number;
+  person: 'largest' | number;
+  detector: string;
+  pose: string;
+  device: InferenceDevice;
+  /** Score under which a point is missing. */
+  threshold: number;
+  /** Longest gap (s) that is interpolated. */
+  gap: number;
+  /** Sigma (s) of the smoothing of the points. */
+  smooth: number;
+  /** Seconds a lost person keeps its last box. */
+  memory: number;
+  rigs: readonly MocapRig<unknown>[];
+  onProgress?: (p: { frame: number; t: number; fps: number }) => void;
+}
+
+export interface BakedPose { rig: string; fields: string[]; choices: Record<string, string[]>; rows: Float32Array }
+
+export interface Baked {
+  info: VideoInfo;
+  personId: number;
+  time: Float64Array;
+  kp2d: Float32Array;
+  fill: Uint8Array;
+  root: Float32Array;
+  contact: Uint8Array;
+  face: Float32Array;
+  poses: BakedPose[];
+  /** Frames where the person was found by a box, by its last box, or not at all. */
+  found: { box: number; memory: number; lost: number };
+  /** Wall seconds of the decode and the models, and of the clean-up and the retarget. */
+  inferS: number;
+  /** Wall ms of each frame: its decode (the wait for it) and the models. */
+  frameMs: Float64Array;
+  cleanS: number;
+}
+
+export async function bake(o: BakeOptions): Promise<Baked> {
+  const info = probeVideo(o.file);
+  const to = Math.min(o.to, Number.isFinite(info.duration) ? info.duration : o.to);
+  const det = await Detector.open(o.detector, o.device), pose = await PoseModel.open(o.pose, o.device);
+  const follow = new Follower(det, pose, { person: o.person, memory: o.memory, threshold: o.threshold });
+  const times: number[] = [], rows: Float32Array[] = [], ms: number[] = [];
+  const found = { box: 0, memory: 0, lost: 0 };
+  const t0 = performance.now();
+  let tf = t0;
+  for await (const f of decodeFrames(o.file, info, o.from, to)) {
+    const r = await follow.step(f, f.t);
+    const now = performance.now();
+    ms.push(now - tf);
+    tf = now;
+    found[r.how]++;
+    times.push(f.t);
+    rows.push(r.kp ?? new Float32Array(KP * 3));
+    if (o.onProgress && times.length % 10 === 0) o.onProgress({ frame: times.length, t: f.t, fps: times.length / ((performance.now() - t0) / 1000) });
+  }
+  const inferS = (performance.now() - t0) / 1000;
+  const n = times.length;
+  if (!n) throw new Error(`${o.file}: no frames from ${o.from} s to ${to} s`);
+  if (!follow.id) throw new Error(`${o.file}: no person in the range${typeof o.person === 'number' ? ` (--person ${o.person})` : ''}`);
+  const t1 = performance.now();
+  const time = Float64Array.from(times), raw = new Float32Array(n * KP * 3);
+  rows.forEach((r, i) => raw.set(r, i * KP * 3));
+  const fill = fillGaps(raw, time, KP, o.threshold, o.gap);
+  // smooth x and y (a point counts by its score); the scores stay the model's
+  const kp2d = smoothSeries(raw, time, KP * 3, o.smooth, (i, c) => (c % 3 === 2 ? 1 : Math.max(0.05, Math.min(1, raw[i * KP * 3 + c - (c % 3) + 2]!))));
+  for (let i = 0; i < n * KP; i++) kp2d[i * 3 + 2] = raw[i * 3 + 2]!;
+  const face = faceFields(Array.from({ length: n }, (_, i) => faceMeasure(kp2d, i * KP * 3)), o.threshold);
+  const rec = clipRecords(kp2d, fill, time, face, o.threshold);
+  const contact = footContacts(rec.feet, rec.size, time);
+  const poses = o.rigs.map((rig): BakedPose => {
+    const rowsOf = unwrapRows(rec.records.map((r) => encodePose(rig.pose(r), rig.fields)), rig.fields);
+    const out = new Float32Array(n * rig.fields.length);
+    rowsOf.forEach((r, i) => out.set(r, i * rig.fields.length));
+    const choices = Object.fromEntries(rig.fields.filter((f) => f.choices).map((f) => [f.path, [...f.choices!]]));
+    return { rig: rig.rig, fields: rig.fields.map((f) => f.path), choices, rows: out };
+  });
+  return { info, personId: follow.id, time, kp2d, fill, root: rec.root, contact, face, poses, found, inferS, frameMs: Float64Array.from(ms), cleanS: (performance.now() - t1) / 1000 };
+}

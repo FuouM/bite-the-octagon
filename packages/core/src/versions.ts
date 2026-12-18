@@ -175,7 +175,9 @@ export function sceneVersions(dir: string, inputs: string, only?: string[]): Rec
     try {
       const deps = closure(path.join(scenesDir, `${name}.ts`));
       for (const f of deps) h.update(path.relative(dir, f)).update(fileInfo(f).hash);
-      assets = namedIds(deps, ids);
+      const named = namedIds(deps, ids);
+      // the parts of a named asset (the channels of a track header) go with it
+      assets = [...named, ...library.assets.filter((p) => p.partOf !== undefined && named.includes(p.partOf)).map((p) => p.id)].sort();
       for (const id of assets) {
         const a = byId.get(id)!;
         if (a.linked) {

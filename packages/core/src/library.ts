@@ -67,6 +67,11 @@ export interface Asset {
   rights?: Rights;
   derived?: Provenance;
   /**
+   * Asset id of the asset that reads this one by its file (a channel binary of a track header). A part is used when
+   * that asset is used, and a scene version that hashes the asset hashes its parts too.
+   */
+  partOf?: string;
+  /**
    * The file lives outside the repository. `file` is then a name only (`<id>.<ext>`), no file under video/assets/: the
    * path on this machine is in out/cache/links.json (@pve/core/links). A set is never linked.
    */
@@ -95,7 +100,7 @@ const KIND_BY_EXT: Record<string, AssetKind> = {
   wav: 'audio', flac: 'audio', mp3: 'audio', ogg: 'audio', opus: 'audio', m4a: 'audio', aac: 'audio',
   ttf: 'font', otf: 'font', woff: 'font', woff2: 'font',
   glb: 'model', gltf: 'model', obj: 'model', fbx: 'model',
-  json: 'data', mid: 'data', midi: 'data', csv: 'data', bin: 'data',
+  json: 'data', mid: 'data', midi: 'data', csv: 'data', bin: 'data', f32: 'data', f64: 'data', u8: 'data',
   txt: 'text', md: 'text',
   wasm: 'code', js: 'code',
 };
@@ -172,6 +177,10 @@ export function validateLibrary(doc: unknown): { library?: Library; problems: Li
       bad(`${at}.derived`, 'must have from (ids) and sourceSha (id -> SHA-256)');
     }
     if (a.linked !== undefined && (a.linked !== true || a.kind === 'set')) bad(`${at}.linked`, 'must be true, and a set is never linked');
+  });
+  doc.assets.forEach((a, i) => {
+    if (!isRecord(a) || a.partOf === undefined) return;
+    if (typeof a.partOf !== 'string' || !ids.has(a.partOf) || a.partOf === a.id) bad(`assets[${i}].partOf`, 'names no other asset of the library');
   });
   // a file inside the folder of a set is part of the set, not an asset of its own
   for (const a of doc.assets as Asset[]) {

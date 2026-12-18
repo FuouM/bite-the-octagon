@@ -5,8 +5,10 @@
   "bin": { "pve": "./src/main.ts" },
   "dependencies": {
     "@pve/aviutl": "workspace:*",
+    "@pve/characters": "workspace:*",
     "@pve/core": "workspace:*",
     "@pve/engine": "workspace:*",
+    "@pve/mocap": "workspace:*",
     "lyricsync": "link:lyricsync",
     "playwright-core": "^1.63.0"
   }

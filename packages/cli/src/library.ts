@@ -363,6 +363,8 @@ export interface AssetUsage {
   clips: string[];
   /** The engine reads it for every scene (palette.json, fonts/). */
   engine?: boolean;
+  /** The asset whose part this one is (Asset.partOf), when that asset is used. */
+  via?: string;
 }
 
 export interface UsageReport {
@@ -462,11 +464,20 @@ export function assetUsage(ref: ProjectRef, lib: Library): UsageReport {
     u.refs.push({ file: 'video/video.json', line: 0 });
   }
   for (const a of lib.assets) if ((ENGINE_FILES as readonly string[]).some((e) => a.file === e || a.file.startsWith(`${e}/`))) byId.get(a.id)!.engine = true;
+  for (const a of lib.assets) {
+    if (a.partOf === undefined) continue;
+    const parent = byId.get(a.partOf);
+    if (!isUsed(parent)) continue;
+    const u = byId.get(a.id)!;
+    u.via = a.partOf;
+    u.scenes = [...new Set([...u.scenes, ...parent!.scenes])];
+    u.clips = [...new Set([...u.clips, ...parent!.clips])];
+  }
   return { byId, unknown };
 }
 
-/** True when something uses the asset. */
-export const isUsed = (u: AssetUsage | undefined) => !!u && (u.refs.length > 0 || u.engine === true);
+/** True when something uses the asset: code or params name it, the engine reads it, or it is a part of a used asset. */
+export const isUsed = (u: AssetUsage | undefined) => !!u && (u.refs.length > 0 || u.engine === true || u.via !== undefined);
 
 /**
  * Renames asset `from` to `to`: the library entry, its file or folder when the name is the id, every string `from` in
@@ -521,6 +532,7 @@ export function renameAsset(ref: ProjectRef, from: string, to: string): { code: 
   }
   a.id = to;
   for (const x of lib.assets) {
+    if (x.partOf === from) x.partOf = to;
     if (!x.derived?.from.includes(from)) continue;
     x.derived.from = x.derived.from.map((f) => (f === from ? to : f));
     x.derived.sourceSha[to] = x.derived.sourceSha[from]!;
@@ -542,6 +554,8 @@ export function removeAsset(ref: ProjectRef, id: string, o: { force?: boolean; d
     throw new CliError({ rule: 'library', message: `'${id}' is used: ${u!.refs.map((r) => (r.line ? `${r.file}:${r.line}` : r.file)).join(', ') || 'by the engine'}`, fix: 'remove the references first, or add --force' });
   }
   lib.assets = lib.assets.filter((x) => x !== a);
+  // its parts stay as assets of their own
+  for (const x of lib.assets) if (x.partOf === id) delete x.partOf;
   saveLibrary(ref, lib);
   if (a.linked) {
     const links = readLinks(ref.dir);
