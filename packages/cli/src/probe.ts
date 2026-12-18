@@ -20,9 +20,9 @@ const FW = 1920, FH = 1080;
 export async function marksAt(page: Page, times: number[], o: Omit<StillOptions, 'scale'>): Promise<Mark[][]> {
   const out: Mark[][] = [];
   for (const t of times) {
-    out.push(await deadline(page.evaluate(({ t, samples, shutter, fps }) => {
+    out.push(await deadline(page.evaluate(async ({ t, samples, shutter, fps }) => {
       const P = (window as unknown as PveWindow).__pve!;
-      P.still(t, samples, shutter, fps);
+      await P.still(t, samples, shutter, fps);
       return P.marks();
     }, { t, samples: o.samples, shutter: o.shutter, fps: o.fps }), FRAME_MS, `the frame at ${t} s`));
   }
@@ -74,7 +74,7 @@ export async function cropStrip(page: Page, tiles: { t: number; rect: Rect | nul
   }, { w: cols * (cw + pad) + pad, h: rows * (ch + lab + pad) + pad });
   for (const [i, tile] of tiles.entries()) {
     const x = pad + (i % cols) * (cw + pad), y = pad + Math.floor(i / cols) * (ch + lab + pad);
-    await deadline(page.evaluate(({ tile, x, y, cw, lab, zoom, samples, shutter, fps }) => {
+    await deadline(page.evaluate(async ({ tile, x, y, cw, lab, zoom, samples, shutter, fps }) => {
       const w = window as unknown as StripWindow;
       const c = w.__strip!.getContext('2d')!;
       c.imageSmoothingEnabled = false;
@@ -82,7 +82,7 @@ export async function cropStrip(page: Page, tiles: { t: number; rect: Rect | nul
       c.fillStyle = '#ddd'; c.font = '12px monospace'; c.fillText(tile.label, x + 2, y + 14);
       c.restore();
       if (!tile.rect) { c.fillStyle = '#f55'; c.fillText('not drawn', x + 8, y + lab + 20); return; }
-      w.__pve!.still(tile.t, samples, shutter, fps);
+      await w.__pve!.still(tile.t, samples, shutter, fps);
       const src = document.getElementById('c') as HTMLCanvasElement;
       const k = src.width / 1920;
       const [rx, ry, rw, rh] = tile.rect;
@@ -176,9 +176,9 @@ export async function framesAt(page: Page, times: number[], o: Omit<StillOptions
   await page.evaluate((on) => (window as unknown as PveWindow).__pve!.recordCams(on), cams);
   const out: FrameRecord[] = [];
   for (const t of times) {
-    out.push(await deadline(page.evaluate(({ t, samples, shutter, fps }) => {
+    out.push(await deadline(page.evaluate(async ({ t, samples, shutter, fps }) => {
       const P = (window as unknown as PveWindow).__pve!;
-      P.still(t, samples, shutter, fps);
+      await P.still(t, samples, shutter, fps);
       return { t, marks: P.marks(), metrics: P.metrics(), cams: P.cameras() };
     }, { t, samples: o.samples, shutter: o.shutter, fps: o.fps }), FRAME_MS, `the frame at ${t} s`));
   }

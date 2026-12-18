@@ -7,6 +7,7 @@ import { LyricMap } from '@pve/core';
 import { loadSong, type Song } from '@pve/core/load';
 import { readLibrary, setFiles } from '@pve/core/versions';
 import type { AssetMap } from '@pve/engine/assets';
+import { INTRA_INDEX, INTRA_RECIPE, INTRA_STREAM, intraCurrent } from '../../packages/cli/src/intra';
 import type { LineWritten, LyricsInputLine } from '@pve/engine/lyrics';
 
 /**
@@ -30,11 +31,18 @@ export function projectAssets(dir: string, fontUrl: (rel: string) => string) {
   return { palette, fonts };
 }
 
-/** The library of the project as the page reads it (engine Assets): kind, path, the files of a set, media info. */
-export function pageLibrary(dir: string): AssetMap {
+/**
+ * The library of the project as the page reads it (engine Assets): kind, path, the files of a set, media info. With
+ * `cacheUrl` (the URL of a file of an asset's cache folder), a footage asset with a current intra pack gets its URLs.
+ * The recipe version is in the query, so a new pack is never taken from the cache of the browser.
+ */
+export function pageLibrary(dir: string, cacheUrl?: (sha: string, file: string) => string): AssetMap {
   const map: AssetMap = {};
   for (const a of readLibrary(dir).assets) {
-    map[a.id] = { kind: a.kind, path: a.file, ...(a.kind === 'set' ? { files: setFiles(dir, a.file) } : {}), ...(a.media ? { media: a.media } : {}) };
+    const intra = cacheUrl && a.kind === 'footage' && intraCurrent(dir, a.sha256)
+      ? { index: `${cacheUrl(a.sha256, INTRA_INDEX)}?v=${INTRA_RECIPE}`, stream: `${cacheUrl(a.sha256, INTRA_STREAM)}?v=${INTRA_RECIPE}` }
+      : undefined;
+    map[a.id] = { kind: a.kind, path: a.file, ...(a.kind === 'set' ? { files: setFiles(dir, a.file) } : {}), ...(a.media ? { media: a.media } : {}), ...(intra ? { intra } : {}) };
   }
   return map;
 }
@@ -74,10 +82,14 @@ export function engineLines(song: Song): LyricsInputLine[] {
   });
 }
 
-/** How the page reaches the files of a project: `mix` is the URL of the mix, `font` the URL of a font file. */
+/**
+ * How the page reaches the files of a project: `mix` is the URL of the mix, `font` the URL of a font file, `cache` the URL
+ * of a file of an asset's cache folder (none on the static site: it carries no cache files).
+ */
 export interface InputUrls {
   mix: (song: Song) => string;
   font: (rel: string) => string;
+  cache?: (sha: string, file: string) => string;
 }
 
 /** Reads project `id` in `dir` into the body of the page's ProjectInputs. */
@@ -91,6 +103,6 @@ export async function projectInputs(id: string, dir: string, urls: InputUrls) {
     lines: engineLines(song),
     mix: urls.mix(song),
     assets: projectAssets(dir, urls.font),
-    library: pageLibrary(dir),
+    library: pageLibrary(dir, urls.cache),
   };
 }

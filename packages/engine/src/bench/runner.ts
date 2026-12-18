@@ -72,13 +72,13 @@ export async function runBench(engine: Engine, opts: BenchOptions = {}): Promise
    * by a GPU sync. `pre(i)` runs before iteration i, outside the measurement. A batch with a disjoint
    * event is measured again.
    */
-  const measure = async (id: string, kind: BenchKind, compileMs: number, count: number, run: (i: number) => void | Promise<void>, pre?: (i: number) => void): Promise<BenchResult> => {
+  const measure = async (id: string, kind: BenchKind, compileMs: number, count: number, run: (i: number) => void | Promise<void>, pre?: (i: number) => void | Promise<void>): Promise<BenchResult> => {
     for (let attempt = 0; attempt <= DISJOINT_RETRIES; attempt++) {
       if (ext) gl.getParameter(ext.GPU_DISJOINT_EXT); // (reading the flag clears it)
       const qs: WebGLQuery[] = [], wall: number[] = [];
       try {
         for (let i = 0; i < count; i++) {
-          if (pre) { pre(i); sync(); }
+          if (pre) { await pre(i); sync(); }
           const q = ext ? gl.createQuery() : null;
           if (ext && q) { gl.beginQuery(ext.TIME_ELAPSED_EXT, q); qs.push(q); }
           const t0 = performance.now();
@@ -120,10 +120,14 @@ export async function runBench(engine: Engine, opts: BenchOptions = {}): Promise
         // evenly inside the entry, off its edges. Each measured frame follows an unmeasured frame one step
         // before it, so it is a sequential frame (no seek, no preroll of stateful scenes).
         const times = Array.from({ length: SCENE_TIMES }, (_, i) => e.start + ((e.end - e.start) * (i + 0.5)) / SCENE_TIMES);
-        const compileMs = await timed(() => { engine.render(times[0]!, DT, false, 1, 0.5); });
-        results.push(await measure(id, 'scene', compileMs, SCENE_TIMES,
-          (i) => { engine.render(times[i]!, DT, false, 1, 0.5); },
-          (i) => { engine.render(times[i]! - DT, DT, false, 1, 0.5); }));
+        // (a scene's frame steps, such as footage decodes, are part of its frame: Engine.prepare runs inside the measure)
+        const frame = (t: number): void | Promise<void> => {
+          const draw = () => { engine.render(t, DT, false, 1, 0.5); };
+          const ready = engine.prepare(t, DT);
+          return ready ? ready.then(draw) : draw();
+        };
+        const compileMs = await timed(() => frame(times[0]!));
+        results.push(await measure(id, 'scene', compileMs, SCENE_TIMES, (i) => frame(times[i]!), (i) => frame(times[i]! - DT)));
       }
   } finally {
     syncRT.dispose();

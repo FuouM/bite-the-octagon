@@ -215,7 +215,7 @@ async function renderSeq(page: Page, seq: number[], draws: boolean, watch: numbe
         });
       };
       if (reset && i === seq.length - 1 && seq.length > 1) reset(p.engine);
-      p.still(seq[i]!, 1, 0.5);
+      await p.still(seq[i]!, 1, 0.5);
       if (hook) r.renderBufferDirect = base;
       px = await p.engine.readPixelsAsync();
     }
@@ -339,7 +339,7 @@ async function renderPart(page: Page, t: number, from: number, to: number): Prom
       keys.push(`${rt ? `${rt.width}x${rt.height}` : 'screen'} ${object.type} "${object.name}" ${material.type} "${material.name}" blend ${material.blending}${material.transparent ? ' transparent' : ''} verts ${pos ? pos.count : 0}${object.count === undefined ? '' : ` x${object.count}`} [object ${object.id} material ${material.id}]`);
       if (k >= from && k < to) base(camera, scene, geometry, material, object, group);
     };
-    p.still(t, 1, 0.5);
+    await p.still(t, 1, 0.5);
     r.renderBufferDirect = base;
     await p.engine.readPixelsAsync();
     return keys;

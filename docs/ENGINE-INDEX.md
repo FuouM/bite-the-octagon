@@ -10,9 +10,9 @@ Kinds: `fn` function, `class` class with its public members, `const` value (a sh
 
 The assets of a project as a scene asks for them. The project lists its files in video/library.json (`pve assets`), each with a stable id. A scene asks for the URL of an id (`ctx.asset('teto-dance')`), never for a path, so a moved or renam…
 
-- class `class Assets` assets.ts:42 — The assets of the open project: the URL of its video/assets/ folder and its library.
+- class `class Assets` assets.ts:52 — The assets of the open project: the URL of its video/assets/ folder and its library.
   - info(), url()
-- types: `AssetKind` :7, `MediaInfo` :10, `AssetInfo` :24, `AssetMap` :34, `AssetUrl` :37
+- types: `AssetKind` :7, `MediaInfo` :10, `AssetIntra` :24, `AssetInfo` :32, `AssetMap` :44, `AssetUrl` :47
 
 ## @pve/engine/audio
 
@@ -28,16 +28,16 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 - fn `defineBench<S>(b: EffectBench<S>): EffectBench` bench/kit.ts:8 — Typed bench entry: infers the state type from `setup` and checks `run`/`dispose` against it.
 - fn `benchFrames(engine: Engine): Promise<BenchFrames>` bench/kit.ts:26 — Render the representative frame: a full frame at `t` (so finalRT, the HUD layer and lastPost hold a real fram…
-- fn `disposeFrames(f: BenchFrames)` bench/kit.ts:39
-- fn `longestLine(engine: Engine)` bench/kit.ts:45 — The longest lyric line of the song: a real, lyric-length string for the text benchmarks.
+- fn `disposeFrames(f: BenchFrames)` bench/kit.ts:41
+- fn `longestLine(engine: Engine)` bench/kit.ts:47 — The longest lyric line of the song: a real, lyric-length string for the text benchmarks.
 - types: `BenchFrames` :13
 
 ## @pve/engine/bench/registry
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:63
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:69 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:64
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:70 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -210,9 +210,9 @@ Canvas2D drawing helpers with no story content: paths, edged boxes, a graph grid
 
 The engine: owns the renderer, loads scenes for the timeline, renders any song time deterministically (with preroll for stateful scenes), composites transitions, HUD, post.
 
-- class `class Engine` engine.ts:87
-  - renderer, ctx, assets, audio, lyrics, hud, post, comp, loaded, mixRT, sumRT, newRT, avgRT, tiles, lastSamples, lastErrors, lastShaded, finalRT, readback, blit, xfade, accum, generation, lastPost, errors, hudOff, overlayLoader, overlayScene, timeline, init(), paceLoads(), ensureClip(), renderClip(), reload(), reloadOverlay(), duration, frameFor(), render(), composite(), readPixels(), readPixelsAsync(), RGB_BYTES, readStart(), readFinish(), dispose()
-- types: `TimelineEntry` :20, `EngineProject` :46, `InitProgress` :63, `AdaptiveSampling` :71
+- class `class Engine` engine.ts:88
+  - renderer, ctx, assets, audio, lyrics, hud, post, comp, loaded, mixRT, sumRT, newRT, avgRT, tiles, lastSamples, lastErrors, lastShaded, finalRT, readback, blit, xfade, accum, generation, lastPost, errors, hudOff, overlayLoader, overlayScene, timeline, init(), paceLoads(), ensureClip(), renderClip(), reload(), reloadOverlay(), duration, prepare(), liveReady(), frameFor(), render(), composite(), readPixels(), readPixelsAsync(), RGB_BYTES, readStart(), readFinish(), dispose()
+- types: `TimelineEntry` :20, `EngineProject` :46, `InitProgress` :64, `AdaptiveSampling` :72
 
 ## @pve/engine/figure/bake
 
@@ -656,6 +656,19 @@ The volumes of a figure body and its clothes (`Vol`): lathes in a bone frame (a 
   - place(), local(), facingMiddle(), facing(), frame()
 - types: `Vol` :15, `PolarHull` :29, `Hit` :65
 
+## @pve/engine/footage
+
+Footage in the picture, frame-exact by song time. `pve assets intra <id>` encodes a footage asset to an all-intra H.264 stream: every frame is a key frame with its own parameter sets, so one frame decodes from its own bytes alone. The inde…
+
+- fn `rangeSource(url: string): ByteSource` footage.ts:36 — A ByteSource over HTTP range requests (the dev server's asset cache route answers them).
+- class `class Footage` footage.ts:60 — The decoded frames of one intra stream: a small cache of 8-bit 4:2:0 planes (Y, then U, then V, without paddi…
+  - width, height, keep, count, frameAt(), has(), planes(), need(), close()
+- fn `openFootage(intra: AssetIntra, name: string): Promise<Footage>` footage.ts:196 — The footage of an intra pack, shared by every layer of the page that shows it.
+- class `class FootageLayer` footage.ts:262 — One footage asset on screen: the frame of a song time as a linear RGB texture of the footage's size.
+  - rt, offset, speed, ahead, width, height, frame(), prepare(), texture(), dispose()
+- fn `footageLayer(ctx: SceneCtx, id: string, o: FootageOptions = {}): Promise<FootageLayer>` footage.ts:344 — Footage asset `id` on screen in a clip.
+- types: `IntraIndex` :17, `ByteSource` :33, `FootageOptions` :214
+
 ## @pve/engine/frost
 
 Frost on a picture: ice grows in from the edges of a w x h rectangle and is drawn on a TextLayer (for example inside the picture of a window, so that windows above it stay clear). All the work is done once in the constructor: every pixel o…
@@ -981,12 +994,12 @@ Output resolution multiplier, read once from the page URL (`?scale=2` renders 38
 
 Scene API. A scene owns a time window of the song and renders HDR linear colour into the render target it is given. Everything must be a deterministic function of time (plus internal state advanced only through render() calls, see `statefu…
 
-- fn `perRenderer<T>(make: (ctx: SceneCtx) => Promise<T>): (ctx: SceneCtx) => Promise<T>` scene.ts:61 — A page singleton: the returned getter makes its value once per renderer with `make` and gives every clip of t…
-- class `class Scene` scene.ts:110
+- fn `perRenderer<T>(make: (ctx: SceneCtx) => Promise<T>): (ctx: SceneCtx) => Promise<T>` scene.ts:67 — A page singleton: the returned getter makes its value once per renderer with `make` and gives every clip of t…
+- class `class Scene` scene.ts:119
   - stateful, prerollMax, handlesTransition, tileMasked, init(), reset(), render(), dispose()
-- class `class Overlay` scene.ts:153 — The project overlay (video.json `overlay`): 2D drawing over every clip, in the HUD layer that the post chain …
+- class `class Overlay` scene.ts:162 — The project overlay (video.json `overlay`): 2D drawing over every clip, in the HUD layer that the post chain …
   - init(), draw()
-- types: `SceneCtx` :11, `Frame` :73, `PostOverrides` :108, `SceneClass` :140, `OverlayState` :142, `OverlayClass` :163
+- types: `SceneCtx` :11, `FrameHook` :80, `Frame` :82, `PostOverrides` :117, `SceneClass` :149, `OverlayState` :151, `OverlayClass` :172
 
 ## @pve/engine/skew
 

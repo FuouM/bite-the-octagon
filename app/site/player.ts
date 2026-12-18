@@ -503,7 +503,7 @@ async function main() {
         dirty = true;
       }
     }
-    if (audio.playing || dirty || t !== lastDrawn) {
+    if ((audio.playing || dirty || t !== lastDrawn) && (blur ? engine.liveReady(t, frameDt, blur, 0.5) : engine.liveReady(t))) {
       const t0 = performance.now();
       if (blur) engine.render(t, frameDt, true, blur, 0.5);
       else engine.render(t, 1 / 60);

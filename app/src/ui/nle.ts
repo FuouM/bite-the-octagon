@@ -495,7 +495,7 @@ export class NleStudio {
       // engine and the canvas: a preview render between its frames would seek the scenes to the playhead and back.
       let renderMs = 0;
       let rendered = false;
-      if (!this.renderDialog.isWebCodecsRendering() && (this.playing || this.t !== this.drawnT || this.engine.generation !== this.drawnGen)) {
+      if (!this.renderDialog.isWebCodecsRendering() && (this.playing || this.t !== this.drawnT || this.engine.generation !== this.drawnGen) && this.engine.liveReady(this.t, 1 / 60)) {
         this.perfGraph.beginFrame();
         const t0 = performance.now();
         this.engine.render(this.t, 1 / 60);
