@@ -90,7 +90,7 @@ const KIND_BY_EXT: Record<string, AssetKind> = {
   wav: 'audio', flac: 'audio', mp3: 'audio', ogg: 'audio', opus: 'audio', m4a: 'audio', aac: 'audio',
   ttf: 'font', otf: 'font', woff: 'font', woff2: 'font',
   glb: 'model', gltf: 'model', obj: 'model', fbx: 'model',
-  json: 'data', mid: 'data', midi: 'data', csv: 'data', bin: 'data',
+  json: 'data', mid: 'data', midi: 'data', csv: 'data', bin: 'data', f32: 'data', f64: 'data', u8: 'data',
   txt: 'text', md: 'text',
   wasm: 'code', js: 'code',
 };
