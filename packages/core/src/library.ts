@@ -39,7 +39,9 @@ export interface Provenance {
   /** The exact command. */
   command: string[];
   params: Record<string, unknown>;
-  models?: { id: string; sha256: string; licence: string }[];
+  /** `use`: what the model's licence allows, read by a person (a licence that is no SPDX id, such as the SAM
+   *  License, says nothing to `licenceUse`). Without it the licence id decides. */
+  models?: { id: string; sha256: string; licence: string; use?: AssetUse }[];
   made: string;
 }
 
@@ -222,13 +224,14 @@ export function licenceUse(licence: string): AssetUse {
 
 /**
  * The use that a derived asset may have at most: the most restrictive (USE_RANK) of the uses of its sources and of
- * the licences of its models. A source with no rights counts as unknown. Undefined for an asset that is not derived.
+ * the uses of its models (their `use`, else their licence). A source with no rights counts as unknown. Undefined for
+ * an asset that is not derived.
  */
 export function carriedUse(lib: Library, a: Asset): { use: AssetUse; by: string[] } | undefined {
   if (!a.derived) return undefined;
   const uses: [string, AssetUse][] = [
     ...a.derived.from.map((id): [string, AssetUse] => [id, lib.assets.find((x) => x.id === id)?.rights?.use ?? 'unknown']),
-    ...(a.derived.models ?? []).map((m): [string, AssetUse] => [`model ${m.id}`, licenceUse(m.licence)]),
+    ...(a.derived.models ?? []).map((m): [string, AssetUse] => [`model ${m.id}`, m.use ?? licenceUse(m.licence)]),
   ];
   if (!uses.length) return undefined;
   const top = Math.max(...uses.map(([, u]) => USE_RANK[u]));

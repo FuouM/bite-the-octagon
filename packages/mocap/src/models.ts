@@ -1,7 +1,8 @@
-// The ONNX models of `pve track`: packages/mocap/models.json lists each model with its source (the zip of its
-// authors' ONNX export), the SHA-256 and size of the zip and of the model file in it, its licence and the date the
-// licence was checked. `pve models fetch` downloads a zip from its source, checks it, takes the model file out and
-// checks that too. The models live in out/cache/models/ (git ignores out/): the weights are never in the repository.
+// The ONNX models of `pve track`: packages/mocap/models.json lists each model with its source (the authors' ONNX
+// export: a zip, or the model file itself), the SHA-256 and size of the download and of the model file, its licence
+// and the date the licence was checked. `pve models fetch` downloads from the source, checks the download, takes the
+// model file out of a zip and checks that too. The models live in out/cache/models/ (git ignores out/): the weights
+// are never in the repository.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -10,10 +11,16 @@ import manifest from '../models.json' with { type: 'json' };
 
 export interface ModelEntry {
   id: string;
-  role: 'detector' | 'pose';
+  /** `body3d`: a network and kinematic fit graph of InstantHMR (crops of one person to MHR parameters);
+   *  `body-model`: the MHR body graph that turns them into 3D keypoints. */
+  role: 'detector' | 'pose' | 'body3d' | 'body-model';
   about: string;
-  /** Model input: width, height. */
-  input: [number, number];
+  /** Model input: width, height (none: the input is not a picture). */
+  input?: [number, number];
+  /** body3d: the scales of its crops of the person box, one crop each. */
+  crops?: number[];
+  /** body3d: the id of the body-model that reads its output. */
+  body?: string;
   /** Pose models: the SimCC maxima of a model are not probabilities, and each model has its own scale. The scores of
    *  a bake are divided by this, so a threshold means the same for every model. Measured: the quantiles of the scores
    *  of RTMW-l over a clip against those of RTMW-m (rtmw-m 1). */
@@ -24,12 +31,12 @@ export interface ModelEntry {
   home: string;
   /** The day the licence was read on `home`. */
   checked: string;
-  /** The zip of the authors' ONNX export. */
+  /** The authors' ONNX export: a zip, or the model file. */
   url: string;
   sha256: string;
   size: number;
-  /** The model file inside the zip. */
-  member: string;
+  /** The model file inside the zip (none: the download is the model file). */
+  member?: string;
   /** The model file in the models folder. */
   file: string;
   fileSha256: string;
@@ -88,8 +95,8 @@ export function unzipMember(zip: Uint8Array, name: string): Uint8Array {
   throw new Error(`the zip has no file ${name}`);
 }
 
-/** Fetches model `id` when its file is missing or differs from models.json: downloads the zip, checks its SHA-256 and
- *  size, takes the model out and checks it. Returns false when the file was already there and right. */
+/** Fetches model `id` when its file is missing or differs from models.json: downloads it, checks its SHA-256 and
+ *  size, takes the model out of a zip and checks it. Returns false when the file was already there and right. */
 export async function fetchModel(id: string, log: (line: string) => void = () => {}): Promise<boolean> {
   const m = modelEntry(id), out = path.join(MODELS_DIR, m.file);
   if (existsSync(out) && statSync(out).size === m.fileSize && sha256(readFileSync(out)) === m.fileSha256) return false;
@@ -104,10 +111,10 @@ export async function fetchModel(id: string, log: (line: string) => void = () =>
     got += c.length;
     if (got - shown > 32 * 2 ** 20) { shown = got; log(`${id}: ${(got / 2 ** 20).toFixed(0)} of ${(m.size / 2 ** 20).toFixed(0)} MB`); }
   }
-  const zip = Buffer.concat(chunks);
-  if (zip.length !== m.size || sha256(zip) !== m.sha256) throw new Error(`${id}: the download has ${zip.length} bytes and SHA-256 ${sha256(zip)}, models.json says ${m.size} and ${m.sha256}`);
-  const file = unzipMember(zip, m.member);
-  if (file.length !== m.fileSize || sha256(file) !== m.fileSha256) throw new Error(`${id}: ${m.member} in the zip differs from models.json`);
+  const data = Buffer.concat(chunks);
+  if (data.length !== m.size || sha256(data) !== m.sha256) throw new Error(`${id}: the download has ${data.length} bytes and SHA-256 ${sha256(data)}, models.json says ${m.size} and ${m.sha256}`);
+  const file = m.member ? unzipMember(data, m.member) : data;
+  if (file.length !== m.fileSize || sha256(file) !== m.fileSha256) throw new Error(`${id}: ${m.member ?? m.file} differs from models.json`);
   const part = `${out}.part`;
   await Bun.write(part, file);
   rmSync(out, { force: true });

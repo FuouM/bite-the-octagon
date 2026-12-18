@@ -41,6 +41,29 @@ export function fillGaps(xs: Float32Array, time: Float64Array, k: number, thresh
 }
 
 /**
+ * One row of `width` values per frame, or null where the frame has none: the missing rows interpolated linearly in
+ * time between their neighbours (held before the first and after the last), then smoothed two-sided (`sigma` s).
+ * Null when no frame has a row.
+ */
+export function fillRows(rows: readonly (Float32Array | null)[], time: Float64Array, width: number, sigma: number): Float32Array | null {
+  const n = rows.length, out = new Float32Array(n * width);
+  const have = rows.flatMap((r, i) => (r ? [i] : []));
+  if (!have.length) return null;
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    while (k + 1 < have.length && have[k + 1]! <= i) k++;
+    const a = have[k]!, b = have[Math.min(k + 1, have.length - 1)]!;
+    // at a row, before the first one, or after the last one: that row
+    if (i <= a || a === b) out.set(rows[a]!, i * width);
+    else {
+      const w = (time[i]! - time[a]!) / (time[b]! - time[a]!), ra = rows[a]!, rb = rows[b]!;
+      for (let c = 0; c < width; c++) out[i * width + c] = ra[c]! + (rb[c]! - ra[c]!) * w;
+    }
+  }
+  return smoothSeries(out, time, width, sigma);
+}
+
+/**
  * Two-sided Gaussian smoothing of a series of `width` values per frame (sigma in seconds). `weight(i, c)`: how much
  * value c of frame i counts (a low score counts less). Returns a new array; sigma 0 copies.
  */

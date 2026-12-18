@@ -3,7 +3,7 @@ import { deflateRawSync } from 'node:zlib';
 import { Body } from '@pve/engine/figure/body';
 import { MANNEQUIN_PROPORTIONS, NEUTRAL_BUILD, type MannequinPose } from '@pve/engine/figure/mannequin';
 import { plantTrack } from '@pve/engine/figure/mocap';
-import { fillGaps, footContacts } from '../src/clean.ts';
+import { fillGaps, fillRows, footContacts } from '../src/clean.ts';
 import { decodeSimcc } from '../src/infer.ts';
 import { unzipMember } from '../src/models.ts';
 
@@ -70,6 +70,17 @@ describe('footContacts', () => {
     expect(c[45 * 2]).toBe(0);
     expect(c[45 * 2 + 1]).toBe(0);
     expect(c[10 * 2]).toBe(1);
+  });
+});
+
+describe('fillRows', () => {
+  it('interpolates missing rows in time, holds the ends, and gives null without a row', () => {
+    const time = Float64Array.from([0, 0.1, 0.2, 0.5, 0.6]);
+    const r = (v: number) => Float32Array.from([v, -v]);
+    const out = fillRows([null, r(1), null, r(4), null], time, 2, 0)!;
+    // 0.2 s lies a quarter of the way from 0.1 s to 0.5 s
+    expect(Array.from(out)).toEqual([1, -1, 1, -1, 1.75, -1.75, 4, -4, 4, -4]);
+    expect(fillRows([null, null], time.subarray(0, 2), 2, 0.04)).toBeNull();
   });
 });
 

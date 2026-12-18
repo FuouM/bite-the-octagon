@@ -62,6 +62,69 @@
       "file": "rtmw-l-384x288.onnx",
       "fileSha256": "bd033156e5104c4f5d2edfe0453e02661e30a2f3da453ec93c8764d561b83054",
       "fileSize": 229320930
+    },
+    {
+      "id": "instanthmr-medium-commercial-fit2",
+      "role": "body3d",
+      "about": "InstantHMR medium, trained on commercially usable images only (Harmony4D, CC BY COCO), network and kinematic fit on 2 crops: MHR body parameters of one person",
+      "input": [
+        288,
+        288
+      ],
+      "crops": [
+        0.9,
+        0.7
+      ],
+      "body": "mhr-body",
+      "licence": "SAM License",
+      "use": "commercial-ok",
+      "home": "https://huggingface.co/momolesang/InstantHMR",
+      "checked": "2026-12-18",
+      "url": "https://huggingface.co/momolesang/InstantHMR/resolve/main/instanthmr-medium-commercial-fit2.onnx",
+      "sha256": "b57bfb83201f6c1a1607abd5a4f747bad5de104d7c9fcfe5c99a9266e9878459",
+      "size": 83250873,
+      "file": "instanthmr-medium-commercial-fit2.onnx",
+      "fileSha256": "b57bfb83201f6c1a1607abd5a4f747bad5de104d7c9fcfe5c99a9266e9878459",
+      "fileSize": 83250873
+    },
+    {
+      "id": "instanthmr-medium-fit2",
+      "role": "body3d",
+      "about": "InstantHMR medium (SA-1B, AI Challenger, Harmony4D, COCO, MPII), network and kinematic fit on 2 crops: more exact, weights for non-commercial use",
+      "input": [
+        288,
+        288
+      ],
+      "crops": [
+        0.9,
+        0.7
+      ],
+      "body": "mhr-body",
+      "licence": "SAM License, non-commercial weights",
+      "use": "non-commercial",
+      "home": "https://huggingface.co/momolesang/InstantHMR",
+      "checked": "2026-12-18",
+      "url": "https://huggingface.co/momolesang/InstantHMR/resolve/main/instanthmr-medium-fit2.onnx",
+      "sha256": "47bc5b64616bb5993f579be6f92a8ed37b79ee0b0dcf4848d4922f4be43d33f3",
+      "size": 83250873,
+      "file": "instanthmr-medium-fit2.onnx",
+      "fileSha256": "47bc5b64616bb5993f579be6f92a8ed37b79ee0b0dcf4848d4922f4be43d33f3",
+      "fileSize": 83250873
+    },
+    {
+      "id": "mhr-body",
+      "role": "body-model",
+      "about": "MHR body (Meta, Apache-2.0) with the 70-keypoint readout of SAM 3D Body: MHR parameters to 70 3D keypoints in metres",
+      "licence": "SAM License",
+      "use": "commercial-ok",
+      "home": "https://huggingface.co/momolesang/InstantHMR",
+      "checked": "2026-12-18",
+      "url": "https://huggingface.co/momolesang/InstantHMR/resolve/main/mhr-body.onnx",
+      "sha256": "eca2224d724f91b9e4f4bd7c86f6eafc74ab59ff0494bfb462e375cd04dac0fb",
+      "size": 12676712,
+      "file": "mhr-body.onnx",
+      "fileSha256": "eca2224d724f91b9e4f4bd7c86f6eafc74ab59ff0494bfb462e375cd04dac0fb",
+      "fileSize": 12676712
     }
   ]
 }

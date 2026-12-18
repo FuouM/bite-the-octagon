@@ -5,6 +5,7 @@
 // shorter it looks says how far it turns toward or away from the camera. The turn of the body comes from the width
 // of the shoulders and of the hips against their widest, its side from where the nose is.
 import { MOCAP_FACE, type Bone2D, type MocapBone, type MocapFace, type MocapRecord } from '@pve/engine/figure/mocap';
+import type { V3 } from '@pve/engine/puppet';
 import { quantile, rollingQuantile, smoothSeries } from './clean';
 import type { Fill } from './clean';
 
@@ -24,6 +25,22 @@ const BONES: Record<Exclude<MocapBone, 'torso'>, [number, number, number]> = {
 const TORSO = 0.288;
 const TURN = Math.PI / 2;
 
+/** MHR-70 point numbers (the 3D body of InstantHMR). */
+export const M = {
+  shL: 5, shR: 6, elL: 7, elR: 8, hipL: 9, hipR: 10, knL: 11, knR: 12, anL: 13, anR: 14, toeL: 15, heelL: 17, toeR: 18, heelR: 20, wrR: 41, wrL: 62,
+} as const;
+const K3 = 70;
+
+/** The bones on the MHR points (the torso: the middle of the hips to the middle of the shoulders). */
+const BONES3: Record<Exclude<MocapBone, 'torso'>, [number, number]> = {
+  upperR: [M.shR, M.elR], foreR: [M.elR, M.wrR], upperL: [M.shL, M.elL], foreL: [M.elL, M.wrL],
+  thighR: [M.hipR, M.knR], shinR: [M.knR, M.anR], thighL: [M.hipL, M.knL], shinL: [M.knL, M.anL],
+};
+
+/** The 3D body of a clip: n frames of 70 MHR points (camera space in metres: x right, y down, z away from the
+ *  camera), gaps filled and smoothed, and whether each frame had one. */
+export interface Body3D { kp: Float32Array; seen: Uint8Array }
+
 export interface ClipRecords {
   records: MocapRecord[];
   /** x, y (performer heights from the first frame, y down) and the size (px) per frame. */
@@ -36,9 +53,10 @@ export interface ClipRecords {
 
 /**
  * The records of a clip. `kp`: n frames of 133 points (x, y, score), gaps filled and smoothed; `fill`: the fill state
- * of each point (`fillGaps`); `face`: the face rows (`faceFields`).
+ * of each point (`fillGaps`); `face`: the face rows (`faceFields`). `body`: a 3D body: where a frame has one, the
+ * bones take its directions, the turn of the hips and of the shoulders comes from it, and the feet get their turn.
  */
-export function clipRecords(kp: Float32Array, fill: Uint8Array, time: Float64Array, face: Float32Array, threshold: number): ClipRecords {
+export function clipRecords(kp: Float32Array, fill: Uint8Array, time: Float64Array, face: Float32Array, threshold: number, body?: Body3D): ClipRecords {
   const n = time.length;
   const X = (i: number, j: number) => kp[(i * K + j) * 3]!, Y = (i: number, j: number) => kp[(i * K + j) * 3 + 1]!, S = (i: number, j: number) => kp[(i * K + j) * 3 + 2]!;
   const has = (i: number, j: number) => (fill[i * K + j] as Fill) !== 3;
@@ -87,7 +105,30 @@ export function clipRecords(kp: Float32Array, fill: Uint8Array, time: Float64Arr
     ps = yawS[i] = i ? near(side * Math.acos(cs), ps) : side * Math.acos(cs);
     ph = yawH[i] = i ? near(side * Math.acos(ch), ph) : side * Math.acos(ch);
   }
+  // a 3D body: the turn of the line across the hips and the shoulders (the person's left is picture right when it
+  // faces the camera), and of each foot from heel to toe; unwrapped over time
+  const P3 = (i: number, j: number, c: number) => body!.kp[(i * K3 + j) * 3 + c]!;
+  const across = (i: number, a: number, b: number) => Math.atan2(P3(i, a, 2) - P3(i, b, 2), P3(i, a, 0) - P3(i, b, 0));
+  const along = (i: number, a: number, b: number) => Math.atan2(P3(i, b, 0) - P3(i, a, 0), -(P3(i, b, 2) - P3(i, a, 2)));
+  if (body) {
+    const unwrap = (v: Float32Array) => {
+      for (let i = 1; i < n; i++) v[i] = v[i]! - Math.round((v[i]! - v[i - 1]!) / (2 * Math.PI)) * 2 * Math.PI;
+      return v;
+    };
+    for (let i = 0; i < n; i++) {
+      if (!body.seen[i]) continue;
+      yawH[i] = across(i, M.hipL, M.hipR);
+      yawS[i] = across(i, M.shL, M.shR);
+    }
+    unwrap(yawH);
+    unwrap(yawS);
+  }
   const yS = smoothSeries(yawS, time, 1, 0.08), yH = smoothSeries(yawH, time, 1, 0.08);
+  const footTurn = body ? [[M.heelR, M.toeR], [M.heelL, M.toeL]].map(([a, b]) => {
+    const v = Float32Array.from({ length: n }, (_, i) => along(i, a!, b!));
+    for (let i = 1; i < n; i++) v[i] = v[i]! - Math.round((v[i]! - v[i - 1]!) / (2 * Math.PI)) * 2 * Math.PI;
+    return smoothSeries(v, time, 1, 0.08);
+  }) : null;
 
   // head: the eye line against the shoulder line, the nose against the eyes; held where the face is not seen
   const headRoll = new Float32Array(n), headYaw = new Float32Array(n), nod = new Float32Array(n);
@@ -151,6 +192,19 @@ export function clipRecords(kp: Float32Array, fill: Uint8Array, time: Float64Arr
     const bones = {} as Record<MocapBone, Bone2D | null>;
     for (const [name, [a, b]] of Object.entries(BONES)) bones[name as MocapBone] = has(i, a) && has(i, b) ? bone(i, [X(i, a), Y(i, a)], [X(i, b), Y(i, b)], ref[name]!) : null;
     bones.torso = torsoHas(i) ? bone(i, mid(i, J.hipL, J.hipR), mid(i, J.shL, J.shR), ref.torso!) : null;
+    const dir3: Partial<Record<MocapBone, V3>> = {};
+    if (body?.seen[i]) {
+      const unit = (a: V3): V3 => {
+        const l = Math.hypot(a[0], a[1], a[2]) || 1;
+        // z toward the camera, as the record has it
+        return [a[0] / l, a[1] / l, -a[2] / l];
+      };
+      const pt = (j: number): V3 => [P3(i, j, 0), P3(i, j, 1), P3(i, j, 2)];
+      const midp = (a: number, b: number): V3 => [(P3(i, a, 0) + P3(i, b, 0)) / 2, (P3(i, a, 1) + P3(i, b, 1)) / 2, (P3(i, a, 2) + P3(i, b, 2)) / 2];
+      const d = (a: V3, b: V3): V3 => unit([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+      for (const [name, [a, b]] of Object.entries(BONES3)) dir3[name as MocapBone] = d(pt(a), pt(b));
+      dir3.torso = d(midp(M.hipL, M.hipR), midp(M.shL, M.shR));
+    }
     const hv = [X(i, J.hipL) - X(i, J.hipR), Y(i, J.hipL) - Y(i, J.hipR)];
     const front = Math.min(1, 2 * Math.abs(Math.cos(yH[i]!)));
     const lift = Number.isFinite(floor[i]!) && Number.isFinite(lowest[i]!) ? Math.max(0, (floor[i]! - lowest[i]!) / size[i]! - 0.03) : 0;
@@ -160,6 +214,7 @@ export function clipRecords(kp: Float32Array, fill: Uint8Array, time: Float64Arr
       hipTilt: Math.max(-0.4, Math.min(0.4, Math.atan2(hv[1]!, Math.abs(hv[0]!) || 1e-6) * front)),
       head: hR[i]!, headYaw: hY[i]!, headPitch: hP[i]!, lift,
       curlR: cR, curlL: cL, face: f,
+      ...(body?.seen[i] ? { dir3, footTurnR: footTurn![0]![i]! / TURN, footTurnL: footTurn![1]![i]! / TURN } : {}),
     });
   }
   return { records, root, feet, size };

@@ -15,6 +15,7 @@ import { MANNEQUIN_MOCAP } from '@pve/engine/figure/mannequin';
 import { TETO_MOCAP } from '@pve/characters/teto/mocap';
 import { bake, type Baked } from '@pve/mocap/bake';
 import { quantile } from '@pve/mocap/clean';
+import { KP3D } from '@pve/mocap/infer';
 import { modelEntry } from '@pve/mocap/models';
 import { gpuProvider, type InferenceDevice } from '@pve/mocap/onnx';
 import { J } from '@pve/mocap/record';
@@ -26,13 +27,15 @@ import type { ProjectRef } from './project';
 import { gitState, machine } from './records';
 
 /** The version of the recipe of `pve track`: a change of the bake that changes its output takes a new number. */
-export const TRACK_RECIPE = '1';
+export const TRACK_RECIPE = '2';
 
 /** The rigs that a bake retargets to. */
 export const MOCAP_RIGS: Record<string, MocapRig<unknown>> = { teto: TETO_MOCAP, mannequin: MANNEQUIN_MOCAP };
 
 export const DETECTOR = 'yolox-tiny-humanart';
 export const POSE_MODEL = 'rtmw-l-384x288';
+/** The default of `--body`: a body3d model id, or 2d. */
+export const BODY_MODEL = 'instanthmr-medium-commercial-fit2';
 
 export interface TrackOptions {
   name: string;
@@ -41,6 +44,8 @@ export interface TrackOptions {
   person: 'largest' | number;
   offset: number;
   pose: string;
+  /** A body3d model (`--body`), or none: the 2D points alone. */
+  body3d?: string;
   device: InferenceDevice;
   threshold: number;
   gap: number;
@@ -66,14 +71,17 @@ export async function trackBake(ref: ProjectRef, assetId: string, o: TrackOption
   if (src.kind !== 'footage') throw new CliError({ rule: 'track', message: `asset '${assetId}' is ${src.kind}, not footage` });
   for (const r of o.rigs) if (!Object.hasOwn(MOCAP_RIGS, r)) throw new CliError({ rule: 'track', message: `--rigs: no rig '${r}' (rigs: ${Object.keys(MOCAP_RIGS).join(', ')})` });
   const models = [modelEntry(DETECTOR), modelEntry(o.pose)];
+  if (o.body3d) models.push(modelEntry(o.body3d), modelEntry(modelEntry(o.body3d).body!));
   const baked = await bake({
     file: path.join(ref.dir, ASSETS_DIR, src.file), from: o.from, to: o.to, person: o.person, detector: DETECTOR, pose: o.pose, device: o.device,
     threshold: o.threshold, gap: o.gap, smooth: o.smooth, memory: 0.5, rigs: o.rigs.map((r) => MOCAP_RIGS[r]!), onProgress: o.onProgress,
+    ...(o.body3d ? { body3d: o.body3d } : {}),
   });
   const n = baked.time.length, dir = path.join(ref.dir, ASSETS_DIR);
   const ch: Record<string, { data: ArrayBufferView; dims: number[]; extra?: Partial<TrackChannel> }> = {
     time: { data: baked.time, dims: [n] },
     kp2d: { data: baked.kp2d, dims: [n, 133, 3], extra: { model: o.pose } },
+    ...(baked.kp3d ? { kp3d: { data: baked.kp3d, dims: [n, KP3D, 3], extra: { model: o.body3d! } } } : {}),
     root: { data: baked.root, dims: [n, 3] },
     contact: { data: baked.contact, dims: [n, 2] },
     face: { data: baked.face, dims: [n, MOCAP_FACE.length], extra: { fields: [...MOCAP_FACE] } },
@@ -97,7 +105,7 @@ export async function trackBake(ref: ProjectRef, assetId: string, o: TrackOption
     person: { id: baked.personId, pick: o.person === 'largest' ? 'largest' : 'number' },
     clean: { threshold: o.threshold, gap: o.gap, smooth: o.smooth },
     channels: channels as TrackHeader['channels'],
-    models: models.map((m) => ({ id: m.id, sha256: m.fileSha256, licence: m.licence })),
+    models: models.map((m) => ({ id: m.id, sha256: m.fileSha256, licence: m.licence, use: m.use })),
     use,
   };
   const v = validateTrack(header);
@@ -123,7 +131,7 @@ function register(ref: ProjectRef, lib: Library, src: Asset, files: { id: string
       rights: { use: h.use, source: `pve track of asset ${src.id}`, ...(src.rights?.licence ? { licence: src.rights.licence } : {}), ...(src.rights?.author ? { author: src.rights.author } : {}), ...(src.rights?.private ? { private: true } : {}), ...(src.rights?.people ? { people: true } : {}) },
       derived: {
         from: [src.id], sourceSha: { [src.id]: src.sha256 }, tool: 'pve track', version: TRACK_RECIPE, command: o.command,
-        params: { from: o.from, to: Number.isFinite(o.to) ? o.to : null, person: o.person, offset: o.offset, pose: o.pose, detector: DETECTOR, device: o.device, threshold: o.threshold, gap: o.gap, smooth: o.smooth, rigs: o.rigs },
+        params: { from: o.from, to: Number.isFinite(o.to) ? o.to : null, person: o.person, offset: o.offset, pose: o.pose, body: o.body3d ?? '2d', detector: DETECTOR, device: o.device, threshold: o.threshold, gap: o.gap, smooth: o.smooth, rigs: o.rigs },
         models: h.models, made,
       },
       ...(w.id !== o.name ? { partOf: o.name } : {}),
@@ -137,13 +145,13 @@ function register(ref: ProjectRef, lib: Library, src: Asset, files: { id: string
   saveLibrary(ref, lib);
 }
 
-/** The bench record of a bake: the wall ms of a frame (its decode and the models): the median and the 90th
- *  percentile, the first frame (the start of the GPU provider) as `compileMs`; `wallMedianMs` is the mean of the whole
- *  bake with the clean-up. */
-export function bakeRecord(ref: ProjectRef, b: Baked, pose: string, device: InferenceDevice) {
+/** The bench record `track.bake.<models>` of a bake (`<pose>` or `<pose>+<body3d>`): the wall ms of a frame (its
+ *  decode and the models): the median and the 90th percentile, the first frame (the start of the GPU provider) as
+ *  `compileMs`; `wallMedianMs` is the mean of the whole bake with the clean-up. */
+export function bakeRecord(ref: ProjectRef, b: Baked, models: string, device: InferenceDevice) {
   const n = b.time.length, { commit, dirty } = gitState();
   return {
-    id: `track.bake.${pose}`, kind: 'stage', method: 'fence', n, medianMs: quantile(b.frameMs, 0.5), p90Ms: quantile(b.frameMs, 0.9), compileMs: b.frameMs[0]!,
+    id: `track.bake.`, kind: 'stage', method: 'fence', n, medianMs: quantile(b.frameMs, 0.5), p90Ms: quantile(b.frameMs, 0.9), compileMs: b.frameMs[0]!,
     wallMedianMs: ((b.inferS + b.cleanS) * 1000) / n,
     ts: new Date().toISOString(), commit, dirty, machine: machine(`onnxruntime-node ${device === 'gpu' ? gpuProvider() ?? 'cpu' : 'cpu'}`, '-'),
     project: ref.id, scale: 1, size: [b.info.w, b.info.h], cleanMsPerFrame: (b.cleanS * 1000) / n,

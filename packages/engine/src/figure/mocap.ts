@@ -57,7 +57,8 @@ export interface TrackHeader {
    *  the sigma (s) of the two-sided smoothing. */
   clean: { threshold: number; gap: number; smooth: number };
   channels: { time: TrackChannel } & Record<string, TrackChannel>;
-  models: { id: string; sha256: string; licence: string }[];
+  /** `use`: what the licence allows (`packages/mocap/models.json`). */
+  models: { id: string; sha256: string; licence: string; use: 'commercial-ok' | 'non-commercial' }[];
   /** The most restrictive licence of the footage and the models. */
   use: 'commercial-ok' | 'non-commercial' | 'unknown';
 }
@@ -129,7 +130,7 @@ export function validateTrack(doc: unknown): { header?: TrackHeader; problems: s
     }
     if (isRecord(ch.face) && Array.isArray(ch.face.fields) && ch.face.fields.join() !== MOCAP_FACE.join()) out.push(`channels.face.fields: ${MOCAP_FACE.join(', ')}`);
   }
-  if (!Array.isArray(doc.models) || !doc.models.every((m) => isRecord(m) && typeof m.id === 'string' && typeof m.sha256 === 'string' && SHA.test(m.sha256) && typeof m.licence === 'string')) out.push('models: [{ id, sha256, licence }]');
+  if (!Array.isArray(doc.models) || !doc.models.every((m) => isRecord(m) && typeof m.id === 'string' && typeof m.sha256 === 'string' && SHA.test(m.sha256) && typeof m.licence === 'string' && (m.use === 'commercial-ok' || m.use === 'non-commercial'))) out.push("models: [{ id, sha256, licence, use: 'commercial-ok' | 'non-commercial' }]");
   if (doc.use !== 'commercial-ok' && doc.use !== 'non-commercial' && doc.use !== 'unknown') out.push('use: commercial-ok, non-commercial or unknown');
   return out.length ? { problems: out } : { header: doc as unknown as TrackHeader, problems: [] };
 }
@@ -382,6 +383,12 @@ export interface MocapRecord {
   curlR: number | null;
   curlL: number | null;
   face: MocapFace;
+  /** A 3D body (`pve track --body`): the direction of each bone (unit; x right, y down, z toward the camera). It
+   *  replaces the guess of `Bone2D` between toward and away from the camera. */
+  dir3?: Partial<Record<MocapBone, V3>>;
+  /** A 3D body: the turn of each foot, heel to toe (turn units, as `yaw`). */
+  footTurnR?: number;
+  footTurnL?: number;
 }
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -394,11 +401,16 @@ function both(b: Bone2D): [V3, V3] {
   return [[b[0] * r, b[1] * r, z], [b[0] * r, b[1] * r, -z]];
 }
 
-/** Of the two directions of a bone, the one whose `score` in the given frame is larger. */
-function pick(b: Bone2D, score: (d: V3) => number): V3 {
+/** Of the two directions of a bone, the one whose `score` in the given frame is larger; the 3D direction when the
+ *  record has one. */
+function pick(b: Bone2D, score: (d: V3) => number, d3?: V3): V3 {
+  if (d3) return d3;
   const [a, c] = both(b);
   return score(a) >= score(c) ? a : c;
 }
+
+/** How far a foot may turn against the hips (turn units). */
+const FOOT_TURN = 0.6;
 
 /**
  * The body fields of a pose from a record, for a figure `body` that stands `height` units tall: the turn, the bow and
@@ -413,7 +425,7 @@ export function retarget2d<P extends FigurePose>(body: Body<P>, rec: MocapRecord
   // the trunk: the torso points up the spine; a bow leans it forward (the picture cannot tell a bow from a lean back)
   const root = body.bones({ yaw: rec.yaw } as P).root.inv();
   if (B.torso) {
-    const d = root.dir(pick(B.torso, (v) => root.dir(v)[2]));
+    const d = root.dir(pick(B.torso, (v) => root.dir(v)[2], rec.dir3?.torso));
     p.pitch = Math.atan2(d[2], -d[1]) / (S.pelvisPitch + S.spinePitch);
     p.body = Math.atan2(d[0], -d[1]);
   }
@@ -424,7 +436,7 @@ export function retarget2d<P extends FigurePose>(body: Body<P>, rec: MocapRecord
     if (!up || !fo) continue;
     const front = (v: V3) => chest.dir(v)[2];
     const sph = (v: V3) => ({ a: Math.atan2(s * v[0], v[1]), f: Math.asin(Math.max(-1, Math.min(1, v[2]))) });
-    const u = sph(chest.dir(pick(up, front))), f = sph(chest.dir(pick(fo, front)));
+    const u = sph(chest.dir(pick(up, front, rec.dir3?.[`upper${n}`]))), f = sph(chest.dir(pick(fo, front, rec.dir3?.[`fore${n}`])));
     const bend = f.a - u.a + A.elbow;
     Object.assign(p, { [`arm${n}`]: u.a - A.rest, [`elbow${n}`]: bend, [`armFwd${n}`]: u.f, [`flex${n}`]: f.f - u.f - Math.max(0, bend) * A.flexFwd });
   }
@@ -435,13 +447,18 @@ export function retarget2d<P extends FigurePose>(body: Body<P>, rec: MocapRecord
     const n = s < 0 ? 'R' : 'L', th = B[`thigh${n}`], sh = B[`shin${n}`];
     if (!th || !sh) continue;
     const H = body.legEnds(b, p as P, s).H;
-    const tDir = pick(th, (v) => r.dir(v)[2]);
+    const tDir = pick(th, (v) => r.dir(v)[2], rec.dir3?.[`thigh${n}`]);
     const tl = r.dir(tDir), ta = Math.atan2(tl[2], tl[1]);
     const sDir = pick(sh, (v) => {
       const l = r.dir(v), a = Math.atan2(l[2], l[1]);
       // a shin turns back from its thigh: the candidate that does so the least wins
       return a <= ta + 0.05 ? 10 - Math.abs(ta - a) : -Math.abs(ta - a);
-    });
+    }, rec.dir3?.[`shin${n}`]);
+    const turn = s < 0 ? rec.footTurnR : rec.footTurnL;
+    if (turn !== undefined) {
+      const rel = turn - rec.yaw;
+      (p as Record<string, unknown>)[`footYaw${n}`] = Math.max(-FOOT_TURN, Math.min(FOOT_TURN, rel - Math.round(rel / 4) * 4));
+    }
     const K = addk(H, tDir, L.thigh), T = addk(K, sDir, L.shin);
     const loc = r.apply(T);
     feet[n] = [loc[0] - s * L.foot, loc[1] + Pr.foot.ankle, loc[2]];

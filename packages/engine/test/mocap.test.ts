@@ -14,7 +14,7 @@ function header(n: number, fields: string[], choices: Record<string, string[]> =
       contact: { file: 'a.contact.u8', dims: [n, 2], sha256: SHA },
       'pose.rig': { file: 'a.pose.rig.f32', dims: [n, fields.length], sha256: SHA, fields, rig: 'rig', choices },
     },
-    models: [{ id: 'm', sha256: SHA, licence: 'Apache-2.0' }], use: 'commercial-ok',
+    models: [{ id: 'm', sha256: SHA, licence: 'Apache-2.0', use: 'commercial-ok' }], use: 'commercial-ok',
   };
 }
 

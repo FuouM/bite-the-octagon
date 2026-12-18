@@ -3,11 +3,11 @@
 // with its planted feet held (`MocapRig.plant`).
 // Nothing here writes files: `pve track` writes the channels and the header (packages/cli/src/track.ts).
 import { encodePose, unwrapRows, type MocapRig } from '@pve/engine/figure/mocap';
-import { fillGaps, footContacts, smoothSeries } from './clean';
+import { fillGaps, fillRows, footContacts, smoothSeries } from './clean';
 import { decodeFrames, probeVideo, type VideoInfo } from './decode';
 import { faceFields, faceMeasure } from './face';
 import { Follower } from './follow';
-import { Detector, KP, PoseModel } from './infer';
+import { BodyModel3D, Detector, KP, KP3D, PoseModel } from './infer';
 import type { InferenceDevice } from './onnx';
 import { clipRecords } from './record';
 
@@ -29,6 +29,8 @@ export interface BakeOptions {
   /** Seconds a lost person keeps its last box. */
   memory: number;
   rigs: readonly MocapRig<unknown>[];
+  /** A body3d model (InstantHMR): the 3D body of each frame from the person's box. None: the 2D points alone. */
+  body3d?: string;
   onProgress?: (p: { frame: number; t: number; fps: number }) => void;
 }
 
@@ -42,6 +44,8 @@ export interface Baked {
   personId: number;
   time: Float64Array;
   kp2d: Float32Array;
+  /** With `body3d`: 70 MHR points per frame (camera space in metres), gaps filled and smoothed. */
+  kp3d?: Float32Array;
   fill: Uint8Array;
   root: Float32Array;
   contact: Uint8Array;
@@ -61,12 +65,14 @@ export async function bake(o: BakeOptions): Promise<Baked> {
   const to = Math.min(o.to, Number.isFinite(info.duration) ? info.duration : o.to);
   const det = await Detector.open(o.detector, o.device), pose = await PoseModel.open(o.pose, o.device);
   const follow = new Follower(det, pose, { person: o.person, memory: o.memory, threshold: o.threshold });
-  const times: number[] = [], rows: Float32Array[] = [], ms: number[] = [];
+  const body3d = o.body3d ? await BodyModel3D.open(o.body3d, o.device) : null;
+  const times: number[] = [], rows: Float32Array[] = [], rows3: (Float32Array | null)[] = [], ms: number[] = [];
   const found = { box: 0, memory: 0, lost: 0 };
   const t0 = performance.now();
   let tf = t0;
   for await (const f of decodeFrames(o.file, info, o.from, to)) {
     const r = await follow.step(f, f.t);
+    if (body3d) rows3.push(r.box ? await body3d.joints(f, r.box) : null);
     const now = performance.now();
     ms.push(now - tf);
     tf = now;
@@ -87,7 +93,9 @@ export async function bake(o: BakeOptions): Promise<Baked> {
   const kp2d = smoothSeries(raw, time, KP * 3, o.smooth, (i, c) => (c % 3 === 2 ? 1 : Math.max(0.05, Math.min(1, raw[i * KP * 3 + c - (c % 3) + 2]!))));
   for (let i = 0; i < n * KP; i++) kp2d[i * 3 + 2] = raw[i * 3 + 2]!;
   const face = faceFields(Array.from({ length: n }, (_, i) => faceMeasure(kp2d, i * KP * 3)), o.threshold);
-  const rec = clipRecords(kp2d, fill, time, face, o.threshold);
+  const kp3d = body3d ? fillRows(rows3, time, KP3D * 3, o.smooth) : undefined;
+  if (body3d && !kp3d) throw new Error(`${o.file}: ${o.body3d} found no body in the range`);
+  const rec = clipRecords(kp2d, fill, time, face, o.threshold, kp3d ? { kp: kp3d, seen: new Uint8Array(n).fill(1) } : undefined);
   const contact = footContacts(rec.feet, rec.size, time);
   // the travel steadied: the planted feet hold against it (`plantTrack`), and a scene moves the figure by it
   const root = smoothSeries(rec.root, time, 3, ROOT_SMOOTH);
@@ -101,5 +109,5 @@ export async function bake(o: BakeOptions): Promise<Baked> {
     const choices = Object.fromEntries(rig.fields.filter((f) => f.choices).map((f) => [f.path, [...f.choices!]]));
     return { rig: rig.rig, fields: rig.fields.map((f) => f.path), choices, rows: out };
   });
-  return { info, personId: follow.id, time, kp2d, fill, root, contact, face, poses, found, inferS, frameMs: Float64Array.from(ms), cleanS: (performance.now() - t1) / 1000 };
+  return { info, personId: follow.id, time, kp2d, ...(kp3d ? { kp3d } : {}), fill, root, contact, face, poses, found, inferS, frameMs: Float64Array.from(ms), cleanS: (performance.now() - t1) / 1000 };
 }

@@ -51,7 +51,7 @@ export class Detector {
 
   static async open(id: string, device: InferenceDevice): Promise<Detector> {
     const m = modelEntry(id);
-    return new Detector(await openSession(modelPath(id), device), m.input[0]);
+    return new Detector(await openSession(modelPath(id), device), m.input![0]);
   }
 
   /** The people in a frame with a score of at least `min`, largest score first. */
@@ -94,6 +94,79 @@ export function decodeSimcc(sx: Float32Array, sy: Float32Array, k: number, wx: n
   return out;
 }
 
+/** Number of MHR keypoints of the 3D body (`body3d` models). */
+export const KP3D = 70;
+
+/** InstantHMR's crop: the square around the box grows by this. */
+const HMR_CROP_EXPAND = 1.2;
+/** The focal length of an uncalibrated camera: this many image diagonals (about 50 degrees across a 16:9 frame). */
+const HMR_FOCAL_DIAG = 1.05;
+/** The fit graphs' crop scales were chosen on ground-truth boxes; a detector box is smaller by about this. */
+const HMR_BOX_GROW = 1 / 0.866;
+
+/**
+ * The 3D body of a person (InstantHMR network and kinematic fit, then the MHR body), following the reference
+ * `instanthmr/inference.py`: the detector box grows to the ground-truth convention, each crop scale cuts a square
+ * (1.2 x the scaled box, whole px) resized to the input by one bilinear map (outside the frame: black), with its CLIFF
+ * vector (the box centre and size as angles over the focal length). The camera is uncalibrated.
+ */
+export class BodyModel3D {
+  private readonly img: Uint8Array;
+  private constructor(private readonly fit: ort.InferenceSession, private readonly body: ort.InferenceSession, private readonly S: number, private readonly scales: number[]) {
+    this.img = new Uint8Array(scales.length * S * S * 3);
+  }
+
+  static async open(id: string, device: InferenceDevice): Promise<BodyModel3D> {
+    const m = modelEntry(id);
+    if (m.role !== 'body3d' || !m.input || !m.crops || !m.body) throw new Error(`model ${id} is no body3d model with input, crops and body in models.json`);
+    return new BodyModel3D(await openSession(modelPath(id), device), await openSession(modelPath(m.body), device), m.input[0], m.crops);
+  }
+
+  /** The 70 MHR keypoints of the person in box `b`, camera space in metres (x right, y down, z away from the
+   *  camera). */
+  async joints(f: Frame, b: Box): Promise<Float32Array> {
+    const S = this.S, n = this.scales.length, focal = HMR_FOCAL_DIAG * Math.hypot(f.w, f.h);
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, bw = (b[2] - b[0]) * HMR_BOX_GROW, bh = (b[3] - b[1]) * HMR_BOX_GROW;
+    const cliff = new Float32Array(n * 3), boxes = new Float32Array(n * 4);
+    this.scales.forEach((s, c) => {
+      const size = Math.max(bw, bh) * s, side = size * HMR_CROP_EXPAND;
+      cliff.set([Math.atan((cx - f.w / 2) / focal), Math.atan((cy - f.h / 2) / focal), size / focal], c * 3);
+      const x1 = Math.floor(cx - side / 2), y1 = Math.floor(cy - side / 2), x2 = Math.ceil(cx - side / 2 + side), y2 = Math.ceil(cy - side / 2 + side);
+      boxes.set([x1, y1, x2 - x1, y2 - y1], c * 4);
+      const kx = (x2 - x1) / S, ky = (y2 - y1) / S;
+      sampleU8(f, x1 + 0.5 * kx - 0.5, y1 + 0.5 * ky - 0.5, kx, ky, S, this.img, c * S * S * 3);
+    });
+    const out = await this.fit.run({
+      image: new ort.Tensor('uint8', this.img, [n, S, S, 3]),
+      cliff_cond: new ort.Tensor('float32', cliff, [n, 3]),
+      crop_box: new ort.Tensor('float32', boxes, [n, 4]),
+      cam: new ort.Tensor('float32', Float32Array.from([focal, f.w / 2, f.h / 2]), [1, 3]),
+    });
+    const j = await this.body.run({ mhr_params: out.mhr_params!, shape_params: out.shape_params! }, ['joints_3d']);
+    const local = j.joints_3d!.data as Float32Array, t = out.cam_trans!.data as Float32Array, p = new Float32Array(KP3D * 3);
+    for (let k = 0; k < KP3D; k++) for (let c = 0; c < 3; c++) p[k * 3 + c] = local[k * 3 + c]! + t[c]!;
+    return p;
+  }
+}
+
+/** An S x S RGB byte crop (rows, 3 bytes a pixel) at `at` of `out`: the source of crop pixel (u, v) is (ox + u kx,
+ *  oy + v ky), bilinear; the pixels outside the frame are black. */
+function sampleU8(f: Frame, ox: number, oy: number, kx: number, ky: number, S: number, out: Uint8Array, at: number) {
+  const { rgb, w, h } = f;
+  const px = (x: number, y: number, c: number) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : rgb[(y * w + x) * 3 + c]!);
+  for (let v = 0; v < S; v++) {
+    const sy = oy + v * ky, y0 = Math.floor(sy), fy = sy - y0;
+    for (let u = 0; u < S; u++) {
+      const sx = ox + u * kx, x0 = Math.floor(sx), fx = sx - x0, o = at + (v * S + u) * 3;
+      for (let c = 0; c < 3; c++) {
+        const top = px(x0, y0, c) + (px(x0 + 1, y0, c) - px(x0, y0, c)) * fx;
+        const bot = px(x0, y0 + 1, c) + (px(x0 + 1, y0 + 1, c) - px(x0, y0 + 1, c)) * fx;
+        out[o + c] = Math.round(top + (bot - top) * fy);
+      }
+    }
+  }
+}
+
 const MEAN = [123.675, 116.28, 103.53], STD = [58.395, 57.12, 57.375];
 
 /** The whole-body pose model. */
@@ -109,7 +182,7 @@ export class PoseModel {
   static async open(id: string, device: InferenceDevice): Promise<PoseModel> {
     const m = modelEntry(id);
     if (m.role !== 'pose' || !m.scoreScale) throw new Error(`model ${id} is no pose model with a scoreScale in models.json`);
-    return new PoseModel(await openSession(modelPath(id), device), m.input, m.scoreScale);
+    return new PoseModel(await openSession(modelPath(id), device), m.input!, m.scoreScale);
   }
 
   /** The 133 points (x, y frame px, score) of the person in box `b`. */

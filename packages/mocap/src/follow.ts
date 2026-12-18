@@ -20,7 +20,11 @@ export interface Followed {
   kp: Float32Array | null;
   /** How the person was found: a detector box, its last box (memory), or not. */
   how: 'box' | 'memory' | 'lost';
+  /** The person's box (a detector box, or the box of its points), or null. */
+  box: Box | null;
 }
+
+const LOST: Followed = { kp: null, how: 'lost', box: null };
 
 const area = (b: Box) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
 
@@ -74,12 +78,12 @@ export class Follower {
     const boxes = await this.det.detect(f);
     const o = this.o, last = this.last;
     if (!last) {
-      if (!boxes.length) return { kp: null, how: 'lost' };
+      if (!boxes.length) return LOST;
       const byX = [...boxes].sort((a, b) => a[0] + a[2] - b[0] - b[2]);
       let b: Box | undefined;
       if (o.person === 'largest') b = boxes.reduce((x, y) => (area(y) > area(x) ? y : x));
       else b = byX[o.person - 1];
-      if (!b) return { kp: null, how: 'lost' };
+      if (!b) return LOST;
       this.id = byX.indexOf(b) + 1;
       return this.take(f, b, t, 'box');
     }
@@ -102,10 +106,10 @@ export class Follower {
         const b = pointsBox(kp, o.threshold) ?? last.box;
         return this.keep(b, kp, t, 'memory');
       }
-      return { kp: null, how: 'lost' };
+      return LOST;
     }
     // lost for longer than the memory: the box nearest where the person was last
-    if (!boxes.length) return { kp: null, how: 'lost' };
+    if (!boxes.length) return LOST;
     const b = boxes.reduce((x, y) => (Math.hypot((y[0] + y[2]) / 2 - cx, (y[1] + y[3]) / 2 - cy) < Math.hypot((x[0] + x[2]) / 2 - cx, (x[1] + x[3]) / 2 - cy) ? y : x));
     return this.take(f, b, t, 'box');
   }
@@ -116,6 +120,6 @@ export class Follower {
 
   private keep(b: Box, kp: Float32Array, t: number, how: Followed['how']): Followed {
     this.last = { box: b, kp, t };
-    return { kp, how };
+    return { kp, how, box: b };
   }
 }
