@@ -42,7 +42,7 @@ export interface View extends ProjectRef {
   /** The lyric map joined with the calibrated lyrics. Undefined when the song has no lyrics.map.json. */
   lyrics?: LyricMap;
   /** The resolved edit. A song folder without video/video.json has no markers and no clips. */
-  resolved: Pick<ResolvedVideo, 'fps' | 'markers' | 'clips'>;
+  resolved: Pick<ResolvedVideo, 'fps' | 'markers' | 'clips' | 'offsets'>;
 }
 
 /** A project with its song loaded and its edit resolved. */
@@ -58,6 +58,8 @@ const RESOLVE_FIX: Record<string, string> = {
   UNRESOLVED_ANCHOR: 'pve find <text> prints the lyrics, words, sections, markers and clips that exist',
   TOLERANCE_EXCEEDED: 'use @beat~ (nearest beat) or a larger :tol=, or remove the snap',
   CIRCULAR_REFERENCE: 'make one of the values in the cycle a time that does not refer back',
+  NON_FINITE_TIME: 'write a finite time: no Infinity and no number that overflows',
+  INVALID_SPAN: 'make the clip end after its start: fix its `at`, its `to` or the `at` of the next clip',
 };
 
 interface Inputs { song: Song; timing: TimingData; lyrics?: LyricMap }
@@ -147,6 +149,8 @@ export function timeOf(p: View, expr: string): number {
     return resolveAnchor(expr.trim() !== '' && !Number.isNaN(Number(expr)) ? Number(expr) : expr, {
       timing: p.timing,
       fps: r.fps,
+      offsets: r.offsets,
+      hasMarker: (name) => Object.hasOwn(r.markers, name),
       marker: (name) => {
         const t = r.markers[name];
         if (t === undefined) throw new ResolveError('UNRESOLVED_ANCHOR', `Marker "@${name}" not defined`);

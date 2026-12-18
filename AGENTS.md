@@ -122,7 +122,7 @@ Each message turn re-reads the full conversation context from prompt cache (ofte
 | `bun run golden` | Runs `pve golden`: compare one still of `pdoom_original` per timeline entry with `tests/golden/` (max diff 0, with the 1-level retry of "Evidence"). `-- --capture` writes the files. Fails when the page logs an error. |
 | `bun run determinism` | Runs `pve determinism`: render 100 seeded times in order and shuffled, then compare pixels (`-p <id>`, default `pdoom_original`, `--n`, `--seed`, `--precision both\|float\|half`, default `both`). A difference at 32-bit HDR precision is an order fault and fails. A difference at 16 bits only is the blend rounding of the GPU: the check reports it and passes. A page that logs an error fails the check. See "Precision" in `docs/ENGINE.md`. |
 | `bun run bench` | Run the reference GPU workload (`pve bench -p pdoom_original`) in headless Chrome and append to `bench/results.jsonl`. |
-| `bun run verify-export -- -p <id>` | Runs `pve verify-export`: check the full render export (decode, duration, video size, fps, AAC). `--input <mp4>` checks another file. |
+| `bun run verify-export -- -p <id>` | Runs `pve verify-export`: check the full render export (decode, duration, video size, fps, AAC, and the start and end of each stream within 0.05 s). It compares the fps as a number (`2997/100` is 29.97). `--input <mp4>` checks another file. |
 
 ### Web Player and Static Site
 

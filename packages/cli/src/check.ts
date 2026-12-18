@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { computeLineStarts, createScanner, LanguageVariant, SyntaxKind } from 'typescript/unstable/ast';
-import { lintVideo, OFF_BEAT_TOLERANCE_SEC, type Features } from '@pve/core';
+import { lintVideo, markerAmbiguities, OFF_BEAT_TOLERANCE_SEC, type Features } from '@pve/core';
 import { VIDEO_FILE } from '@pve/core/projects';
 import { assetsError, MANIFEST_FILE, readManifest, verifyAssets } from './assets';
 import { CliError, fmtBarBeat, fmtTime, type Problem } from './out';
@@ -314,7 +314,7 @@ export async function checkProject(ref: ProjectRef): Promise<CheckReport> {
 
   // the edit: overlaps, gaps, cuts off the beat
   const index = new Map(project.video.clips.map((c, i) => [c.id, i]));
-  for (const f of lintVideo(project.resolved).findings) {
+  for (const f of lintVideo(project.resolved, project.timing).findings) {
     const i = f.clipId !== undefined ? index.get(f.clipId) : undefined;
     const t = f.t !== undefined ? ` (${fmtTime(f.t)}, bar ${fmtBarBeat(project.timing, f.t)})` : '';
     problems.push({
@@ -326,10 +326,23 @@ export async function checkProject(ref: ProjectRef): Promise<CheckReport> {
       fix: LINT_FIX[f.rule],
     });
   }
+  // a marker reference that reads in two ways: `@hook-2` with the markers `hook-2` and `hook`
+  for (const a of markerAmbiguities(project.video)) {
+    problems.push({
+      severity: 'warning',
+      rule: 'marker-ambiguous',
+      file: VIDEO_FILE,
+      at: a.path,
+      message: `'${a.expr}' resolves as ${a.used}. It can also read as ${a.others.join(' or ')}`,
+      fix: LINT_FIX['marker-ambiguous'],
+    });
+  }
   return { problems, project, sceneFiles: sceneFiles.length };
 }
 
 const LINT_FIX: Record<string, string> = {
+  'marker-ambiguous': 'rename the marker without "-" (hook_2), or put a space before an offset that you mean (@hook -2)',
+  'clip-subframe': 'make the clip at least one frame long, or remove it',
   'clip-overlap': 'set the `to` of the earlier clip at or before the `at` of the next one. For a crossfade use `xfade`',
   'clip-gap': 'remove the `to` of the earlier clip, or set it to the `at` of the next one',
   'cut-off-beat': `snap the cut: add @beat~ (nearest beat) or @beat<= (beat at or before, ${OFF_BEAT_TOLERANCE_SEC * 1000} ms tolerance) to its expression. Ignore it for a cut that follows the voice on purpose`,
