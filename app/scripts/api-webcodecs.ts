@@ -2,16 +2,42 @@
 // muxes the stream with the mix into a preview MP4 (no re-encode): out/render/preview/<id>-<w>x<h>-f<f0>-<f1>-<run>.mp4
 // (renderOutput in @pve/core). An upload never writes a master. ffmpeg writes a temporary sibling, and finish renames it to
 // the preview only after ffprobe accepts it. A failed or cancelled upload leaves no file.
-// start (?fps&from&to&scale) answers a session id. chunk, finish and cancel take ?session=<id>.
+// start (?f0&f1&rate&scale: frames [f0, f1) at the rate num/den) answers a session id. The older form ?fps&from&to (seconds)
+// is rounded to frames first. Both the video and the audio window come from the frames and the rate: the audio starts at
+// sample f0 * den / num * rate of the mix, so a range that starts between two frames never moves the sound against the
+// picture. chunk, finish and cancel take ?session=<id>.
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { Subprocess } from 'bun';
-import { newRunId, renderOutput, tempOutput } from '@pve/core';
+import { newRunId, parseRate, rationalRate, renderOutput, tempOutput } from '@pve/core';
 import { loadSong } from '@pve/core/load';
 import { REPO, projectDir } from '@pve/core/projects';
 import { promoteOutput } from '@pve/core/renderfiles';
 import { errorText, json } from './api';
+
+/** The frames [f0, f1) and the rate [num, den] of a start request. Throws on a request without a valid range. */
+export function uploadRange(params: URLSearchParams): { f0: number; f1: number; rate: [number, number] } {
+  const rate = parseRate(params.get('rate')) ?? rationalRate(Number(params.get('fps')) || 30);
+  const frame = (key: string, seconds: string) => {
+    const v = params.get(key);
+    if (v !== null) return Number(v);
+    // (the older form: seconds, rounded to the nearest frame, as the page rounds them)
+    return Math.round((Number(params.get(seconds)) || 0) * rate[0] / rate[1]);
+  };
+  const f0 = frame('f0', 'from'), f1 = frame('f1', 'to');
+  if (!Number.isInteger(f0) || !Number.isInteger(f1) || f0 < 0 || f1 <= f0) throw new Error(`bad frame range ${f0}..${f1}`);
+  return { f0, f1, rate };
+}
+
+/** The sample rate of an audio file (ffprobe). */
+function sampleRate(file: string): number {
+  const r = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=sample_rate', '-of', 'csv=p=0', file], { encoding: 'utf8' });
+  const sr = Number(r.stdout.trim());
+  if (r.status !== 0 || !(sr > 0)) throw new Error(`cannot read the sample rate of ${path.basename(file)}: ${(r.stderr || '').trim()}`);
+  return sr;
+}
 
 interface Session {
   ff: Subprocess<'pipe', 'ignore', 'pipe'>;
@@ -27,26 +53,24 @@ export function webcodecsApi(dirOf: (id: string) => string = projectDir) {
   return async (req: IncomingMessage, res: ServerResponse, id: string, action: string | undefined, params: URLSearchParams): Promise<boolean> => {
     if (action === 'start') {
       try {
-        const fps = Number(params.get('fps')) || 30;
-        const from = Number(params.get('from')) || 0;
-        const to = Number(params.get('to')) || 0;
+        const { f0, f1, rate: [num, den] } = uploadRange(params);
         const dir = dirOf(id);
         const song = await loadSong(dir);
         const mixWav = song.prompt.mixPath;
         const absMixWav = path.isAbsolute(mixWav) ? mixWav : path.resolve(REPO, mixWav);
         const scale = parseFloat(params.get('scale') ?? '1') || 1;
-        const f0 = Math.round(from * fps), f1 = Math.round(to * fps);
         const runId = newRunId();
         const out = renderOutput({ project: id, purpose: 'preview', scale, f0, f1, frames: f1, runId });
         const outFile = path.join(dir, out.file);
         const tmp = tempOutput(outFile, runId);
         mkdirSync(path.dirname(outFile), { recursive: true });
 
-        const args = ['ffmpeg', '-y', '-loglevel', 'error', '-f', 'h264', '-r', String(fps), '-i', 'pipe:0'];
+        const args = ['ffmpeg', '-y', '-loglevel', 'error', '-f', 'h264', '-r', `${num}/${den}`, '-i', 'pipe:0'];
         if (existsSync(absMixWav)) {
-          args.push('-ss', String(from));
-          if (to > from) args.push('-t', String(to - from));
-          args.push('-i', absMixWav, '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '320k');
+          // the audio of frames [f0, f1): samples from f0 * den / num s, cut in samples (no rounding of seconds)
+          const sr = sampleRate(absMixWav);
+          const s0 = Math.round((f0 * den * sr) / num), s1 = Math.round((f1 * den * sr) / num);
+          args.push('-i', absMixWav, '-map', '0:v', '-map', '1:a', '-af', `atrim=start_sample=${s0}:end_sample=${s1},asetpts=PTS-STARTPTS`, '-c:a', 'aac', '-b:a', '320k');
         } else {
           args.push('-map', '0:v');
         }

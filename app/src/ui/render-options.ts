@@ -5,6 +5,12 @@ export interface ClipRenderState {
   id: string;
   hasSegment?: boolean;
   isStale?: boolean;
+  isUnknown?: boolean;
+}
+
+/** True when the clip needs a render: no segment, or a segment that is stale or not known to be current. */
+export function needsRender(c: ClipRenderState): boolean {
+  return !c.hasSegment || !!c.isStale || !!c.isUnknown;
 }
 
 /** A clip or transition of the timeline: only its id, its span (s) and whether it is an Over transition. */
@@ -73,7 +79,7 @@ export function renderTargets(i: TargetInput): RenderTargets {
     case 'full':
       return i.duration > 0 ? { kind: 'whole', clips: [], ranges: [[0, i.duration]] } : none('The edit is empty.');
     case 'stale': {
-      const ids = i.clips.filter((c) => c.isStale || !c.hasSegment).map((c) => c.id);
+      const ids = i.clips.filter(needsRender).map((c) => c.id);
       return ids.length ? clipsOf(ids, 'The modified scenes are not on the timeline.') : none('Every scene is rendered and up to date: nothing to render.');
     }
     case 'selected': {
@@ -87,4 +93,18 @@ export function renderTargets(i: TargetInput): RenderTargets {
     default:
       return none(`Unknown scope '${i.scope}'.`);
   }
+}
+
+/** The two export engines of the dialog. `webcodecs`: the page encodes H.264. `ffmpeg`: the master pipeline (pve render). */
+export type RenderPipeline = 'webcodecs' | 'ffmpeg';
+
+/** The scales (values of the Resolution Scale select) that each pipeline renders. pve render takes whole scales only. */
+export const PIPELINE_SCALES: Record<RenderPipeline, readonly string[]> = { webcodecs: ['0.5', '1', '2'], ffmpeg: ['1', '2'] };
+
+/**
+ * The scale to use: `wanted` (the saved choice of the person) when `pipeline` renders it, else 1. The saved choice stays as
+ * it is, so it comes back with a pipeline that renders it.
+ */
+export function scaleFor(pipeline: RenderPipeline, wanted: string | null): string {
+  return wanted !== null && PIPELINE_SCALES[pipeline].includes(wanted) ? wanted : '1';
 }

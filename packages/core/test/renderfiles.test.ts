@@ -16,11 +16,11 @@ function ffmpeg(...args: string[]) {
 }
 
 describe('clearSegments', () => {
-  test('removes segments, unfinished segments and the concat list only', () => {
+  test('removes segments, their records, unfinished segments and the concat list only', () => {
     const dir = path.join(root, 'clear');
     mkdirSync(dir, { recursive: true });
-    for (const f of ['000000-000060.mkv', '000060-000090.mkv.part', 'segments.txt', 'song-full.mp4', 'notes.txt', '00000-000060.mkv']) writeFileSync(path.join(dir, f), f);
-    expect(clearSegments(dir)).toEqual(['000000-000060.mkv', '000060-000090.mkv.part', 'segments.txt']);
+    for (const f of ['000000-000060.mkv', '000000-000060.json', '000060-000090.mkv.part', 'segments.txt', 'song-full.mp4', 'notes.txt', '00000-000060.mkv']) writeFileSync(path.join(dir, f), f);
+    expect(clearSegments(dir)).toEqual(['000000-000060.json', '000000-000060.mkv', '000060-000090.mkv.part', 'segments.txt']);
     expect(readdirSync(dir).sort()).toEqual(['00000-000060.mkv', 'notes.txt', 'song-full.mp4']);
     expect(readFileSync(path.join(dir, 'song-full.mp4'), 'utf8')).toBe('song-full.mp4');
   });
