@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import path from 'node:path';
-import { checkProject, codeTokens, scanScene, stripComments } from '../src/check';
+import { codeTokens } from '@pve/core/tokens';
+import { checkProject, scanScene, stripComments } from '../src/check';
 import { makeProject, SCENE, VIDEO } from './fixture';
 
 let cleanup = () => {};

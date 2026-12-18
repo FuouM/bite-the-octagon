@@ -1,0 +1,2 @@
+# Asset files are read byte for byte (video/library.json keeps their SHA-256): no line-ending conversion.
+projects/*/video/assets/** -text

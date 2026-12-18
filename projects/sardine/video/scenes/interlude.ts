@@ -110,9 +110,9 @@ export default class Interlude extends Scene {
 
   override async init() {
     enableShadows(this.ctx.renderer);
-    this.fonts = await loadFonts(this.ctx.assets);
+    this.fonts = await loadFonts(this.ctx.asset);
     this.lines = this.ctx.lyrics.lines.slice(17, 22);
-    const midi = (await (await fetch(`${this.ctx.assets}midi.json`)).json()) as { notes: { track: number; start: number; end: number; pitch: number }[] };
+    const midi = (await (await fetch(this.ctx.asset('midi'))).json()) as { notes: { track: number; start: number; end: number; pitch: number }[] };
     this.kicks = [...new Set(midi.notes.filter((n) => n.track === 19).map((n) => Math.round(n.start * 1000)))].sort((a, b) => a - b).map((ms) => ms / 1000);
     this.skips = this.kicks.filter((k) => k >= T_SKIP0 - 1e-3 && k < T_SKIP1);
     // the ride plays the duet to the hit at Station もと; under the station, Platform 8 plays it (the voices go in unison there) to the first failed load

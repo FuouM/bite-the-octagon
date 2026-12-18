@@ -11,7 +11,7 @@ import { clearRT, W, H } from '@pve/engine/gl';
 import { LineBatch } from '@pve/engine/lines';
 import { LIN } from '@pve/engine/palette';
 import { GlyphAtlas, GlyphBatch, loadHb, type GlyphRef, type HbFont, type PathCmd } from './_hb';
-import { layout, pose, SANS_URL, type Placed } from './_hbtest';
+import { layout, pose, SANS_ID, type Placed } from './_hbtest';
 
 const ZOOM_MAX = 400;
 const XRAY_SIZE = 760;
@@ -31,8 +31,8 @@ export default class HbTest extends Scene {
   protected T(f: Frame) { return 3 * f.lt; }
 
   override async init() {
-    const hb = await loadHb(this.ctx.assets);
-    this.font = await hb.font(this.ctx.assets + SANS_URL);
+    const hb = await loadHb(this.ctx.asset);
+    this.font = await hb.font(this.ctx.asset(SANS_ID));
     this.atlas = new GlyphAtlas(this.ctx.renderer);
     this.batch = new GlyphBatch(this.atlas, 4000);
     this.placed = layout(this.font, this.ctx.lyrics);

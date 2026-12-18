@@ -55,7 +55,7 @@ Rules:
 
 - **Deterministic**: output must be a pure function of `f.t` (and seeded randomness: `mulberry32(seed)`, `hash(...)`). Never use `Math.random()`, `Date.now()` or `performance.now()` for visuals. The export averages many sub-frames per frame in any order (see "Motion blur and sampling"). If you need simulation state (particles, feedback buffers), set `stateful = true`, reset in `reset()`, and integrate with `f.dt`. The engine fast-forwards after seeks. Such a scene can only be exported with a fixed `--samples`.
 - `render()` must fully overwrite `out` (a HalfFloat linear-HDR target). Colours are **linear**. Values > ~0.85 bloom. Use palette constants (`C_INK`, `C_BONE`, `C_SIGNAL` in GLSL, `LIN.signal` in TS for GL, and `rgba('signal', a)` for Canvas2D).
-- `ctx.params` holds the timeline entry parameters (one module can serve several entries). `ctx.start/ctx.end` holds its window. `ctx.assets` holds the URL of the project `video/assets/` folder (with a trailing slash) for textures and data files. `f.lt`/`f.p` tracks local time and progress.
+- `ctx.params` holds the timeline entry parameters (one module can serve several entries). `ctx.start/ctx.end` holds its window. `ctx.asset(id)` gives the URL of an asset of the project library (see "Assets"), for textures and data files. `ctx.assetInfo(id)` gives its kind, path and media facts. `f.lt`/`f.p` tracks local time and progress.
 - Transitions: by default the engine crossfades overlapping entries. For custom transitions set `handlesTransition = true` and composite `f.under` (the previous scene's frame) yourself using `f.tin` (0→1 over the overlap). Most cuts should be hard cuts on downbeats (no overlap) — that's the default when windows touch.
 - Post overrides you can return: `exposure, bloom, bloomThreshold, bloomKnee, bloomRadius, halation, ca, grain, vignette, hud (HUD opacity), frame (crop marks), paper, fade, flash, shake:[x,y], zoom, invert, overlay` (values for the project overlay, see below). Defaults in `packages/engine/src/post.ts`.
 - Performance: the median scene cost at preview scale must stay under 16.7 ms (60 fps live preview). `bun run pve bench <clip>` measures it on the GPU and prints it against this budget. Canvas2D layers cost a texture upload each (`layer2d.upload` in `bench/results.jsonl`). Do not use more than 2–3 per scene. Precompute in `init()`.
@@ -547,6 +547,20 @@ A step where the whole figure switches gives no `jump` and no `slide`. Two kinds
 
 `pve rig check --range` counts these steps on a summary line. With `--json`, `switches` lists them (`clip`, `n`, `t`, `why`: `cut` or `pose`). `pve rig film` writes `(pose switch)` or `(cut switch)` on the tile. A jump on a deliberate snap of one limb is still a fault: read the time and decide.
 
+## Assets
+
+`video/library.json` is the asset registry of a project. Each file that a scene, the engine or the player reads has one line: a stable id, a kind (`footage`, `image`, `audio`, `font`, `model`, `data`, `text`, `code`, `set`), the path under `video/assets/`, its SHA-256 and size, marks (tags, rating, flag, bin, notes), rights (`use`, `private`, source, author, licence) and media facts from ffprobe. A set is one asset for a folder of files of one family (a glyph per file).
+
+- A scene asks for a URL by id: `this.ctx.asset('midi')`, or `this.ctx.asset('kanjivg', '06f22.svg')` for a file inside a set. It never builds a path.
+- Write each whole id as a string literal in the code of the scene or of a module it imports. A table of ids is fine (`const FONT_IDS = { sans: 'noto-sans-jp-wght' }`). An id built at run time (`'plate-' + n`) is not: use a set for a family of files.
+- The studio memo (`ctx.memo`) and the render segments hash only the assets whose ids the code of the scene names, so an import of a new file reloads no other clip. In the studio, `ctx.asset` refuses an id that the code does not name.
+- `palette.json` and `fonts/` are read by the engine for every scene. They need no id.
+- A player option (`video/player.ts`) gets the same `asset` function. A subtitle font names an asset id.
+- `pve assets adopt` registers the files that have no asset (`--set <folder>` for a set). `add` copies files in as `<id>.<ext>`. `list` and `find` search (`kind:font tag:dance dur:>10 -flag:reject`). `usage` lists the code lines, scenes and clips of each asset. `mv` changes an id in the library, the file name, the code and the clip params. `rm`, `tag`, `set` and `refresh` do the rest.
+- `pve check` reports a missing file, a file that differs from its SHA-256 (`pve assets refresh <id>` after a change you meant), an id that the library does not have, a file without an asset, and a derived asset whose source changed. Its last line counts the used and the unused assets.
+- `pve assets pack` refuses a private asset: the release of the repository is public.
+- The files of `video/assets/` are read byte for byte: `.gitattributes` turns off line-ending conversion for them.
+
 ## Real interface code (the DOM interpreter)
 
 `@pve/engine/dom` shows real HTML and CSS as objects of a scene. The interface code lives in a hidden frame of the page. The browser parses it, applies the cascade and lays it out. The interpreter reads the computed style and the boxes, paints them on a canvas, and gives a textured object. The read is synchronous: a scene sets the state of the interface from the song time and calls `update()`, so a frame depends only on `t`.
@@ -555,9 +569,9 @@ A step where the whole figure switches gives no `jump` and no `slide`. Two kinds
 import { DomUi, pixelCamera, type Surface } from '@pve/engine/dom';
 
 async init() {
-  const base = new URL(`${this.ctx.assets}ui/`, location.href).href;
-  const html = await fetch(`${base}desk.html`).then((r) => r.text());
-  this.ui = await DomUi.create({ html, styles: [`${base}xp.css`], css: ['body{margin:0}'], width: 640, height: 360 });
+  // `ui` is a set asset: the folder video/assets/ui/ (pve assets adopt --set ui)
+  const html = await fetch(this.ctx.asset('ui', 'desk.html')).then((r) => r.text());
+  this.ui = await DomUi.create({ html, styles: [new URL(this.ctx.asset('ui', 'xp.css'), location.href).href], css: ['body{margin:0}'], width: 640, height: 360 });
   this.dialog = this.ui.surface('#dialog', { res: 3 });   // 3 canvas px per CSS px
   this.stage.add(this.dialog.object);
 }

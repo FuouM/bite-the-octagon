@@ -5,6 +5,8 @@ import path from 'node:path';
 import { normalizePath } from 'vite';
 import { LyricMap } from '@pve/core';
 import { loadSong, type Song } from '@pve/core/load';
+import { readLibrary, setFiles } from '@pve/core/versions';
+import type { AssetMap } from '@pve/engine/assets';
 import type { LineWritten, LyricsInputLine } from '@pve/engine/lyrics';
 
 /**
@@ -26,6 +28,15 @@ export function projectAssets(dir: string, fontUrl: (rel: string) => string) {
     }
   }
   return { palette, fonts };
+}
+
+/** The library of the project as the page reads it (engine Assets): kind, path, the files of a set, media info. */
+export function pageLibrary(dir: string): AssetMap {
+  const map: AssetMap = {};
+  for (const a of readLibrary(dir).assets) {
+    map[a.id] = { kind: a.kind, path: a.file, ...(a.kind === 'set' ? { files: setFiles(dir, a.file) } : {}), ...(a.media ? { media: a.media } : {}) };
+  }
+  return map;
 }
 
 /**
@@ -80,5 +91,6 @@ export async function projectInputs(id: string, dir: string, urls: InputUrls) {
     lines: engineLines(song),
     mix: urls.mix(song),
     assets: projectAssets(dir, urls.font),
+    library: pageLibrary(dir),
   };
 }

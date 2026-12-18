@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "bins": [],
+  "smart": [],
+  "assets": [
+    {"id":"dot-gothic16-regular","kind":"font","file":"DotGothic16-Regular.ttf","sha256":"3ad9af88726d42b40f7f365f0dcac785af73cf20ea6f1d5b44e57cc21150b8f1","size":2069236,"added":"2026-12-18","original":"DotGothic16-Regular.ttf"},
+    {"id":"dotgothic16-ofl","kind":"text","file":"dotgothic16.OFL.txt","sha256":"b6630c61ea078cacd7fabe37d14ffe557a0b45b06683374a9aa9e24262993e33","size":4492,"added":"2026-12-18","original":"dotgothic16.OFL.txt"},
+    {"id":"midi","kind":"data","file":"midi.json","sha256":"93f6d07e734b91803c9c502b706702e69eba074f5aa78cc9c230e56ac700e7cb","size":1240449,"added":"2026-12-18","original":"midi.json"},
+    {"id":"silkscreen-ofl","kind":"text","file":"silkscreen.OFL.txt","sha256":"86c5e9c9382cdcc5948704fdfe60f2aa164a719746931219a42736ecd9cefbd3","size":4394,"added":"2026-12-18","original":"silkscreen.OFL.txt"},
+    {"id":"silkscreen-regular","kind":"font","file":"Silkscreen-Regular.ttf","sha256":"c845473330b94c2079ce9af01c51ac8ba2d99c24f4d14c039843bbb8e642ebd8","size":32220,"added":"2026-12-18","original":"Silkscreen-Regular.ttf"}
+  ]
+}

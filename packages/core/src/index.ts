@@ -13,6 +13,7 @@ export type {
   ResolvedClip,
   ResolvedTransition,
   ResolvedVideo,
+  SceneVersion,
   TimeValue,
   TimingOptions,
   Transition,

@@ -117,7 +117,9 @@ function projects(): Plugin {
             mix: (song) => `/projects/${id}/${normalizePath(path.relative(dir, song.prompt.mixPath)).split('/').map(encodeURIComponent).join('/')}`,
             font: (rel) => `/projects/${id}/video/assets/fonts/${rel}`,
           });
-          const ih = inputsHash(body);
+          // (without the library: a scene's version hashes the assets that its code names, see sceneVersions)
+          const { library: _library, ...versioned } = body;
+          const ih = inputsHash(versioned);
           inputHashes.set(id, ih);
           json(res, { ...body, versions: sceneVersions(dir, ih) });
         } catch (e) {

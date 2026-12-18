@@ -3,6 +3,7 @@
 // one trait from each era: the brush entry and exit of the manuscript, the bracketed serif of the press, joints
 // snapped to the modernist grid, the square block terminal of the JPEG. No era had all four.
 // Skeletons live in the KanjiVG box (109 units, y down). Placed strokes are in canvas px.
+import type { AssetUrl } from '@pve/engine/assets';
 import { parseSvgPathD as parseD, polylineArcLength as arcLen, resamplePolyline as resample, smoothBuffer } from '@pve/engine/stroke';
 
 export type P = [number, number];
@@ -43,14 +44,14 @@ const SKEL = new Map<string, Skel[]>();
 const RAW = new Map<string, P[][]>();
 const loading = new Map<string, Promise<void>>();
 
-/** Fetch and build the skeletons of `chars` from `assets/kanjivg/<hex>.svg` (cached across scenes). */
-export function loadScript(assets: string, chars: string): Promise<void[]> {
+/** Fetch and build the skeletons of `chars` from the set kanjivg (`<hex>.svg`, cached across scenes). `asset`: SceneCtx.asset. */
+export function loadScript(asset: AssetUrl, chars: string): Promise<void[]> {
   return Promise.all(
     [...new Set(chars)].map((ch) => {
       let p = loading.get(ch);
       if (!p) {
         const hex = ch.codePointAt(0)!.toString(16).padStart(5, '0');
-        p = fetch(`${assets}kanjivg/${hex}.svg`)
+        p = fetch(asset('kanjivg', `${hex}.svg`))
           .then((r) => {
             if (!r.ok) throw new Error(`kanjivg/${hex}.svg (${ch}): HTTP ${r.status}`);
             return r.text();

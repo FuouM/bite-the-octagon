@@ -192,7 +192,7 @@ export default class Thumbnail extends Scene {
 
   override async init() {
     await this.ride.init();
-    this.logo = logoLayer(await loadFonts(this.ctx.assets));
+    this.logo = logoLayer(await loadFonts(this.ctx.asset));
   }
 
   /** Makes the picture of the car a cover: the sardine large from the bottom left corner (`HERO`), its light, the jellyfish and the light of the seat. */

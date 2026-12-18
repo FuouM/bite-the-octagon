@@ -3,6 +3,7 @@
 // Zero blur, zero ambient glow shadows, zero scale transforms.
 
 import { Engine, type TimelineEntry } from '@pve/engine/engine';
+import type { SceneVersion } from '@pve/core';
 import type { ProjectInputs } from '../inputs';
 import { NleTimeline } from './timeline';
 import { NleTransport } from './transport';
@@ -557,15 +558,20 @@ export class NleStudio {
 
   private attachHmr() {
     if (!import.meta.hot) return;
-    import.meta.hot.on('pve:scene-reload', (data: { projectId: string; scenes: string[]; versions: Record<string, string>; timestamp: number }) => {
+    import.meta.hot.on('pve:scene-reload', (data: { projectId: string; scenes: string[]; versions: Record<string, SceneVersion>; timestamp: number }) => {
       if (data.projectId !== this.project.id) return;
       for (const s of data.scenes) updateSceneTimestamp(s, data.timestamp);
       for (const e of this.timelineEntries) {
         if (!e.scene || !data.scenes.includes(e.scene)) continue;
         // the new code version: a memo of the old code is not used (no version: the clip computes)
         const v = data.versions[e.scene];
-        if (v === undefined) delete e.version;
-        else e.version = v;
+        if (v === undefined) {
+          delete e.version;
+          delete e.assets;
+        } else {
+          e.version = v.v;
+          e.assets = v.assets;
+        }
         this.stale.add(e);
       }
       if (this.engine.overlayScene && data.scenes.includes(this.engine.overlayScene)) this.overlayStale = true;

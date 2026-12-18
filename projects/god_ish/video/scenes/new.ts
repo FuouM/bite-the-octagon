@@ -94,7 +94,7 @@ export default class New extends PageScene {
     const lineNums = [70, 71, 72, 73] as const;
     const lines = lineNums.map((i) => lineNo(L, i));
     const glyphs = lines.flatMap((l) => units(l).map((u) => u.glyph)).join('') + '神ぽい辞書';
-    await loadScript(this.ctx.assets, glyphs.replace(/[「」"\s]/g, ''));
+    await loadScript(this.ctx.asset, glyphs.replace(/[「」"\s]/g, ''));
 
     // Title column on the far right: ぽい辞書 in the new script (red rubric)
     this.titleStrokes = [];

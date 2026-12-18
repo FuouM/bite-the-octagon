@@ -63,8 +63,8 @@ export abstract class BridgeBench extends Scene {
     this.ride = bridgeRide(this.path);
     const mode = this.mode;
     if (mode !== 'lights' && mode !== 'letters' && mode !== 'ring' && mode !== 'oob') return;
-    const fonts = await loadFonts(this.ctx.assets);
-    const midi = (await (await fetch(`${this.ctx.assets}midi.json`)).json()) as BridgeMidi;
+    const fonts = await loadFonts(this.ctx.asset);
+    const midi = (await (await fetch(this.ctx.asset('midi'))).json()) as BridgeMidi;
     const camAt = (t: number) => { this.ride.apply(this.scratch, t); this.scratch.updateMatrixWorld(true); return this.scratch; };
     const lights = new BridgeLights(this.A, this.mat, this.path, midi, camAt, this.world.peaks);
     const lines = this.ctx.lyrics.lines;

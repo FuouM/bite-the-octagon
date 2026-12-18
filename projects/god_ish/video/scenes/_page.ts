@@ -7,6 +7,7 @@
 //                    read it, do not draw it there)
 // The surface pass never sees vector edges as such: the era decides how ink sits on its paper.
 import * as THREE from 'three';
+import type { AssetUrl } from '@pve/engine/assets';
 import { Scene, type Frame, type PostOverrides } from '@pve/engine/scene';
 import { FSPass, H, Layer2D, makeCanvas, makeRT, SCALE, W } from '@pve/engine/gl';
 import { marks, pushMarks, type Mark } from '@pve/engine/marks';
@@ -42,34 +43,34 @@ export const MONO = F.mono(400);
 
 /** The faces GLOSS can show, OFL: UnifrakturMaguntia, Pirata One (a plain blackletter), IM Fell English (old press type). */
 export const GLOSS_FACES = {
-  fraktur: { label: 'Fraktur', file: 'UnifrakturMaguntia.ttf' },
-  pirata: { label: 'Pirata One', file: 'PirataOne.ttf' },
-  fell: { label: 'IM Fell English', file: 'IMFellEnglish.ttf' },
+  fraktur: { label: 'Fraktur', asset: 'unifraktur-maguntia' },
+  pirata: { label: 'Pirata One', asset: 'pirata-one' },
+  fell: { label: 'IM Fell English', asset: 'im-fell-english' },
 } as const;
 export type GlossFace = keyof typeof GLOSS_FACES;
 
 let glossId: GlossFace = 'fraktur';
 let glossFace: FontFace | null = null;
 /** Makes `id` the face of GLOSS: a scene that draws after this uses it, one that measured the old face at init must load again. */
-export async function setGlossFace(assets: string, id: GlossFace): Promise<void> {
+export async function setGlossFace(asset: AssetUrl, id: GlossFace): Promise<void> {
   glossId = id;
-  const face = new FontFace(GLOSS, `url(${assets}type/${GLOSS_FACES[id].file})`);
+  const face = new FontFace(GLOSS, `url(${asset(GLOSS_FACES[id].asset)})`);
   document.fonts.add(await face.load());
   if (glossFace) document.fonts.delete(glossFace);
   glossFace = face;
 }
 
 let typeLoaded: Promise<void> | null = null;
-export function loadType(assets: string): Promise<void> {
+export function loadType(asset: AssetUrl): Promise<void> {
   typeLoaded ??= (async () => {
     const faces = [
-      new FontFace(SERIF, `url(${assets}type/NotoSerifJP.woff2)`, { weight: '200 900' }),
-      new FontFace(SANS, `url(${assets}type/NotoSansJP.woff2)`, { weight: '100 900' }),
-      new FontFace(FRAKTUR, `url(${assets}type/UnifrakturMaguntia.ttf)`),
+      new FontFace(SERIF, `url(${asset('noto-serif-jp')})`, { weight: '200 900' }),
+      new FontFace(SANS, `url(${asset('noto-sans-jp')})`, { weight: '100 900' }),
+      new FontFace(FRAKTUR, `url(${asset('unifraktur-maguntia')})`),
     ];
     for (const f of faces) document.fonts.add(await f.load());
     // the player may have chosen the face already, before the first scene
-    if (!glossFace) await setGlossFace(assets, glossId);
+    if (!glossFace) await setGlossFace(asset, glossId);
   })();
   return typeLoaded;
 }
@@ -380,7 +381,7 @@ export abstract class PageScene extends Scene {
 
   override async init() {
     this.hasLive = this.live !== PageScene.prototype.live;
-    await loadType(this.ctx.assets);
+    await loadType(this.ctx.asset);
   }
 
   /**

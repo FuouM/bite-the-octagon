@@ -6,7 +6,7 @@
 // HarfBuzz updates the encoder and the shaders together.
 //
 // API
-//   loadHb(assets)                     -> Hb, memoized per page (wasm at `${assets}hb/igaku-hb.wasm`).
+//   loadHb(asset)                      -> Hb, memoized per page (the wasm is the asset igaku-hb).
 //                                      Await it before you make a GlyphAtlas or a GlyphBatch.
 //   hb.font(url)                       -> HbFont, memoized per url.
 //   font.upem                          font units per em.
@@ -41,6 +41,7 @@
 //                                      The quads dilate by half a physical pixel (hb_gpu_dilate), so the
 //                                      edges stay exact at any zoom.
 import * as THREE from 'three';
+import type { AssetUrl } from '@pve/engine/assets';
 import { W, H, rtScale } from '@pve/engine/gl';
 
 export type PathCmd =
@@ -242,12 +243,13 @@ const hbs = new Map<string, Promise<Hb>>();
 /** The loaded HarfBuzz of the page (GlyphAtlas and GlyphBatch take the encoder and the GLSL from it). */
 let pageHb: Hb | null = null;
 
-/** HarfBuzz from `${assets}hb/igaku-hb.wasm`, one instance per page. */
-export function loadHb(assets: string): Promise<Hb> {
-  let p = hbs.get(assets);
+/** HarfBuzz from the asset igaku-hb (video/assets/hb/igaku-hb.wasm), one instance per page. `asset`: SceneCtx.asset. */
+export function loadHb(asset: AssetUrl): Promise<Hb> {
+  const url = asset('igaku-hb');
+  let p = hbs.get(url);
   if (!p) {
     p = (async () => {
-      const r = await fetch(`${assets}hb/igaku-hb.wasm`);
+      const r = await fetch(url);
       if (!r.ok) throw new Error(`hb wasm: ${r.status}`);
       const { instance } = await WebAssembly.instantiate(await r.arrayBuffer(), {});
       const e = instance.exports as unknown as HbExports; // the exports of glue.cc (build.ts checks the names)
@@ -255,13 +257,13 @@ export function loadHb(assets: string): Promise<Hb> {
       pageHb = new Hb(e);
       return pageHb;
     })();
-    hbs.set(assets, p);
+    hbs.set(url, p);
   }
   return p;
 }
 
 function hbOrThrow(): Hb {
-  if (!pageHb) throw new Error('_hb: await loadHb(assets) first');
+  if (!pageHb) throw new Error('_hb: await loadHb(asset) first');
   return pageHb;
 }
 

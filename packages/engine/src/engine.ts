@@ -1,6 +1,7 @@
 // The engine: owns the renderer, loads scenes for the timeline, renders any song time
 // deterministically (with preroll for stateful scenes), composites transitions, HUD, post.
 import * as THREE from 'three';
+import type { Assets } from './assets';
 import { AudioData } from './audio';
 import { Lyrics } from './lyrics';
 import { Compositor, FSPass, W, H, PW, PH, SS_TAP, FRAME_SKEW, COPY_FRAG, makeRT, clearRT, setLayerRenderer } from './gl';
@@ -37,6 +38,8 @@ export interface TimelineEntry {
   over?: boolean;
   /** Code version of the scene (a hash, see SceneCtx.memo). Without one, ctx.memo always computes. */
   version?: string;
+  /** With a version: the asset ids that the scene's code names, the only ones its ctx.asset gives (see Assets.url). */
+  assets?: string[];
 }
 
 /** What the engine plays: the song analysis, the lyrics and the resolved edit. */
@@ -48,8 +51,8 @@ export interface EngineProject {
   /** Scene file name of the overlay (e.g. 'hud'). */
   overlayScene?: string;
   overlay?: () => Promise<{ default: OverlayClass }>;
-  /** URL of the project's video/assets/ folder, with a trailing slash (SceneCtx.assets). */
-  assets: string;
+  /** The project's video/assets/ folder and library (SceneCtx.asset). */
+  assets: Assets;
   /** Font files the project replaces: path under fonts/ (e.g. `stroke/EMSAllure.svg`) -> URL. */
   fonts?: Record<string, string>;
 }
@@ -84,6 +87,7 @@ function ternaryOffsets(steps: number) {
 export class Engine {
   renderer: THREE.WebGLRenderer;
   ctx!: SceneCtx;
+  assets!: Assets;
   audio!: AudioData;
   lyrics!: Lyrics;
   hud!: Hud;
@@ -172,8 +176,11 @@ export class Engine {
     this.audio = project.audio;
     this.lyrics = project.lyrics;
     this.timeline = project.timeline;
+    this.assets = project.assets;
     this.ctx = {
-      renderer: this.renderer, audio: this.audio, lyrics: this.lyrics, comp: this.comp, W, H, id: '', params: {}, start: 0, end: 0, assets: project.assets,
+      renderer: this.renderer, audio: this.audio, lyrics: this.lyrics, comp: this.comp, W, H, id: '', params: {}, start: 0, end: 0,
+      asset: (id, file) => this.assets.url(id, file),
+      assetInfo: (id) => this.assets.info(id),
       mapTileMask: (rt, map) => this.tiles.mapTileMask(rt, map),
       ensureClip: (id) => this.ensureClip(id),
       renderClip: (id, t, target, dt) => this.renderClip(id, t, target, dt),
@@ -279,7 +286,9 @@ export class Engine {
         const ctx: SceneCtx = { ...this.ctx, id: e.id, params, start: e.start, end: e.end };
         if (version !== undefined) {
           const key = `${version}|${e.start}|${e.end}|${JSON.stringify(params)}`;
-          ctx.memo = (name, compute) => memo(`${this.ctx.assets}|${e.id}|${name}`, key, compute);
+          ctx.memo = (name, compute) => memo(`${this.assets.base}|${e.id}|${name}`, key, compute);
+          const named = e.assets ?? [];
+          ctx.asset = (id, file) => this.assets.url(id, file, named);
         }
         const s = new mod.default(ctx);
         await this.slice();

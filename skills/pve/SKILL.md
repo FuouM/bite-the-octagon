@@ -117,7 +117,7 @@ export default class Drop extends Scene {
 - `f.a`: audio at `f.t`. Envelopes `rms`, `low`, `mid`, `high` exist in every song. `vocal`, `drums`, `bass`, `other` and the hits `kick`, `snare`, `hat`, `vonset` exist only when the song has them. `pve check` names each one that your scene reads and the song does not have.
 - `this.ctx.lyrics.get('text')` finds a line. Use its word times. Do not type times into a scene. `this.ctx.lyrics.linesIn(this.ctx.start, this.ctx.end)` gives the lines of the clip.
 - `this.ctx.audio`: `beats`, `downbeats`, `timeOfBeat(i)`, `events(kind, t0, t1)`, `env(name, t)`. `f.beat` and `f.bar` are continuous (12.5 is half way to beat 13).
-- `this.ctx.assets` is the URL of `video/assets/`.
+- `this.ctx.asset('id')` is the URL of an asset of `video/library.json` (`pve assets list -p <id>`). `this.ctx.asset('set-id', 'file.svg')` picks a file inside a set (a folder). Write each whole id as a string in the code (a table of ids is fine). The studio refuses an id that the code does not name. Add a file with `pve assets add <file> -p <id>`.
 
 `docs/ENGINE.md` describes the drawing API: `FSPass`, `Layer2D`, `LineBatch`, the `GLSL_COMMON` functions with their signatures, the type and stroke fonts, the palette keys, the post overrides, and the lit low-poly kit (`lit`, `litview`, `textlayer`: a 640×360 world in real light). Use these. `projects/breaked_neuro/video/scenes/verse.ts` and `chorus.ts` are complete scenes of about 300 lines. The `pdoom_original` scenes are longer and use more of the engine.
 

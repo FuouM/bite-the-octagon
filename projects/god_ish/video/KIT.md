@@ -19,7 +19,7 @@ Use: find the module and the export here, then read only that range (`file:line`
 | `forme.ts` | 488 | _page, carbons-sheet, carbons-tray, carbons, broadsheet, broadsheet-body, forme-gl |
 | `last.ts` | 459 | _page, _era_textish, epigone-ish, last-stamps |
 | `new.ts` | 471 | _page, _era_script, new-script, new-hand, _knot, new-looks |
-| `original.ts` | 314 | _page, _era_manuscript, voice-call, new-script, _era_script, original-shakyo, original-illuminated, feed-plan |
+| `original.ts` | 315 | _page, _era_manuscript, voice-call, new-script, _era_script, original-shakyo, original-illuminated, feed-plan |
 | `parrot.ts` | 616 | _page, _era_parrot, parrot-ngram, parrot-ime, parrot-ui |
 | `peel.ts` | 431 | _page, epigone-ish |
 | `riso.ts` | 348 | _page, _era_riso, riso-drums |
@@ -141,45 +141,45 @@ Imported by: new-looks, new, original-illuminated.
 - `strokePts(c, pts, w)` (_knot.ts:199)
 - `drawBird(c, x, y)` (_knot.ts:206) — A perched marginalia bird on the top of the vine, filled and outlined with red plumage accents.
 
-### _page.ts (503 lines)
+### _page.ts (504 lines)
 
 The page of god_ish (treatment.md): every plate draws one clean page in Canvas2D, and the surface pass prints it in the material of its era. The canvas is a code, not a picture: alpha 0          a hole in the page: the red substrate shows (rule "Red") pure red #ff0000 red ink (rubric, a seal drawn in ink) gray (r = g …
 
 Imported by: _era_manuscript, _era_modern, _era_parrot, _era_press, _era_riso, _era_screen, _era_script, _era_textish, _era_typewriter, _knot, bored-fx, bored, broadsheet-body, broadsheet-type, broadsheet, carbons-sheet, carbons-tray, carbons, divider, drums, entries, epigone-ish, epigone-page, epigone, feed-plan, feed, forme-gl, forme, last-stamps, last, new-looks, new, original-illuminated, original-shakyo, original, parrot-ui, parrot, peel, riso, script-board, theme, thumbnail, tiny-chrome, tiny-pops, tiny-post, tiny, voice-call, voice.
 
-- const `INK` (_page.ts:19)
-- const `PAPER` (_page.ts:20)
-- const `RED` (_page.ts:21)
-- const `DYE` (_page.ts:23) — The carbon dye (typewriter era): prints blue-violet.
-- const `tone` (_page.ts:25) — A gray of tone v (0 ink ..
-- const `POST` (_page.ts:31) — No engine post on top: the surface pass is the look.
-- const `SERIF` (_page.ts:35) — Noto Serif JP (Mincho), Noto Sans JP (Gothic), UnifrakturMaguntia: all OFL, subset to the song (video/assets/…
-- const `SANS` (_page.ts:36)
-- const `FRAKTUR` (_page.ts:38) — The big English type: the calls and the title.
-- const `GLOSS` (_page.ts:40) — The small English type: the glosses and the credit roles.
-- const `MONO` (_page.ts:41)
-- const `GLOSS_FACES` (_page.ts:44) — The faces GLOSS can show, OFL: UnifrakturMaguntia, Pirata One (a plain blackletter), IM Fell English (old pre…
-- type `GlossFace` (_page.ts:49)
-- `setGlossFace(assets, id)` (_page.ts:54) — Makes `id` the face of GLOSS: a scene that draws after this uses it, one that measured the old face at init m…
-- `loadType(assets)` (_page.ts:63)
-- const `fnt` (_page.ts:77) — CSS font string.
-- `changesOf(lyrics, ids, extra)` (_page.ts:83) — The times at which a page that sets lines `ids` can change (see PageScene.changes): the start of each line, u…
-- `sungOnsets(lyrics, i)` (_page.ts:93) — The onsets of the sung syllables of line `i` (not its ghost syllables), in order.
-- const `VOICE` (_page.ts:105) — The machine voice: the 8 calls of the yukkuri stem, which are not in the calibrated lyrics.
-- `copyTimes(lyrics)` (_page.ts:123) — The copy times of the whole video, in order: 失敬 (the end of line 3), the start of each copying line, and each…
-- const `genReset` (_page.ts:132) — When GEN turns to 00: just before the outro (from line 70), the new original.
-- `genAt(times, lyrics, t)` (_page.ts:134) — GEN at t: the copies made at or before t.
-- const `STATUS_Y` (_page.ts:142)
-- const `STATUS_LEFT_X` (_page.ts:143)
-- const `STATUS_RIGHT_X` (_page.ts:144)
-- `rebate(c, text, x, y, align, fill)` (_page.ts:147) — A 12 px mono label (generation, line, bar).
-- `statusLine(c, gen, t, leftExtra, rightExtra, fill, paperSlip)` (_page.ts:160) — Standard status line across every scene of god_ish: Left: `GEN xx [· extra]`, Right: `[extra · ]xx.xx s`.
-- `seal(c, x, y, r, mode, family)` (_page.ts:187) — The round 神 seal: a ring and the glyph, as holes onto the red (`hole`) or in red ink.
-- type `EraDef` (_page.ts:209) — One era's material: `glsl` defines `vec3 surface(vec2 p, vec2 warp)`, which returns the sRGB colour at logica…
-- type `SurfaceOpts` (_page.ts:318)
-- const `CUT1` (_page.ts:339) — Canvas code of a hole cut after the first second impression (see SurfaceOpts.imp).
-- const `CUT2` (_page.ts:341) — Canvas code of a hole cut after the second one.
-- class `PageScene` (_page.ts:350) — A plate of god_ish: `draw` lays out the page in canvas codes (see the top of this file) and returns how to pr…
+- const `INK` (_page.ts:20)
+- const `PAPER` (_page.ts:21)
+- const `RED` (_page.ts:22)
+- const `DYE` (_page.ts:24) — The carbon dye (typewriter era): prints blue-violet.
+- const `tone` (_page.ts:26) — A gray of tone v (0 ink ..
+- const `POST` (_page.ts:32) — No engine post on top: the surface pass is the look.
+- const `SERIF` (_page.ts:36) — Noto Serif JP (Mincho), Noto Sans JP (Gothic), UnifrakturMaguntia: all OFL, subset to the song (video/assets/…
+- const `SANS` (_page.ts:37)
+- const `FRAKTUR` (_page.ts:39) — The big English type: the calls and the title.
+- const `GLOSS` (_page.ts:41) — The small English type: the glosses and the credit roles.
+- const `MONO` (_page.ts:42)
+- const `GLOSS_FACES` (_page.ts:45) — The faces GLOSS can show, OFL: UnifrakturMaguntia, Pirata One (a plain blackletter), IM Fell English (old pre…
+- type `GlossFace` (_page.ts:50)
+- `setGlossFace(asset, id)` (_page.ts:55) — Makes `id` the face of GLOSS: a scene that draws after this uses it, one that measured the old face at init m…
+- `loadType(asset)` (_page.ts:64)
+- const `fnt` (_page.ts:78) — CSS font string.
+- `changesOf(lyrics, ids, extra)` (_page.ts:84) — The times at which a page that sets lines `ids` can change (see PageScene.changes): the start of each line, u…
+- `sungOnsets(lyrics, i)` (_page.ts:94) — The onsets of the sung syllables of line `i` (not its ghost syllables), in order.
+- const `VOICE` (_page.ts:106) — The machine voice: the 8 calls of the yukkuri stem, which are not in the calibrated lyrics.
+- `copyTimes(lyrics)` (_page.ts:124) — The copy times of the whole video, in order: 失敬 (the end of line 3), the start of each copying line, and each…
+- const `genReset` (_page.ts:133) — When GEN turns to 00: just before the outro (from line 70), the new original.
+- `genAt(times, lyrics, t)` (_page.ts:135) — GEN at t: the copies made at or before t.
+- const `STATUS_Y` (_page.ts:143)
+- const `STATUS_LEFT_X` (_page.ts:144)
+- const `STATUS_RIGHT_X` (_page.ts:145)
+- `rebate(c, text, x, y, align, fill)` (_page.ts:148) — A 12 px mono label (generation, line, bar).
+- `statusLine(c, gen, t, leftExtra, rightExtra, fill, paperSlip)` (_page.ts:161) — Standard status line across every scene of god_ish: Left: `GEN xx [· extra]`, Right: `[extra · ]xx.xx s`.
+- `seal(c, x, y, r, mode, family)` (_page.ts:188) — The round 神 seal: a ring and the glyph, as holes onto the red (`hole`) or in red ink.
+- type `EraDef` (_page.ts:210) — One era's material: `glsl` defines `vec3 surface(vec2 p, vec2 warp)`, which returns the sRGB colour at logica…
+- type `SurfaceOpts` (_page.ts:319)
+- const `CUT1` (_page.ts:340) — Canvas code of a hole cut after the first second impression (see SurfaceOpts.imp).
+- const `CUT2` (_page.ts:342) — Canvas code of a hole cut after the second one.
+- class `PageScene` (_page.ts:351) — A plate of god_ish: `draw` lays out the page in canvas codes (see the top of this file) and returns how to pr…
   - init(), render(f, out), dispose()
 
 ### bored-fx.ts (101 lines)
@@ -371,26 +371,26 @@ Imported by: new.
 - class `Assembly` (new-looks.ts:573)
   - draw(c, strokes, b, t, color)
 
-### new-script.ts (319 lines)
+### new-script.ts (320 lines)
 
 The new script (treatment.md, Fonts): the one face god_ish builds. Each glyph is a stroke skeleton from KanjiVG (Ulrich Apel, CC BY-SA 3.0, video/assets/kanjivg), written in its real stroke order by a procedural pen that takes one trait from each era: the brush entry and exit of the manuscript, the bracketed serif of …
 
 Imported by: new-hand, new-looks, new, original-brush, original, script-board.
 
-- type `P` (new-script.ts:8)
-- type `End` (new-script.ts:9)
-- type `Skel` (new-script.ts:12) — One stroke of a glyph in the KanjiVG box: snapped and resampled centre line, its snapped joint indices, termi…
-- type `PStroke` (new-script.ts:20) — One stroke placed on the page: centre line, width and arc length per sample, and the finished outline.
-- `loadScript(assets, chars)` (new-script.ts:47) — Fetch and build the skeletons of `chars` from `assets/kanjivg/<hex>.svg` (cached across scenes).
-- `skel(ch)` (new-script.ts:75) — The skeleton of a glyph (after loadScript).
-- `rawOf(ch)` (new-script.ts:83) — The raw KanjiVG strokes of a glyph (after loadScript), box units, y down.
-- const `advance` (new-script.ts:90) — Advance of a glyph in em: brackets take half a cell, small kana pull the next glyph up closer.
-- `place(sk, ox, oy, em, weight)` (new-script.ts:171) — Place the strokes of a glyph with the box's top left at (ox, oy), the box `em` px wide.
-- `body(st, m, i0, brush)` (new-script.ts:211) — The outline of samples i0..m: both edges, with the slanted cut of a brush landing from the upper left at i0 =…
-- const `segment` (new-script.ts:239) — The outline of the stroke body between samples i0 and i1 (a shard of it).
-- `drawStroke(c, st, frac)` (new-script.ts:272) — Fill one stroke written up to `frac` (0..1 of its length).
-- `strokeSpans(strokes, em)` (new-script.ts:294) — Where each stroke is written, as [start, end] fractions of the writing time.
-- `writeStrokes(c, strokes, p, em)` (new-script.ts:308) — Write strokes in order to progress p (0..1 of the writing time).
+- type `P` (new-script.ts:9)
+- type `End` (new-script.ts:10)
+- type `Skel` (new-script.ts:13) — One stroke of a glyph in the KanjiVG box: snapped and resampled centre line, its snapped joint indices, termi…
+- type `PStroke` (new-script.ts:21) — One stroke placed on the page: centre line, width and arc length per sample, and the finished outline.
+- `loadScript(asset, chars)` (new-script.ts:48) — Fetch and build the skeletons of `chars` from the set kanjivg (`<hex>.svg`, cached across scenes).
+- `skel(ch)` (new-script.ts:76) — The skeleton of a glyph (after loadScript).
+- `rawOf(ch)` (new-script.ts:84) — The raw KanjiVG strokes of a glyph (after loadScript), box units, y down.
+- const `advance` (new-script.ts:91) — Advance of a glyph in em: brackets take half a cell, small kana pull the next glyph up closer.
+- `place(sk, ox, oy, em, weight)` (new-script.ts:172) — Place the strokes of a glyph with the box's top left at (ox, oy), the box `em` px wide.
+- `body(st, m, i0, brush)` (new-script.ts:212) — The outline of samples i0..m: both edges, with the slanted cut of a brush landing from the upper left at i0 =…
+- const `segment` (new-script.ts:240) — The outline of the stroke body between samples i0 and i1 (a shard of it).
+- `drawStroke(c, st, frac)` (new-script.ts:273) — Fill one stroke written up to `frac` (0..1 of its length).
+- `strokeSpans(strokes, em)` (new-script.ts:295) — Where each stroke is written, as [start, end] fractions of the writing time.
+- `writeStrokes(c, strokes, p, em)` (new-script.ts:309) — Write strokes in order to progress p (0..1 of the writing time).
 
 ### original-brush.ts (216 lines)
 

@@ -12,6 +12,8 @@ import { addBoard, BOARD_T0, renderBoard } from './board';
 import { checkProject } from './check';
 import { importAup } from './aup';
 import { fetchAssets, MANIFEST_FILE, packAssets, readManifest } from './assets';
+import { addAssets, adoptAssets, assetUsage, findAssets, isUsed, loadLibrary, refreshAssets, removeAsset, renameAsset, setAsset, tagAsset, type AssetUsage, type SetFields } from './library';
+import type { Asset, AssetUse } from '@pve/core/library';
 import { initProject } from './init';
 import { at } from './locate';
 import { CliError, EXIT, fmtBarBeat, fmtCounts, fmtProblem, fmtTime, table, UsageError } from './out';
@@ -204,6 +206,7 @@ async function runCheck(ref: ProjectRef, json: boolean, compact: boolean): Promi
     else print(report);
   } else {
     for (const p of r.problems) console.log(fmtProblem(p));
+    if (r.assets) console.log(`assets: ${r.assets.assets} in video/library.json, ${r.assets.used} used${r.assets.unused.length ? `, unused: ${r.assets.unused.join(', ')}` : ''} (pve assets usage)`);
     const clips = r.project ? `${r.project.resolved.clips.length} clips, ` : '';
     console.log(`${errors ? 'FAIL' : 'ok'}  ${ref.id}: ${clips}${r.sceneFiles} scene files, ${fmtCounts(r.problems)} (${ms} ms)`);
   }
@@ -277,13 +280,174 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   assets: {
-    args: 'pack | fetch',
-    summary: 'the files of video/assets/ are assets of the GitHub release <id>-assets, not git files. video/assets.json lists them (path, SHA-256, size). pack: write the manifest from the local folder and print the gh release upload command (not run). fetch: download the missing or changed files with gh and check each SHA-256. pve check also compares the local files with the manifest',
-    options: PROJECT_OPT,
+    args: 'adopt | add <path...> | list [query] | find <query> | info <id> | usage [id] | tag <id> <+tag|-tag...> | set <id> | mv <id> <new-id> | rm <id> | refresh [id...] | pack | fetch',
+    summary: 'the asset library video/library.json: each file of video/assets/ that a scene reads has a stable id (ctx.asset(id)), a kind, its SHA-256, marks and rights. adopt: register the files that have no asset (--set folders become one set asset each). add: copy files or folders in as <id>.<ext> and register them (a file with the SHA-256 of an asset gets that asset\'s tags). list/find: search (words; kind: tag: bin: flag: use:ok|nc private:yes used:yes|no dur:>10 w:>=1920 fps:60 size: rating:; - excludes). info: one asset and its use. usage: where each asset is used (code strings, scenes, clips). tag, set: marks and rights. mv: a new id, in the library, the file name, the code and the clip params. rm: take an asset out (a used one needs --force). refresh: hash and probe again after a meant change. pack/fetch: the flat files of video/assets/ are assets of the GitHub release <id>-assets (video/assets.json): pack writes the manifest and prints the gh release upload command (not run) and refuses private assets, fetch downloads missing or changed files and checks each SHA-256',
+    options: {
+      ...PROJECT_OPT, ...JSON_OPT,
+      set: sOpt('adopt: folders of video/assets/ that become one set asset each (comma-separated)'),
+      id: sOpt('add: the id of the one new asset (default: from the file name)'),
+      bin: sOpt('add, set: the bin path (Footage/Dance); set --bin "" takes it out of its bin'),
+      tag: sOpt('add: tags (comma-separated)'),
+      private: sOpt('add, set: yes marks the asset private (never a release asset), no unmarks it'),
+      use: sOpt('add, set: commercial-ok, non-commercial or unknown'),
+      name: sOpt('set: display name ("" removes it)'),
+      notes: sOpt('set: note ("" removes it)'),
+      rating: sOpt('set: 0 to 5'),
+      flag: sOpt('set: pick, reject or none'),
+      source: sOpt('set: where the asset came from (URL, shop, person)'),
+      author: sOpt('set: who made it'),
+      licence: sOpt('set: its licence (OFL-1.1, CC-BY-4.0, ...)'),
+      people: sOpt('set: yes when it shows real people, no otherwise'),
+      force: bOpt('rm: also when the asset is used'),
+      delete: bOpt('rm: also delete the file or folder'),
+    },
     async run(a) {
-      const sub = a.positionals[0];
-      if (a.positionals.length !== 1 || (sub !== 'pack' && sub !== 'fetch')) throw new UsageError('assets takes pack or fetch');
+      const [sub, ...rest] = a.positionals;
       const ref = findProject(projectOf(a), undefined, undefined, SONG_FILE);
+      const json = a.values.json === true;
+      const yesNo = (key: string): boolean | undefined => {
+        const v = a.values[key];
+        if (v === undefined) return undefined;
+        if (v !== 'yes' && v !== 'no') throw new UsageError(`--${key} takes yes or no`);
+        return v === 'yes';
+      };
+      const useOf = (): AssetUse | undefined => {
+        const v = a.values.use;
+        if (v === undefined) return undefined;
+        if (v !== 'commercial-ok' && v !== 'non-commercial' && v !== 'unknown') throw new UsageError('--use takes commercial-ok, non-commercial or unknown');
+        return v;
+      };
+      const size = (n: number) => (n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
+      const media = (x: Asset) => {
+        const m = x.media;
+        if (!m) return '';
+        return [
+          m.duration !== undefined ? fmtTime(m.duration) : '',
+          m.width ? `${m.width}x${m.height}` : '',
+          m.fps ? `${Math.round((m.fps[0] / m.fps[1]) * 100) / 100}fps${m.vfr ? ' vfr' : ''}` : '',
+          m.audio ? `${m.audio.rate / 1000}kHz/${m.audio.channels}` : '',
+        ].filter(Boolean).join(' ');
+      };
+      const useText = (u: AssetUsage | undefined) => (u?.engine ? 'engine' : u?.clips.length ? u.clips.join(',') : u?.refs.length ? u.refs.map((r) => r.file.split('/').pop()).filter((f, i, l) => l.indexOf(f) === i).join(',') : '-');
+      const rows = (list: Asset[], byId: Map<string, AssetUsage>) => {
+        if (json) return print(list.map((x) => ({ ...x, usage: byId.get(x.id) })));
+        console.log(table(list.map((x) => [x.id, x.kind, size(x.size), media(x), x.rights?.private ? 'private' : x.rights?.use === 'non-commercial' ? 'nc' : '', (x.tags ?? []).join(','), useText(byId.get(x.id))]), ['id', 'kind', 'size', 'media', 'rights', 'tags', 'used by']));
+        console.log(`${list.length} asset${list.length === 1 ? '' : 's'}`);
+      };
+      const one = (what: string) => {
+        if (rest.length !== 1) throw new UsageError(`assets ${sub} takes ${what}`);
+        return rest[0]!;
+      };
+      const show = (x: unknown) => (json ? print(x) : console.log(JSON.stringify(x)));
+      switch (sub) {
+        case 'adopt': {
+          const sets = str(a, 'set', '').split(',').map((s) => s.trim()).filter(Boolean);
+          const added = adoptAssets(ref, sets);
+          if (json) print(added);
+          else for (const x of added) console.log(`adopted ${x.id.padEnd(28)} ${x.kind.padEnd(7)} ${x.file}`);
+          console.log(`${added.length} asset${added.length === 1 ? '' : 's'} added to video/library.json`);
+          return EXIT.ok;
+        }
+        case 'add': {
+          if (!rest.length) throw new UsageError('assets add takes one or more files or folders');
+          const priv = yesNo('private');
+          const r = addAssets(ref, rest, {
+            ...(typeof a.values.id === 'string' ? { id: a.values.id } : {}),
+            ...(typeof a.values.bin === 'string' ? { bin: a.values.bin } : {}),
+            tags: str(a, 'tag', '').split(',').map((s) => s.trim()).filter(Boolean),
+            ...(priv ? { private: true } : {}),
+            ...(useOf() ? { use: useOf()! } : {}),
+          });
+          if (json) print(r);
+          else {
+            for (const x of r.added) console.log(`added ${x.id} (${x.kind}, ${size(x.size)}${x.media ? `, ${media(x)}` : ''}) as video/assets/${x.file}`);
+            for (const d of r.duplicates) console.log(`same content as ${d.id}: ${d.path} (not copied)`);
+          }
+          return EXIT.ok;
+        }
+        case 'list':
+        case 'find': {
+          if (sub === 'find' && !rest.length) throw new UsageError('assets find takes a query');
+          const r = findAssets(ref, rest.join(' '));
+          rows(r.hits, r.usage.byId);
+          return EXIT.ok;
+        }
+        case 'info': {
+          const id = one('<id>');
+          const lib = loadLibrary(ref);
+          const x = lib.assets.find((y) => y.id === id);
+          if (!x) throw new CliError({ rule: 'library', message: `no asset '${id}'`, fix: 'pve assets list' });
+          const bin = x.bin ? lib.bins.find((b) => b.id === x.bin)?.path : undefined;
+          print({ ...x, ...(bin ? { bin } : {}), usage: assetUsage(ref, lib).byId.get(id) });
+          return EXIT.ok;
+        }
+        case 'usage': {
+          if (rest.length > 1) throw new UsageError('assets usage takes at most one id');
+          const lib = loadLibrary(ref);
+          const u = assetUsage(ref, lib);
+          const ids = rest.length ? rest : lib.assets.map((x) => x.id);
+          if (json) {
+            print({ assets: Object.fromEntries(ids.map((id) => [id, u.byId.get(id)])), unknown: u.unknown });
+            return EXIT.ok;
+          }
+          for (const id of ids) {
+            const v = u.byId.get(id);
+            if (!v) throw new CliError({ rule: 'library', message: `no asset '${id}'` });
+            const where = v.refs.map((r) => (r.line ? `${r.file}:${r.line}` : r.file));
+            console.log(`${id}: ${v.engine ? 'engine (every scene)' : isUsed(v) ? `scenes ${v.scenes.join(', ') || '-'}; clips ${v.clips.join(', ') || '-'}` : 'unused'}${where.length ? `\n  ${where.join('\n  ')}` : ''}`);
+          }
+          for (const k of u.unknown) console.log(`unknown id '${k.id}' at ${k.file}:${k.line}`);
+          return u.unknown.length ? EXIT.error : EXIT.ok;
+        }
+        case 'tag': {
+          if (rest.length < 2) throw new UsageError('assets tag takes <id> and one or more +tag or -tag');
+          show(tagAsset(ref, rest[0]!, rest.slice(1)));
+          return EXIT.ok;
+        }
+        case 'set': {
+          const id = one('<id> and options');
+          const f: SetFields = {};
+          for (const k of ['name', 'notes', 'bin', 'source', 'author', 'licence'] as const) if (typeof a.values[k] === 'string') f[k] = a.values[k] as string;
+          if (a.values.rating !== undefined) f.rating = num(a, 'rating', 0);
+          if (a.values.flag !== undefined) {
+            const v = a.values.flag;
+            if (v !== 'pick' && v !== 'reject' && v !== 'none') throw new UsageError('--flag takes pick, reject or none');
+            f.flag = v;
+          }
+          const use = useOf();
+          if (use) f.use = use;
+          const priv = yesNo('private'), people = yesNo('people');
+          if (priv !== undefined) f.private = priv;
+          if (people !== undefined) f.people = people;
+          if (!Object.keys(f).length) throw new UsageError('assets set takes at least one of --name --notes --bin --rating --flag --use --private --source --author --licence --people');
+          show(setAsset(ref, id, f));
+          return EXIT.ok;
+        }
+        case 'mv': {
+          if (rest.length !== 2) throw new UsageError('assets mv takes <id> <new-id>');
+          const r = renameAsset(ref, rest[0]!, rest[1]!);
+          if (json) print(r);
+          else console.log(`renamed ${rest[0]} to ${rest[1]}: ${r.code.length} code file${r.code.length === 1 ? '' : 's'}${r.code.length ? ` (${r.code.join(', ')})` : ''}, ${r.params} params value${r.params === 1 ? '' : 's'}${r.file ? `, file video/assets/${r.file}` : ''}`);
+          return EXIT.ok;
+        }
+        case 'rm': {
+          const x = removeAsset(ref, one('<id>'), { force: a.values.force === true, deleteFile: a.values.delete === true });
+          console.log(`removed ${x.id} from video/library.json${a.values.delete ? ` and deleted video/assets/${x.file}` : ` (video/assets/${x.file} stays)`}`);
+          return EXIT.ok;
+        }
+        case 'refresh': {
+          const changed = refreshAssets(ref, rest);
+          if (json) print({ changed });
+          else console.log(changed.length ? `new SHA-256: ${changed.join(', ')}` : 'no asset changed');
+          return EXIT.ok;
+        }
+        case 'pack':
+        case 'fetch':
+          if (rest.length) throw new UsageError(`assets ${sub} takes no arguments`);
+          break;
+        default:
+          throw new UsageError('assets takes adopt, add, list, find, info, usage, tag, set, mv, rm, refresh, pack or fetch');
+      }
       if (sub === 'pack') {
         const r = packAssets(ref);
         const bytes = r.manifest.assets.reduce((n, x) => n + x.size, 0);

@@ -29,7 +29,7 @@ export default class KitStationBoard extends Scene {
   override async init() {
     enableShadows(this.ctx.renderer);
     const A = this.atlas;
-    const kana = await PixelFont.load('DotGothic16', `${this.ctx.assets}DotGothic16-Regular.ttf`, 16, 'あイワシAbg');
+    const kana = await PixelFont.load('DotGothic16', this.ctx.asset('dot-gothic16-regular'), 16, 'あイワシAbg');
     const mat = litMaterial(A);
     const path = new THREE.LineCurve3(new THREE.Vector3(-250, 0, 0), new THREE.Vector3(250, 0, 0));
     this.scene.add(litMesh(buildTrack(A, path), mat, { cast: false }));

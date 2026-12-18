@@ -505,19 +505,19 @@ Imported by: _bridgeworld, _c2shared, _c2world, _carry, _interludeRoom, _interlu
 - class `SwimPath` (_fish.ts:379) — A smooth path through timed keys (cubic Hermite in time).
   - at(t)
 
-### _fonts.ts (69 lines)
+### _fonts.ts (71 lines)
 
 The fonts and the lyric lanes of the lit renderer (treatment "Typography"). - `loadFonts`: the pixel fonts of the lyrics and of the game chrome. - `loadLanes`: the other voices, `ko` (the tuna) and `ca` (the double of the lead), lines in the same shape as the lead lane. - `lineAt`, `writtenOf`, `HOLD`: the line that s…
 
 Imported by: _bridgeBench, _bridgeletters, _bsod, _buddy, _c2apps, _c2script, _c2shared, _c3hud, _c3mosh, _captionCarriers, _crt, _duckboard, _editor, _gameWorld, _interludeMap, _interludeRoom, _interludeVerse, _kana, _outro, _padSheets, _playerChrome, _playerRig, _playerWindows, _ticket, _typing, bridge, chorus2, chorus3, day, interlude, joint-board, kit-editor-board, night, opening, ride, scale-board, thumbnail.
 
-- type `Fonts` (_fonts.ts:12)
-- `loadFonts(assets)` (_fonts.ts:21)
-- const `HOLD` (_fonts.ts:31) — The seconds a line stays after its last syllable ends.
-- `writtenOf(line, map)` (_fonts.ts:34) — The written form of `line`.
-- type `Lanes` (_fonts.ts:42)
-- `loadLanes()` (_fonts.ts:52) — The `ko` and `ca` lanes (`lyrics.map.<lane>.json` joined with `lyrics.calibrated.<lane>.json`, see make-lanes…
-- `lineAt(lines, t)` (_fonts.ts:61) — The line of `lines` that shows at time t (its first syllable has started and it has not ended), or null.
+- type `Fonts` (_fonts.ts:13)
+- `loadFonts(asset)` (_fonts.ts:23) — The pixel fonts.
+- const `HOLD` (_fonts.ts:33) — The seconds a line stays after its last syllable ends.
+- `writtenOf(line, map)` (_fonts.ts:36) — The written form of `line`.
+- type `Lanes` (_fonts.ts:44)
+- `loadLanes()` (_fonts.ts:54) — The `ko` and `ca` lanes (`lyrics.map.<lane>.json` joined with `lyrics.calibrated.<lane>.json`, see make-lanes…
+- `lineAt(lines, t)` (_fonts.ts:63) — The line of `lines` that shows at time t (its first syllable has started and it has not ended), or null.
 
 ### _gameWorld.ts (907 lines)
 

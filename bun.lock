@@ -69,6 +69,7 @@
     "packages/core": {
       "name": "@pve/core",
       "dependencies": {
+        "@pve/engine": "workspace:*",
         "lyricsync": "link:lyricsync",
       },
     },

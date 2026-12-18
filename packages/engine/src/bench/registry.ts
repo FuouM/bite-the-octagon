@@ -66,4 +66,4 @@ export const BENCH: readonly EffectBench[] = [...post, ...engine, ...tiles, ...r
  *  only the boards of `pve props` and `pve rig` (`rigCapture` and `rigPart` are a branch each in a video frame).
  *  `figure/ink` holds the ink context of a figure draw (no drawing of its own), `figure/proportions` the type of the
  *  numbers of a body (no code), `figure/part` the part contract (types only). */
-export const NON_EFFECT_MODULES = ['audio', 'domcss', 'domread', 'figure/ink', 'figure/part', 'figure/proportions', 'lyrics', 'marks', 'memo', 'options', 'palette', 'props', 'rig', 'scale', 'scene', 'skew', 'util'] as const;
+export const NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part', 'figure/proportions', 'lyrics', 'marks', 'memo', 'options', 'palette', 'props', 'rig', 'scale', 'scene', 'skew', 'util'] as const;

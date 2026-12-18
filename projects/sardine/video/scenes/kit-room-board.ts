@@ -53,8 +53,8 @@ export default class KitRoomBoard extends Scene {
 
   override async init() {
     enableShadows(this.ctx.renderer);
-    const kana = await PixelFont.load('DotGothic16', `${this.ctx.assets}DotGothic16-Regular.ttf`, 16, 'あイワシAbg');
-    const latin = await PixelFont.load('Silkscreen', `${this.ctx.assets}Silkscreen-Regular.ttf`, 8, 'ABGabg');
+    const kana = await PixelFont.load('DotGothic16', this.ctx.asset('dot-gothic16-regular'), 16, 'あイワシAbg');
+    const latin = await PixelFont.load('Silkscreen', this.ctx.asset('silkscreen-regular'), 8, 'ABGabg');
     this.home = new Home(this.atlas, litMaterial(this.atlas), kana, latin);
     this.scene.add(this.home.root);
     this.scene.fog = this.home.fog;

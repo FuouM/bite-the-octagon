@@ -57,7 +57,7 @@ export default class Outro extends Scene {
     this.plateTex = await Promise.all(
       PLATES.map((_, i) => new Promise<THREE.Texture | null>((res) => {
         const n = String(i + 1).padStart(2, '0');
-        loader.load(`${this.ctx.assets}plates/fig${n}.jpg`, (t) => { t.colorSpace = THREE.SRGBColorSpace; res(t); }, undefined, () => res(null));
+        loader.load(this.ctx.asset('plates', `fig${n}.jpg`), (t) => { t.colorSpace = THREE.SRGBColorSpace; res(t); }, undefined, () => res(null));
       })),
     );
     const { audio, lyrics } = this.ctx;

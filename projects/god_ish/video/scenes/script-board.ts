@@ -13,7 +13,7 @@ export default class ScriptBoard extends PageScene {
   override async init() {
     await super.init();
     await this.warm([SCRIPT]);
-    await loadScript(this.ctx.assets, SET.join(''));
+    await loadScript(this.ctx.asset, SET.join(''));
   }
 
   draw(c: CanvasRenderingContext2D, _f: Frame): SurfaceOpts {

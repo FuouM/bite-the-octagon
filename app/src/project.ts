@@ -1,6 +1,7 @@
 // The project the page plays (inputs.ts): video/video.json resolved with @pve/core against the song timing,
 // plus the engine's audio, lyrics, overlay, assets URL and font replacements.
 import { resolveVideo, TimingData, validateVideo } from '@pve/core';
+import { Assets } from '@pve/engine/assets';
 import { AudioData } from '@pve/engine/audio';
 import type { EngineProject, TimelineEntry } from '@pve/engine/engine';
 import { Lyrics } from '@pve/engine/lyrics';
@@ -47,7 +48,7 @@ export async function loadProject(): Promise<EngineProject> {
     // the engine draws the overlap of an xfade: the clip runs on past the cut
     end: c.end + (c.xfade ?? 0),
     ...(c.scene ? (c.params ? { params: c.params } : {}) : { params: { ...c.params, brief: c.brief ?? '' } }),
-    ...(c.scene && inputs.versions?.[c.scene] ? { version: inputs.versions[c.scene] } : {}),
+    ...(c.scene && inputs.versions?.[c.scene] ? { version: inputs.versions[c.scene]!.v, assets: inputs.versions[c.scene]!.assets } : {}),
     ...(c.samples ? { maxSamples: c.samples.max } : {}),
   }));
   for (const tr of video.transitions) {
@@ -59,7 +60,7 @@ export async function loadProject(): Promise<EngineProject> {
       end: tr.end,
       over: true,
       params: { ...tr.params, at: tr.at },
-      ...(inputs.versions?.[tr.scene] ? { version: inputs.versions[tr.scene] } : {}),
+      ...(inputs.versions?.[tr.scene] ? { version: inputs.versions[tr.scene]!.v, assets: inputs.versions[tr.scene]!.assets } : {}),
       ...(tr.samples ? { maxSamples: tr.samples.max } : {}),
     });
   }
@@ -79,7 +80,7 @@ export async function loadProject(): Promise<EngineProject> {
     audio,
     lyrics,
     timeline,
-    assets: DATA === undefined ? `/projects/${inputs.id}/video/assets/` : `${DATA}${inputs.id}/assets/`,
+    assets: new Assets(DATA === undefined ? `/projects/${inputs.id}/video/assets/` : `${DATA}${inputs.id}/assets/`, inputs.library),
     fonts: inputs.assets.fonts,
     ...(video.overlay ? { overlay: scene<OverlayClass>(video.overlay), overlayScene: video.overlay } : {}),
   };

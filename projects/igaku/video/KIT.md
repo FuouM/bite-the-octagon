@@ -167,26 +167,26 @@ Imported by: _chorus2.
 - const `HATS` (_hats.ts:7) — The hits: [time s, strength 0..1], sorted by time.
 - `hatAt(t, decay)` (_hats.ts:20) — How strong the hats ring at time `t`: the largest strength × exp(-age / `decay`) of the hits up to `t` (0..1).
 
-### _hb.ts (555 lines)
+### _hb.ts (557 lines)
 
 HarfBuzz for igaku: shaping, variable fonts, outlines and GPU glyphs (hb-gpu, the Slug algorithm).
 
 Imported by: _hbtest, _rig3d, _stage, _type, hbtest-board, hbtest-canvas-board.
 
-- type `PathCmd` (_hb.ts:46)
-- type `ShapedGlyph` (_hb.ts:53)
-- type `ShapeOpts` (_hb.ts:54)
-- type `Extents` (_hb.ts:55)
-- type `GlyphRef` (_hb.ts:56)
-- type `GlyphOpts` (_hb.ts:57)
-- class `Hb` (_hb.ts:89)
+- type `PathCmd` (_hb.ts:47)
+- type `ShapedGlyph` (_hb.ts:54)
+- type `ShapeOpts` (_hb.ts:55)
+- type `Extents` (_hb.ts:56)
+- type `GlyphRef` (_hb.ts:57)
+- type `GlyphOpts` (_hb.ts:58)
+- class `Hb` (_hb.ts:90)
   - glsl, buf(n), font(url), readExt(p), blob(len), encodePath(cmds, upem)
-- class `HbFont` (_hb.ts:156)
+- class `HbFont` (_hb.ts:157)
   - upem, id, setVars(vars), shape(text, opts), outline(gid, vars), contours(gid, vars), extents(gid, vars), encode(gid, vars)
-- `loadHb(assets)` (_hb.ts:246) — HarfBuzz from `${assets}hb/igaku-hb.wasm`, one instance per page.
-- class `GlyphAtlas` (_hb.ts:271) — RGBA16I texture of hb-gpu blobs (HB_GPU_ATLAS_2D layout: texel i at (i % 4096, i / 4096)).
+- `loadHb(asset)` (_hb.ts:247) — HarfBuzz from the asset igaku-hb (video/assets/hb/igaku-hb.wasm), one instance per page.
+- class `GlyphAtlas` (_hb.ts:273) — RGBA16I texture of hb-gpu blobs (HB_GPU_ATLAS_2D layout: texel i at (i % 4096, i / 4096)).
   - texture, used, varStep, encoded, onGrow, rows(), bytes(), ref(font, gid, vars), refPath(key, cmds, upem)
-- class `GlyphBatch` (_hb.ts:431) — Instanced glyph quads with hb-gpu coverage (see the header).
+- class `GlyphBatch` (_hb.ts:433) — Instanced glyph quads with hb-gpu coverage (see the header).
   - mesh, scene, cam2D, count, stemDarken, gamma, override, depth, world, clear(), add(ref, o), render(renderer, target, camera), dispose()
 
 ### _hbtest.ts (63 lines)
@@ -195,7 +195,7 @@ Shared layout and motion of the hb-gpu test boards (hbtest-board.ts, hbtest-glyp
 
 Imported by: hbtest-board, hbtest-canvas-board.
 
-- const `SANS_URL` (_hbtest.ts:7)
+- const `SANS_ID` (_hbtest.ts:7)
 - const `GLYPHS` (_hbtest.ts:8)
 - const `SIZE` (_hbtest.ts:9)
 - type `Placed` (_hbtest.ts:12)
@@ -341,7 +341,7 @@ Imported by: _print2d, _rig3d.
 - type `Calls` (_stage.ts:17) — Calls and sound effects of the voc stem (assets/calls.json).
 - class `Stage` (_stage.ts:48)
   - paper, lines, over, cuts, ink, top, begin(o), end(renderer, out, o), rule(ax, ay, bx, by, w, rgb, a)
-- const `FONT_FILES` (_stage.ts:108) — The font files of the video under the assets folder: the sheet (`print2d`) and the stage load the first three…
+- const `FONT_IDS` (_stage.ts:108) — The font assets of the video (video/library.json): the sheet (`print2d`) and the stage load the first three; …
 - const `stage` (_stage.ts:111) — The stage of this page (one per renderer, shared by all clips).
 
 ### _tetoprops.ts (505 lines)

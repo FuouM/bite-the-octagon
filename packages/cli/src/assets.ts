@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { readLibrary } from '@pve/core/versions';
 import { CliError } from './out';
 import type { ProjectRef } from './project';
 
@@ -98,6 +99,11 @@ export interface PackResult {
 export function packAssets(ref: ProjectRef): PackResult {
   const names = listAssets(ref);
   if (!names.length) throw new CliError({ rule: 'assets', message: `${ASSETS_DIR}/ has no files` });
+  // the release of the repository is public: a private asset never goes into it
+  const secret = readLibrary(ref.dir).assets.filter((a) => a.rights?.private && names.includes(a.file)).map((a) => a.id);
+  if (secret.length) {
+    throw new CliError({ rule: 'assets', file: 'video/library.json', message: `private assets in ${ASSETS_DIR}/: ${secret.join(', ')}. The release is public`, fix: 'move them out of the project, or pve assets set <id> --private no when they may be public' });
+  }
   const dir = path.join(ref.dir, ASSETS_DIR);
   const assets = names.map((name): AssetEntry => ({ path: name, sha256: sha256(path.join(dir, name)), size: statSync(path.join(dir, name)).size }));
   const manifest: AssetsManifest = { v: 1, release: releaseTag(ref.id), assets };

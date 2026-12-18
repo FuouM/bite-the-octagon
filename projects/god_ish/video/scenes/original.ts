@@ -8,6 +8,7 @@
 //   'illuminated' (default): a European illuminated page with a knotwork initial and marginalia, written by brush
 //     (original-illuminated.ts)
 //   'shakyo': a sutra-copying grid written by brush in stroke order (original-shakyo.ts)
+import type { AssetUrl } from '@pve/engine/assets';
 import type { Frame } from '@pve/engine/scene';
 import { H, W } from '@pve/engine/gl';
 import { lineNo, units, type Line, type Lyrics, type WrittenUnit } from '@pve/engine/lyrics';
@@ -38,9 +39,9 @@ export interface Entry {
 const pageCache = new Map<string, Promise<{ entries: Entry[]; page: Shakyo | Illuminated }>>();
 
 /** The manuscript page of plate 0 in look `look` (shakyo or illuminated), its brush loaded and cached across scenes. */
-export function manuscriptPage(L: Lyrics, look: unknown, assets: string): Promise<{ entries: Entry[]; page: Shakyo | Illuminated }> {
+export function manuscriptPage(L: Lyrics, look: unknown, asset: AssetUrl): Promise<{ entries: Entry[]; page: Shakyo | Illuminated }> {
   if (look !== 'shakyo' && look !== 'illuminated') throw new Error(`original: look must be shakyo|illuminated, got ${String(look)}`);
-  const key = `${look}:${assets}`;
+  const key = look;
   let cached = pageCache.get(key);
   if (!cached) {
     cached = (async () => {
@@ -57,7 +58,7 @@ export function manuscriptPage(L: Lyrics, look: unknown, assets: string): Promis
       };
       const entries = [mk(0, '別れ'), mk(1, '死ぬ'), mk(2, '意味深', 'いみしん'), mk(3, '単語集')];
       const glyphs = entries.flatMap((e) => e.us.map((u) => u.glyph)).join('') + '神ぽい辞書いみしん';
-      await loadScript(assets, glyphs.replace(/[「」"\s…]/g, ''));
+      await loadScript(asset, glyphs.replace(/[「」"\s…]/g, ''));
       return { entries, page: look === 'shakyo' ? new Shakyo(entries) : new Illuminated(entries) };
     })();
     pageCache.set(key, cached);
@@ -81,7 +82,7 @@ export default class Original extends PageScene {
     await super.init();
     await this.warm([SCRIPT, MANUSCRIPT]);
     const L = this.ctx.lyrics;
-    const { entries, page } = await manuscriptPage(L, this.ctx.params.look ?? 'illuminated', this.ctx.assets);
+    const { entries, page } = await manuscriptPage(L, this.ctx.params.look ?? 'illuminated', this.ctx.asset);
     this.look = page;
     this.copies = copyTimes(L);
     // the downbeat after "Oh my God" (bar 5): the manuscript begins

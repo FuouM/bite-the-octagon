@@ -234,7 +234,7 @@ export default class Ride extends Scene {
 
   override async init() {
     enableShadows(this.ctx.renderer);
-    this.fonts = await loadFonts(this.ctx.assets);
+    this.fonts = await loadFonts(this.ctx.asset);
     this.lines = this.ctx.lyrics.lines.slice(0, 6);
     const unit = (i: number, g: string) => {
       const x = this.lines[i]!.written!.units.find((w) => w.glyph.startsWith(g));
@@ -244,7 +244,7 @@ export default class Ride extends Scene {
     // the sardine and the train take the join on the join (`つ`), not a beat later
     this.times = { snip: unit(2, 'ち'), tsu: unit(4, 'つ'), jolt: unit(4, 'つ') };
     this.day = bigText(this.fonts.latin, 'DAY 1', 3, 1, 1);
-    const midi = (await (await fetch(`${this.ctx.assets}midi.json`)).json()) as { notes: { track: number; start: number }[] };
+    const midi = (await (await fetch(this.ctx.asset('midi'))).json()) as { notes: { track: number; start: number }[] };
     const kicks = midi.notes.filter((n) => n.track === 19).map((n) => n.start).sort((a, b) => a - b);
     this.kicks = kicks;
     this.world = new GameWorld(this.fonts, { lit: ['iwashi'] });

@@ -2,6 +2,7 @@
 // into the render target it is given. Everything must be a deterministic function of
 // time (plus internal state advanced only through render() calls, see `stateful`).
 import type * as THREE from 'three';
+import type { AssetInfo, AssetUrl } from './assets';
 import type { AudioData, AudioSample } from './audio';
 import type { Lyrics } from './lyrics';
 import type { Compositor } from './gl';
@@ -20,8 +21,14 @@ export interface SceneCtx {
   /** Entry window (song seconds). */
   start: number;
   end: number;
-  /** URL of the project's video/assets/ folder, with a trailing slash. */
-  assets: string;
+  /**
+   * URL of asset `id` of the project library (video/library.json, `pve assets list`), or of `file` inside the set `id`.
+   * Write the whole id as a string in the scene's code (a table of ids is fine): `pve assets usage` and the studio's
+   * memo find the assets of a scene by those strings, and the studio refuses an id that they did not find.
+   */
+  asset: AssetUrl;
+  /** The library entry of asset `id`: kind, path, the files of a set, media info. Throws for an unknown id. */
+  assetInfo(id: string): AssetInfo;
   /**
    * For a `moving` entry of Scene.tileMasked, before drawing into it in a sub-frame: its texel at uv is read
    * on screen at uv * map.xy + map.zw this sub-frame (a zoom or pan), so its tile mask is mapped there; null

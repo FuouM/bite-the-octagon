@@ -1,13 +1,17 @@
 // Code versions of the scene modules of a project: the studio's memo cache (SceneCtx.memo, app/vite.config.ts) and the
 // signature of a rendered segment (segmentSignatures: the render route and the CLI). The version of a scene is a hash
 // of: the scene file and the project files it imports (transitively), every source file of the workspace packages, the
-// lockfile, the project inputs (`inputsHash`, see inputsHash) and the asset files (name and content). A change to any
-// of them gives a new version, so a memo or a segment from older code or data is never taken as current.
+// lockfile, the project inputs (`inputsHash`, see inputsHash), the files that the engine reads for every scene
+// (ENGINE_FILES) and the assets that the scene's code names: each string literal of those files that is an asset id of
+// video/library.json, with the content of its files. A change to any of them gives a new version, so a memo or a segment
+// from older code or data is never taken as current. A new or changed asset that no scene names changes no version.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { emptyLibrary, ENGINE_FILES, LIBRARY_FILE, validateLibrary, type Library } from './library.ts';
 import { REPO } from './projects.ts';
-import type { ResolvedClip, ResolvedTransition, ResolvedVideo } from './types.ts';
+import { codeTokens, SyntaxKind } from './tokens.ts';
+import type { ResolvedClip, ResolvedTransition, ResolvedVideo, SceneVersion } from './types.ts';
 
 /** `from '...'`, `import '...'`, `import('...')`. */
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([^'"]+)['"]/g;
@@ -21,10 +25,21 @@ function files(dir: string): string[] {
     .sort();
 }
 
-/** Per file: its hash and, once asked for, the project files it imports, while its size and time stay the same. */
-const known = new Map<string, { size: number; mtime: number; hash: string; deps?: string[] }>();
+/** One string of the code of a file: its value and line. */
+export interface CodeString { text: string; line: number; start: number; end: number }
 
-function fileInfo(f: string): { hash: string; deps?: string[] } {
+/**
+ * Per file, while its size and time stay the same: its hash and, once asked for, the project files it imports and the
+ * string literals of its code.
+ */
+const known = new Map<string, { size: number; mtime: number; hash: string; deps?: string[]; strings?: CodeString[] }>();
+
+/** SHA-256 of a file, kept while its size and time stay the same. */
+export function fileHash(f: string): string {
+  return fileInfo(f).hash;
+}
+
+function fileInfo(f: string): { hash: string; deps?: string[]; strings?: CodeString[] } {
   const s = statSync(f), k = known.get(f);
   if (k && k.size === s.size && k.mtime === s.mtimeMs) return k;
   const info = { size: s.size, mtime: s.mtimeMs, hash: createHash('sha256').update(readFileSync(f)).digest('hex') };
@@ -48,6 +63,15 @@ function depsOf(f: string): string[] {
   }
   info.deps = deps;
   return deps;
+}
+
+/** The string literals of the code of a TypeScript file (not those in comments). */
+export function codeStrings(f: string): CodeString[] {
+  const info = fileInfo(f);
+  info.strings ??= codeTokens(readFileSync(f, 'utf8'))
+    .filter((t) => t.kind === SyntaxKind.StringLiteral || t.kind === SyntaxKind.NoSubstitutionTemplateLiteral)
+    .map(({ text, line, start, end }) => ({ text, line, start, end }));
+  return info.strings;
 }
 
 /** One hash over every file under packages/<pkg>/src and the lockfile. */
@@ -74,7 +98,7 @@ function resolveImport(from: string, spec: string): string | null {
 }
 
 /** The scene file and every project file it imports, directly or through others. */
-function closure(file: string): string[] {
+export function closure(file: string): string[] {
   const seen = new Set<string>([file]);
   const stack = [file];
   while (stack.length) {
@@ -90,27 +114,75 @@ export function inputsHash(inputs: unknown): string {
   return createHash('sha256').update(JSON.stringify(inputs)).digest('hex');
 }
 
+/** The library of project folder `dir`, or an empty one when it has no video/library.json. Throws for a broken file. */
+export function readLibrary(dir: string): Library {
+  const file = path.join(dir, LIBRARY_FILE);
+  if (!existsSync(file)) return emptyLibrary();
+  const { library, problems } = validateLibrary(JSON.parse(readFileSync(file, 'utf8')));
+  if (!library) throw new Error(`${LIBRARY_FILE}: ${problems.map((p) => `${p.at || '$'}: ${p.message}`).join('; ')}`);
+  return library;
+}
+
+/** The files of a set, relative to its folder with `/`, sorted. */
+export function setFiles(dir: string, folder: string): string[] {
+  const root = path.join(dir, 'video/assets', folder);
+  return files(root).map((f) => path.relative(root, f).replaceAll('\\', '/'));
+}
+
+/** The SHA-256 of the content of an asset path under video/assets/ (see Asset.sha256): a file, or the files of a set. */
+export function assetHash(dir: string, file: string, set: boolean): string {
+  const abs = path.join(dir, 'video/assets', file);
+  if (!set) return fileInfo(abs).hash;
+  const h = createHash('sha256');
+  for (const rel of setFiles(dir, file)) h.update(`${rel} ${fileInfo(path.join(abs, rel)).hash}\n`);
+  return h.digest('hex');
+}
+
+/** Asset ids that the strings of `files` name. */
+export function namedIds(files: string[], ids: ReadonlySet<string>): string[] {
+  const out = new Set<string>();
+  for (const f of files) {
+    if (!/\.[cm]?[jt]s$/.test(f)) continue;
+    for (const s of codeStrings(f)) if (ids.has(s.text)) out.add(s.text);
+  }
+  return [...out].sort();
+}
+
 /**
  * Scene name (file of video/scenes/ without `.ts`) -> version, for the scene files of project folder `dir` (`only`: these). A scene
- * with an import that names no file (it is being written) gets no version: its module fails to load anyway, and nothing is memoized.
+ * with an import that names no file (it is being written), or that names an asset whose file is missing, gets no version: its
+ * module fails to load anyway, and nothing is memoized.
  */
-export function sceneVersions(dir: string, inputs: string, only?: string[]): Record<string, string> {
+export function sceneVersions(dir: string, inputs: string, only?: string[]): Record<string, SceneVersion> {
   const base = createHash('sha256').update(workspaceHash()).update(inputs);
-  // (the content hash of each asset, kept while its size and time stay the same)
-  for (const f of files(path.join(dir, 'video/assets'))) base.update(`${path.relative(dir, f)}:${fileInfo(f).hash}\n`);
+  const assetsDir = path.join(dir, 'video/assets');
+  for (const name of ENGINE_FILES) {
+    const p = path.join(assetsDir, name);
+    if (!existsSync(p)) continue;
+    for (const f of statSync(p).isDirectory() ? files(p) : [p]) base.update(`${path.relative(dir, f)}:${fileInfo(f).hash}\n`);
+  }
+  const library = readLibrary(dir);
+  const byId = new Map(library.assets.map((a) => [a.id, a]));
+  const ids = new Set(byId.keys());
   const scenesDir = path.join(dir, 'video/scenes');
   const names = only ?? readdirSync(scenesDir).filter((n) => n.endsWith('.ts')).map((n) => n.slice(0, -3));
-  const out: Record<string, string> = {};
+  const out: Record<string, SceneVersion> = {};
   for (const name of names) {
-    let deps: string[];
+    const h = base.copy();
+    let assets: string[];
     try {
-      deps = closure(path.join(scenesDir, `${name}.ts`));
+      const deps = closure(path.join(scenesDir, `${name}.ts`));
+      for (const f of deps) h.update(path.relative(dir, f)).update(fileInfo(f).hash);
+      assets = namedIds(deps, ids);
+      for (const id of assets) {
+        const a = byId.get(id)!;
+        if (!existsSync(path.join(assetsDir, a.file))) throw new Error(`asset ${id}: no file ${a.file}`);
+        h.update(`${id} ${a.kind} ${a.file} ${assetHash(dir, a.file, a.kind === 'set')}\n`);
+      }
     } catch {
       continue;
     }
-    const h = base.copy();
-    for (const f of deps) h.update(path.relative(dir, f)).update(fileInfo(f).hash);
-    out[name] = h.digest('hex').slice(0, 32);
+    out[name] = { v: h.digest('hex').slice(0, 32), assets };
   }
   return out;
 }
@@ -141,7 +213,7 @@ const transitionKey = (t: ResolvedTransition) => ({ id: t.id, scene: t.scene, at
 export function segmentSignatures(dir: string, video: ResolvedVideo, song: SongData, segments: SegmentRef[]): (string | null)[] {
   const inputs = inputsHash({ fps: video.fps, size: video.size, overlay: video.overlay ?? null, post: video.post ?? null, timing: song.timing, lyrics: song.lyrics ?? null, lyricMap: song.lyricMap?.doc ?? null });
   const versions = existsSync(path.join(dir, 'video/scenes')) ? sceneVersions(dir, inputs) : {};
-  const version = (scene: string | undefined): string | null => (scene === undefined ? 'card' : versions[scene] ?? null);
+  const version = (scene: string | undefined): string | null => (scene === undefined ? 'card' : versions[scene]?.v ?? null);
   const margin = Math.max(0, ...video.clips.map((c) => c.xfade ?? 0));
   return segments.map((s) => {
     const t0 = s.f0 / video.fps, t1 = s.f1 / video.fps;

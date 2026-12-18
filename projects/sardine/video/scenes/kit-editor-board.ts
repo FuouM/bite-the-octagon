@@ -24,7 +24,7 @@ export default class KitEditorBoard extends Scene {
 
   override async init() {
     enableShadows(this.ctx.renderer);
-    const fonts = await loadFonts(this.ctx.assets);
+    const fonts = await loadFonts(this.ctx.asset);
     this.ed = new Editor(fonts);
     const A = this.ed.atlas;
     this.scene.add(this.ed.root, this.sun, this.sun.target, this.amb);
