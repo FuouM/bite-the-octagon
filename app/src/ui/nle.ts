@@ -12,6 +12,7 @@ import { StudioAudioEngine } from './audio';
 import { Volume } from './volume';
 import { NotesEditor } from './notes';
 import { ChatPanel } from './chat';
+import { LibraryPane } from './library';
 import { updateSceneTimestamp } from '../project';
 import { RenderDialog } from './render-dialog';
 import { Metronome } from './metronome';
@@ -28,6 +29,7 @@ export class NleStudio {
   private badges: AgentChangeDetector;
   private notesEditor: NotesEditor;
   private chat: ChatPanel;
+  private library: LibraryPane;
   private t = 0;
   private renderDialog: RenderDialog;
   private metronome: Metronome;
@@ -133,6 +135,7 @@ export class NleStudio {
         onClipSelect: (clip, engageLoop) => {
           if (engageLoop) this.loop.loopClip(clip);
           else this.seek(clip.start);
+          this.selectClip(clip);
         },
         onClipDoubleClick: (clip) => {
           this.loop.loopClip(clip);
@@ -169,6 +172,16 @@ export class NleStudio {
       },
     });
     this.chat = new ChatPanel(project.id);
+    this.library = new LibraryPane(project.id, {
+      entries: this.timelineEntries,
+      selectClip: (clip) => {
+        this.seek(clip.start);
+        this.selectClip(clip);
+      },
+      markClips: (clips) => this.timeline.updateData({ assetClips: clips }),
+      // the map object of the engine: a scene that asks for a new id finds it without a new page
+      addAssets: (map) => Object.assign(this.engine.assets.map, map),
+    });
     this.renderDialog = new RenderDialog({
       projectId: project.id,
       getLoopRange: () => this.loop.range,
@@ -217,6 +230,12 @@ export class NleStudio {
 
   private toggleLoop() {
     this.loop.toggle(this.t, this.timelineEntries);
+  }
+
+  /** The selected clip: an outline on the timeline, and the 'Used by clip' filter of the Library pane. */
+  private selectClip(clip: TimelineEntry) {
+    this.timeline.updateData({ selectedClip: clip.id });
+    this.library.setClip(clip.id);
   }
 
   private toggleFollow() {
@@ -319,6 +338,11 @@ export class NleStudio {
         this.renderDialog.toggle();
         return;
       }
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === 'f') {
+        ev.preventDefault();
+        this.library.focusSearch();
+        return;
+      }
       if (document.fullscreenElement) {
         if (ev.key === 'PageUp') {
           ev.preventDefault();
@@ -415,6 +439,12 @@ export class NleStudio {
       } else if ((ev.key === 'c' || ev.key === 'C') && !ev.ctrlKey && !ev.metaKey) {
         ev.preventDefault();
         this.chat.toggle();
+      } else if ((ev.key === 'a' || ev.key === 'A') && !ev.ctrlKey && !ev.metaKey) {
+        ev.preventDefault();
+        this.library.toggle();
+      } else if (ev.key === 'F2' && this.library.isOpen) {
+        ev.preventDefault();
+        this.library.renameSelected();
       }
     });
 
@@ -427,6 +457,7 @@ export class NleStudio {
     document.getElementById('menu-notes')?.addEventListener('click', () => this.notesEditor.toggle());
     document.getElementById('menu-graph')?.addEventListener('click', () => this.perfGraph.toggle());
     document.getElementById('menu-chat')?.addEventListener('click', () => this.chat.toggle());
+    document.getElementById('menu-library')?.addEventListener('click', () => this.library.toggle());
     document.getElementById('menu-fullscreen')?.addEventListener('click', () => {
       this.toggleFullscreen();
     });

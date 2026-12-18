@@ -29,8 +29,12 @@ export function loadLibrary(ref: ProjectRef): Library {
   }
 }
 
+/** Writes library.json. A file with CRLF line ends (a Windows checkout) keeps them, so an unchanged library stays unchanged. */
 export function saveLibrary(ref: ProjectRef, lib: Library): void {
-  writeFileSync(path.join(ref.dir, LIBRARY_FILE), formatLibrary(lib));
+  const file = path.join(ref.dir, LIBRARY_FILE);
+  const text = formatLibrary(lib);
+  const crlf = existsSync(file) && readFileSync(file, 'utf8').includes('\r\n');
+  writeFileSync(file, crlf ? text.replaceAll('\n', '\r\n') : text);
 }
 
 function assetOf(lib: Library, id: string): Asset {
@@ -70,13 +74,13 @@ export function probeMedia(file: string): MediaInfo | undefined {
 
 const MEDIA_KINDS: Record<string, true> = { footage: true, audio: true, image: true };
 
-/** A new library entry for the file or set at `file` (path under video/assets/). */
-function entry(ref: ProjectRef, id: string, file: string, set: boolean, extra: Partial<Asset> = {}): Asset {
+/** A new library entry for the file or set at `file` (path under video/assets/). `sha`: its SHA-256 when the caller knows it. */
+function entry(ref: ProjectRef, id: string, file: string, set: boolean, extra: Partial<Asset> = {}, sha?: string): Asset {
   const abs = path.join(ref.dir, ASSETS_DIR, file);
   const kind = set ? 'set' : kindOf(file);
   const size = set ? setFiles(ref.dir, file).reduce((n, f) => n + statSync(path.join(abs, f)).size, 0) : statSync(abs).size;
   const media = Object.hasOwn(MEDIA_KINDS, kind) ? probeMedia(abs) : undefined;
-  return { id, kind, file, sha256: assetHash(ref.dir, file, set), size, ...(media ? { media } : {}), added: new Date().toISOString().slice(0, 10), ...extra };
+  return { id, kind, file, sha256: sha ?? assetHash(ref.dir, file, set), size, ...(media ? { media } : {}), added: new Date().toISOString().slice(0, 10), ...extra };
 }
 
 /** Paths under video/assets/ that the registry does not cover: no asset, not inside a set, not an engine file or code. */
@@ -134,6 +138,45 @@ function binId(lib: Library, binPath: string): string {
 export interface AddOptions { id?: string; bin?: string; tags?: string[]; private?: boolean; use?: AssetRightsUse }
 export interface AddResult { added: Asset[]; duplicates: { path: string; id: string }[] }
 
+/** Gives asset `a` the tags, bin and rights of an add. */
+function markAsset(lib: Library, a: Asset, o: AddOptions): void {
+  if (o.tags?.length) a.tags = [...new Set([...(a.tags ?? []), ...o.tags])];
+  if (o.bin) a.bin = binId(lib, o.bin);
+  if (o.private || o.use) a.rights = { ...(a.rights ?? { use: 'unknown' }), ...(o.use ? { use: o.use } : {}), ...(o.private ? { private: true } : {}) };
+}
+
+/**
+ * Registers the file `tmp` (written and hashed by the caller: SHA-256 `sha`) that had the name `name`: moves it into
+ * video/assets/ as `<id>.<ext>`. A file with the SHA-256 of an asset is not kept: that asset gets the tags and bin.
+ */
+export function importFile(ref: ProjectRef, tmp: string, name: string, sha: string, o: AddOptions = {}): { asset: Asset; duplicate: boolean } {
+  const lib = loadLibrary(ref);
+  const dup = lib.assets.find((a) => a.sha256 === sha && a.kind !== 'set');
+  if (dup) {
+    markAsset(lib, dup, o);
+    saveLibrary(ref, lib);
+    rmSync(tmp, { force: true });
+    return { asset: dup, duplicate: true };
+  }
+  const base = path.basename(name);
+  const ext = path.extname(base).toLowerCase().replace(/[^.a-z0-9]/g, '');
+  const taken = new Set(lib.assets.map((a) => a.id));
+  let id = freeId(idFromName(base), taken);
+  // a file of the folder that is no asset keeps its name: the id moves on to the next free one
+  while (existsSync(path.join(ref.dir, ASSETS_DIR, `${id}${ext}`))) {
+    taken.add(id);
+    id = freeId(idFromName(base), taken);
+  }
+  const file = `${id}${ext}`;
+  mkdirSync(path.join(ref.dir, ASSETS_DIR), { recursive: true });
+  renameSync(tmp, path.join(ref.dir, ASSETS_DIR, file));
+  const a = entry(ref, id, file, false, { original: base }, sha);
+  markAsset(lib, a, o);
+  lib.assets.push(a);
+  saveLibrary(ref, lib);
+  return { asset: a, duplicate: false };
+}
+
 /**
  * Copies files (or folders, as sets) into video/assets/ as `<id>.<ext>` and registers them. A file with the SHA-256 of an
  * asset is not copied again: that asset gets the tags and bin.
@@ -144,11 +187,6 @@ export function addAssets(ref: ProjectRef, paths: string[], o: AddOptions): AddR
   const lib = loadLibrary(ref);
   const taken = new Set(lib.assets.map((a) => a.id));
   const r: AddResult = { added: [], duplicates: [] };
-  const mark = (a: Asset) => {
-    if (o.tags?.length) a.tags = [...new Set([...(a.tags ?? []), ...o.tags])];
-    if (o.bin) a.bin = binId(lib, o.bin);
-    if (o.private || o.use) a.rights = { ...(a.rights ?? { use: 'unknown' }), ...(o.use ? { use: o.use } : {}), ...(o.private ? { private: true } : {}) };
-  };
   mkdirSync(path.join(ref.dir, ASSETS_DIR), { recursive: true });
   for (const src of paths.map((p) => path.resolve(p))) {
     if (!existsSync(src)) throw new CliError({ rule: 'library', message: `${src}: no such file or folder` });
@@ -158,7 +196,7 @@ export function addAssets(ref: ProjectRef, paths: string[], o: AddOptions): AddR
       const sha = fileHash(src);
       const dup = lib.assets.find((a) => a.sha256 === sha && a.kind !== 'set');
       if (dup) {
-        mark(dup);
+        markAsset(lib, dup, o);
         r.duplicates.push({ path: src, id: dup.id });
         continue;
       }
@@ -172,7 +210,7 @@ export function addAssets(ref: ProjectRef, paths: string[], o: AddOptions): AddR
     cpSync(src, dest, { recursive: set });
     taken.add(id);
     const a = entry(ref, id, file, set, { original: name });
-    mark(a);
+    markAsset(lib, a, o);
     lib.assets.push(a);
     r.added.push(a);
   }

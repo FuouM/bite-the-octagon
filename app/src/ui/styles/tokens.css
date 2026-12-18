@@ -27,6 +27,7 @@
     --tl-render-fill: rgba(6, 182, 212, 0.3);
     --tl-done: #047857;
     --tl-done-edge: #10b981;
+    --tl-asset-use: #db2777;
     --tl-dirty: #92400e;
     --tl-dirty-edge: #f59e0b;
     /* timeline: Over transitions lane */
@@ -94,6 +95,7 @@
     --tl-render-fill: rgba(0, 229, 255, 0.25);
     --tl-done: #064e3b;
     --tl-done-edge: #10b981;
+    --tl-asset-use: #f472b6;
     --tl-dirty: #5a3810;
     --tl-dirty-edge: #f59e0b;
     --tl-over: #3b2a52;
@@ -152,6 +154,7 @@
     --tl-render-fill: rgba(0, 255, 255, 0.3);
     --tl-done: #004d2a;
     --tl-done-edge: #22dd88;
+    --tl-asset-use: #ff00ff;
     --tl-dirty: #4d3000;
     --tl-dirty-edge: #ffaa00;
     --tl-over: #2a1050;

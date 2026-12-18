@@ -8,6 +8,7 @@ import { notesApi } from './scripts/api-notes';
 import { perfApi } from './scripts/api-perf';
 import { chatApi } from './scripts/api-chat';
 import { renderApi } from './scripts/api-render';
+import { assetsApi, libraryChange, rememberLibrary } from './scripts/api-assets';
 import { projectInputs } from './scripts/inputs';
 import { inputsHash, sceneVersions } from './scripts/versions';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
@@ -65,6 +66,7 @@ function projects(): Plugin {
     name: 'pve-projects',
     configureServer(server) {
       const renderRoute = renderApi(server);
+      const assetsRoute = assetsApi();
       server.watcher.add(PROJECTS);
       // git status per project at most once per burst of writes (an agent writes several files in a row)
       const statusTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -78,6 +80,14 @@ function projects(): Plugin {
       server.watcher.on('change', (f) => {
         const rel = normalizePath(path.relative(PROJECTS, f));
         if (rel.startsWith('..') || rel.includes('/out/') || rel.includes('/bench/')) return;
+        // the library: new page only when an asset that scenes know changed (scripts/api-assets.ts libraryChange)
+        const lib = /^([^/]+)\/video\/library\.json$/.exec(rel);
+        if (lib) {
+          const ch = libraryChange(lib[1]!, path.join(PROJECTS, lib[1]!));
+          if (ch) server.ws.send(ch.reload ? { type: 'full-reload' } : { type: 'custom', event: 'pve:library', data: { projectId: lib[1], rev: ch.rev, added: ch.added } });
+          sendStatus(lib[1]!);
+          return;
+        }
         if (/\.(json|ya?ml)$/.test(rel) && !rel.includes('/lyricsync/')) server.ws.send({ type: 'full-reload' });
         sendStatus(rel.split('/')[0]!);
       });
@@ -107,6 +117,7 @@ function projects(): Plugin {
         if (await chatApi(req, res, url)) return;
         if (await perfApi(req, res, url)) return;
         if (await renderRoute(req, res, url)) return;
+        if (await assetsRoute(req, res, url)) return;
         const m = /^\/api\/project(?:\/([^/?#]*))?(?:[?#].*)?$/.exec(url);
         if (!m) return next();
         try {
@@ -121,6 +132,7 @@ function projects(): Plugin {
           const { library: _library, ...versioned } = body;
           const ih = inputsHash(versioned);
           inputHashes.set(id, ih);
+          rememberLibrary(id, body.library);
           json(res, { ...body, versions: sceneVersions(dir, ih) });
         } catch (e) {
           res.statusCode = 404;
