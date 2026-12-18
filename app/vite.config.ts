@@ -8,9 +8,9 @@ import { notesApi } from './scripts/api-notes';
 import { perfApi } from './scripts/api-perf';
 import { chatApi } from './scripts/api-chat';
 import { renderApi } from './scripts/api-render';
-import { assetJobsApi, linkedUrl } from './scripts/api-assetjobs';
+import { assetJobsApi } from './scripts/api-assetjobs';
 import { assetCacheApi } from './scripts/api-assetcache';
-import { assetsApi, libraryChange, rememberLibrary } from './scripts/api-assets';
+import { assetsApi, libraryChange, pageUrls, rememberLibrary } from './scripts/api-assets';
 import { projectInputs } from './scripts/inputs';
 import { inputsHash, sceneVersions } from './scripts/versions';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
@@ -68,8 +68,14 @@ function projects(): Plugin {
     name: 'pve-projects',
     configureServer(server) {
       const renderRoute = renderApi(server);
-      const assetJobsRoute = assetJobsApi(server);
-      const assetsRoute = assetsApi();
+      /** Tells the pages of `id` what a change of its library (or of an asset's cache) means: scripts/api-assets.ts libraryChange. */
+      const announceLibrary = (id: string) => {
+        const ch = libraryChange(id, path.join(PROJECTS, id));
+        if (ch) server.ws.send(ch.reload ? { type: 'full-reload' } : { type: 'custom', event: 'pve:library', data: { projectId: id, rev: ch.rev, added: ch.added } });
+      };
+      // a job can make an intra pack (a new `intra` of a footage asset) without a change to library.json
+      const assetJobsRoute = assetJobsApi(server, { onEnd: (id) => announceLibrary(id) });
+      const assetsRoute = assetsApi({ onImported: (id, asset) => void assetJobsRoute.start(id, 'cache', { ids: [asset] }) });
       server.watcher.add(PROJECTS);
       // git status per project at most once per burst of writes (an agent writes several files in a row)
       const statusTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -86,8 +92,7 @@ function projects(): Plugin {
         // the library: new page only when an asset that scenes know changed (scripts/api-assets.ts libraryChange)
         const lib = /^([^/]+)\/video\/library\.json$/.exec(rel);
         if (lib) {
-          const ch = libraryChange(lib[1]!, path.join(PROJECTS, lib[1]!));
-          if (ch) server.ws.send(ch.reload ? { type: 'full-reload' } : { type: 'custom', event: 'pve:library', data: { projectId: lib[1], rev: ch.rev, added: ch.added } });
+          announceLibrary(lib[1]!);
           sendStatus(lib[1]!);
           return;
         }
@@ -132,8 +137,7 @@ function projects(): Plugin {
           const body = await projectInputs(id, dir, {
             mix: (song) => `/projects/${id}/${normalizePath(path.relative(dir, song.prompt.mixPath)).split('/').map(encodeURIComponent).join('/')}`,
             font: (rel) => `/projects/${id}/video/assets/fonts/${rel}`,
-            linked: (asset) => linkedUrl(id, asset),
-            cache: (sha, file) => `/api/project/${encodeURIComponent(id)}/assets/cache/${sha}/${file}`,
+            ...pageUrls(id),
           });
           // (without the library: a scene's version hashes the assets that its code names, see sceneVersions)
           const { library: _library, ...versioned } = body;

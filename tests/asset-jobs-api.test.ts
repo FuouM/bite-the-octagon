@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { writeLinks } from '../packages/core/src/links';
 import { assetJobsApi, linkedUrl } from '../app/scripts/api-assetjobs';
+import { renderGate } from '../app/scripts/api-render';
 
 const root = mkdtempSync(path.join(tmpdir(), 'pve-asset-jobs-'));
 const dir = path.join(root, 'song');
@@ -56,5 +57,38 @@ describe('linked asset route', () => {
     expect(r.status).toBe(404);
     expect(await r.json()).toMatchObject({ error: expect.stringContaining('pve assets relink') });
     writeLinks(dir, { take: file });
+  });
+});
+
+describe('asset jobs', () => {
+  /** A CLI that prints its arguments as one PROGRESS line and exits. */
+  const CLI = ['bun', '-e', 'console.log("PROGRESS: " + JSON.stringify({ status: "running", argv: process.argv.slice(process.argv.indexOf("assets")) }))'];
+
+  test('a job waits while a render runs and starts when it ends; each event goes to the page, the last is done', async () => {
+    const events: Record<string, unknown>[] = [];
+    const ended: string[] = [];
+    const { promise: finished, resolve } = Promise.withResolvers<void>();
+    const ws = { send: (m: { data: Record<string, unknown> }) => { events.push(m.data); if (m.data.status === 'done' || m.data.status === 'error') resolve(); } };
+    const jobs = assetJobsApi({ ws } as never, { dirOf: () => dir, cli: CLI, onEnd: (project, kind) => ended.push(`${project}:${kind}`) });
+    renderGate.begin();
+    try {
+      // (start sends queued and waiting before it awaits the render)
+      expect(jobs.start('song', 'relink', { search: ['a', 'b'] })).toBeUndefined();
+      expect(events.map((e) => e.status)).toEqual(['queued', 'waiting']);
+      expect(ended).toEqual([]);
+    } finally {
+      renderGate.end();
+    }
+    await finished;
+    expect(events.map((e) => e.status)).toEqual(['queued', 'waiting', 'running', 'running', 'done']);
+    expect(events[3]!.argv).toEqual(['assets', 'relink', '-p', 'song', '--progress-json', '--search', 'a,b']);
+    expect(ended).toEqual(['song:relink']);
+  });
+
+  test('a job with no data it needs is refused before it is queued', () => {
+    const jobs = assetJobsApi({ ws: { send() {} } } as never, { dirOf: () => dir, cli: CLI });
+    expect(jobs.start('song', 'relink', { search: [] })).toContain('relink needs');
+    expect(jobs.start('song', 'intra', {})).toContain('intra needs');
+    expect(jobs.start('song', 'rebake', {})).toContain('rebake needs');
   });
 });

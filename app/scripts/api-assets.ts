@@ -6,7 +6,8 @@
 //   POST  smart                  `{ rev, name, query }`: saves a search
 //   DELETE smart/<smart>?rev=    removes a saved search
 //   POST  bins                   `{ rev, path }`: makes an empty bin
-//   POST  import?name=&rev=[&bin=][&tags=a,b]   the body is the file: see importUpload
+//   POST  import?name=&rev=[&bin=][&tags=a,b]   the body is the file: see importUpload. A new asset gets its cache job
+//                                (probe and poster: AssetsApiDeps.onImported).
 // `rev` is the SHA-256 of the library.json text that the client read. A write is refused with 409 when the file
 // changed since (an agent can edit it at any time). Every write answers the new state. The cache files of
 // `assets/cache/...` belong to api-assetcache.ts.
@@ -16,13 +17,25 @@ import { once } from 'node:events';
 import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { LIBRARY_FILE, searchAssets, emptyLibrary, type Library } from '@pve/core/library';
+import { assetPath, readLinks } from '@pve/core/links';
 import type { AssetMap } from '@pve/engine/assets';
 import { projectDir } from '@pve/core/projects';
-import { ASSETS_DIR } from '../../packages/cli/src/assets';
-import { assetUsage, importFile, loadLibrary, removeAsset, saveLibrary, setAsset, tagAsset, unregistered, type AssetUsage, type SetFields } from '../../packages/cli/src/library';
+import { assetCacheDir, cacheItems, readRecipe, RECIPES } from '../../packages/cli/src/assetcache';
+import { intraCurrent } from '../../packages/cli/src/intra';
+import { assetUsage, importFile, loadLibrary, removeAsset, saveLibrary, setAsset, staleSources, tagAsset, unregistered, type AssetUsage, type SetFields } from '../../packages/cli/src/library';
 import type { ProjectRef } from '../../packages/cli/src/project';
 import { errorText, json, readBody, routeProject, type ApiHandler } from './api';
-import { pageLibrary } from './inputs';
+import { linkedUrl } from './api-assetjobs';
+import { pageLibrary, type InputUrls } from './inputs';
+
+/** The URL of `file` of the cache folder of the asset with SHA-256 `sha` (api-assetcache.ts). */
+export const cacheUrl = (id: string, sha: string, file: string) => `/api/project/${encodeURIComponent(id)}/assets/cache/${sha}/${file}`;
+
+/** The URLs of pageLibrary for project `id` on this server: linked files and cache files. */
+export const pageUrls = (id: string): Pick<InputUrls, 'linked' | 'cache'> => ({
+  linked: (asset) => linkedUrl(id, asset),
+  cache: (sha, file) => cacheUrl(id, sha, file),
+});
 
 const ASSETS_ROUTE = /^\/api\/project(?:\/([^/?#]*))?\/assets(?:\/([^?#]*))?(?:\?([^#]*))?(?:#.*)?$/;
 /** A release asset of GitHub is at most 2 GiB. */
@@ -36,8 +49,16 @@ export interface LibraryState {
   usage: Record<string, AssetUsage>;
   /** Paths under video/assets/ with no asset. */
   unregistered: string[];
-  /** Ids whose file or folder is not there. */
+  /** Ids whose file or folder is not there (a linked asset: no path on this machine, or no file at it). */
   missing: string[];
+  /** Linked asset id -> its path on this machine (out/cache/links.json, never in git). */
+  links: Record<string, string>;
+  /** Derived asset id -> its sources that changed since it was made (the rule asset-stale of pve check). */
+  stale: Record<string, string[]>;
+  /** Asset id -> the URLs of its current poster.webp and strip.webp (the recipe version in the query). */
+  previews: Record<string, { poster?: string; strip?: string }>;
+  /** Footage ids with a current intra pack. */
+  intra: string[];
 }
 
 /** SHA-256 of the text of library.json (of '' when there is none). */
@@ -49,12 +70,34 @@ export function libraryRev(dir: string): string {
 function libraryState(ref: ProjectRef): LibraryState {
   const rev = libraryRev(ref.dir);
   const library = loadLibrary(ref);
+  const links = readLinks(ref.dir);
+  const missing: string[] = [], linked: Record<string, string> = {}, previews: LibraryState['previews'] = {}, intra: string[] = [];
+  for (const a of library.assets) {
+    const p = assetPath(ref.dir, a, links);
+    if (!p || !existsSync(p)) missing.push(a.id);
+    else if (a.linked) linked[a.id] = p;
+    const items = cacheItems(a);
+    if (items.includes('poster.webp') || items.includes('strip.webp')) {
+      const dir = assetCacheDir(ref, a.sha256);
+      const recipe = readRecipe(dir);
+      const v: { poster?: string; strip?: string } = {};
+      for (const [key, file] of [['poster', 'poster.webp'], ['strip', 'strip.webp']] as const) {
+        if (recipe[file] === RECIPES[file] && existsSync(path.join(dir, file))) v[key] = `${cacheUrl(ref.id, a.sha256, file)}?v=${RECIPES[file]}`;
+      }
+      if (v.poster || v.strip) previews[a.id] = v;
+    }
+    if (a.kind === 'footage' && intraCurrent(ref.dir, a.sha256)) intra.push(a.id);
+  }
   return {
     rev,
     library,
     usage: Object.fromEntries(assetUsage(ref, library).byId),
     unregistered: unregistered(ref, library),
-    missing: library.assets.filter((a) => !existsSync(path.join(ref.dir, ASSETS_DIR, a.file))).map((a) => a.id),
+    missing,
+    links: linked,
+    stale: staleSources(ref, library),
+    previews,
+    intra,
   };
 }
 
@@ -77,12 +120,14 @@ export function guardedWrite(ref: ProjectRef, rev: unknown, write: () => Record<
   }
 }
 
+interface Imported { id: string; duplicate: boolean }
+
 /**
  * The body of `req` into a file of out/cache/import/, hashed while it is written, then registered (importFile): moved to
  * video/assets/<id>.<ext>. A file with the SHA-256 of an asset is not kept: that asset gets the tags and bin, and the
  * answer has `duplicate: true`.
  */
-async function importUpload(ref: ProjectRef, req: IncomingMessage, q: URLSearchParams): Promise<Reply> {
+async function importUpload(ref: ProjectRef, req: IncomingMessage, q: URLSearchParams): Promise<Reply & { imported?: Imported }> {
   const name = q.get('name') ?? '';
   if (!name) return { status: 400, body: { error: 'import needs ?name=<file name>' } };
   // (a refusal before the body: the client does not send a large file in vain)
@@ -118,12 +163,14 @@ async function importUpload(ref: ProjectRef, req: IncomingMessage, q: URLSearchP
   const sha = hash.digest('hex');
   const tags = (q.get('tags') ?? '').split(',').map((t) => t.trim()).filter(Boolean);
   const bin = q.get('bin') ?? '';
+  let imported: Imported | undefined;
   const reply = guardedWrite(ref, q.get('rev'), () => {
     const r = importFile(ref, tmp, name, sha, { ...(bin ? { bin } : {}), ...(tags.length ? { tags } : {}) });
-    return { imported: { id: r.asset.id, duplicate: r.duplicate } };
+    imported = { id: r.asset.id, duplicate: r.duplicate };
+    return { imported };
   });
   rmSync(tmp, { force: true });
-  return reply;
+  return { ...reply, ...(imported ? { imported } : {}) };
 }
 
 async function jsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -137,7 +184,12 @@ const SET_KEYS: Record<string, true> = { name: true, notes: true, bin: true, rat
 export interface AssetsApiDeps {
   /** The folder of project `id` (default projectDir). */
   dirOf?: (id: string) => string;
+  /** After an import made a new asset: start its cache job (probe and poster), as `pve assets add` does. */
+  onImported?: (project: string, asset: string) => void;
 }
+
+/** Sub-routes of assets/ that other handlers answer (api-assetcache.ts, api-assetjobs.ts). */
+const OTHER_ROUTES: Record<string, true> = { cache: true, jobs: true, linked: true };
 
 /** The route handler of the Library pane. */
 export function assetsApi(deps: AssetsApiDeps = {}): ApiHandler {
@@ -146,7 +198,7 @@ export function assetsApi(deps: AssetsApiDeps = {}): ApiHandler {
     const m = ASSETS_ROUTE.exec(url);
     if (!m) return false;
     const sub = m[2] ?? '';
-    if (sub === 'cache' || sub.startsWith('cache/')) return false;
+    if (Object.hasOwn(OTHER_ROUTES, sub.split('/')[0]!)) return false;
     const id = routeProject(m[1]);
     if (!id) {
       json(res, { error: 'no project id' }, 400);
@@ -162,7 +214,9 @@ export function assetsApi(deps: AssetsApiDeps = {}): ApiHandler {
         return true;
       }
       if (req.method === 'POST' && parts[0] === 'import' && parts.length === 1) {
-        send(await importUpload(ref, req, q));
+        const r = await importUpload(ref, req, q);
+        send(r);
+        if (r.imported && !r.imported.duplicate) deps.onImported?.(id, r.imported.id);
         return true;
       }
       if (parts[0] === 'item' && parts[1] && (parts.length === 2 || parts.length === 3)) {
@@ -244,7 +298,8 @@ export function rememberLibrary(id: string, map: AssetMap): void {
 export function libraryChange(id: string, dir: string): { reload: boolean; added: AssetMap; rev: string } | undefined {
   let map: AssetMap;
   try {
-    map = pageLibrary(dir);
+    // the same URLs as the inputs of the page: a linked asset gets its `url`, footage with a pack its `intra`
+    map = pageLibrary(dir, pageUrls(id));
   } catch {
     return undefined;
   }

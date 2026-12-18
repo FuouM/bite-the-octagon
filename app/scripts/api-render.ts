@@ -23,6 +23,29 @@ interface ActiveRenderJob {
   status: Record<string, unknown>;
 }
 
+/**
+ * The render that runs now, from any renderApi of this server. The asset jobs (api-assetjobs.ts) wait for its end:
+ * both need the GPU and the disk.
+ */
+export const renderGate = {
+  ended: null as PromiseWithResolvers<void> | null,
+  busy(): boolean {
+    return this.ended !== null;
+  },
+  /** Resolves when no render runs. */
+  idle(): Promise<void> {
+    return this.ended?.promise ?? Promise.resolve();
+  },
+  begin(): void {
+    this.ended ??= Promise.withResolvers<void>();
+  },
+  end(): void {
+    const e = this.ended;
+    this.ended = null;
+    e?.resolve();
+  },
+};
+
 /** The song and the edit of the project in `dir`, resolved on its song. */
 async function resolvedProject(dir: string): Promise<{ song: Song; resolved: ResolvedVideo }> {
   const song = await loadSong(dir);
@@ -146,6 +169,7 @@ export function renderApi(server: Pick<ViteDevServer, 'ws'>, deps: RenderApiDeps
           else currentRender.proc.kill(9);
         } catch {}
         currentRender = null;
+        renderGate.end();
         progress({ projectId: id, status: 'aborted' });
       }
       json(res, { ok: true, canceled: true });
@@ -248,6 +272,7 @@ export function renderApi(server: Pick<ViteDevServer, 'ws'>, deps: RenderApiDeps
       }
       const proc = Bun.spawn(cliArgs, { cwd: REPO, stdout: 'pipe', stderr: 'pipe' });
       currentRender = { proc, status: { status: data.encodeOnly ? 'encoding' : 'starting' } };
+      renderGate.begin();
 
       void (async () => {
         const reader = proc.stdout.getReader();
@@ -275,6 +300,7 @@ export function renderApi(server: Pick<ViteDevServer, 'ws'>, deps: RenderApiDeps
             progress({ projectId: id, status: 'error', error: `Render failed with exit code ${code}` });
           }
           currentRender = null;
+          renderGate.end();
         }
       })();
 

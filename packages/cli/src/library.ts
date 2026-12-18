@@ -635,6 +635,30 @@ export function refreshAssets(ref: ProjectRef, ids: string[]): string[] {
   return changed;
 }
 
+/**
+ * The derived assets whose sources changed since they were made: id -> the source ids whose SHA-256 differs from the
+ * recipe (a missing source counts as changed). A linked source counts with its SHA-256 in the library: hashing a file
+ * of many GB is the job of refresh and relink.
+ */
+export function staleSources(ref: ProjectRef, lib: Library): Record<string, string[]> {
+  const links = readLinks(ref.dir);
+  const now = new Map<string, string | undefined>();
+  const current = (id: string) => {
+    if (!now.has(id)) {
+      const a = lib.assets.find((x) => x.id === id);
+      const p = a ? assetPath(ref.dir, a, links) : undefined;
+      now.set(id, !a || !p || !existsSync(p) ? undefined : a.linked ? a.sha256 : assetHash(ref.dir, a.file, a.kind === 'set'));
+    }
+    return now.get(id);
+  };
+  const out: Record<string, string[]> = {};
+  for (const a of lib.assets) {
+    const stale = a.derived?.from.filter((s) => current(s) !== a.derived!.sourceSha[s]) ?? [];
+    if (stale.length) out[a.id] = stale;
+  }
+  return out;
+}
+
 /** The finds of `pve check` for the library: broken file, missing or changed files, unknown ids, unregistered files, stale derived assets. */
 export function libraryProblems(ref: ProjectRef): { problems: Problem[]; summary?: { assets: number; used: number; unused: string[] } } {
   if (!existsSync(path.join(ref.dir, LIBRARY_FILE))) {
@@ -653,7 +677,6 @@ export function libraryProblems(ref: ProjectRef): { problems: Problem[]; summary
   }
   const problems: Problem[] = [];
   const at = (i: number) => `assets[${i}]`;
-  const current = new Map<string, string>();
   const links = readLinks(ref.dir);
   lib.assets.forEach((a, i) => {
     if (a.linked) {
@@ -663,7 +686,6 @@ export function libraryProblems(ref: ProjectRef): { problems: Problem[]; summary
         problems.push({ severity: 'error', rule: 'asset-missing', file: LINKS_FILE, at: at(i), message: `linked asset '${a.id}' (${a.original ?? a.file}): ${p ? `no file ${p}` : 'no path on this machine'}`, fix: `pve assets relink --search <folder> -p ${ref.id}` });
         return;
       }
-      current.set(a.id, a.sha256);
       if (statSync(p).size !== a.size) {
         problems.push({ severity: 'error', rule: 'asset-changed', file: LIBRARY_FILE, at: at(i), message: `linked asset '${a.id}': ${p} has another size than in the library`, fix: `pve assets refresh ${a.id} -p ${ref.id} when the change is meant, else pve assets relink` });
       }
@@ -674,14 +696,14 @@ export function libraryProblems(ref: ProjectRef): { problems: Problem[]; summary
       return;
     }
     const sha = assetHash(ref.dir, a.file, a.kind === 'set');
-    current.set(a.id, sha);
     if (sha !== a.sha256) {
       problems.push({ severity: 'error', rule: 'asset-changed', file: LIBRARY_FILE, at: at(i), message: `asset '${a.id}': ${ASSETS_DIR}/${a.file} differs from its SHA-256 in the library`, fix: `pve assets refresh ${a.id} -p ${ref.id} when the change is meant` });
     }
   });
+  const staleBy = staleSources(ref, lib);
   lib.assets.forEach((a, i) => {
     if (!a.derived) return;
-    const stale = a.derived.from.filter((s) => current.get(s) !== a.derived!.sourceSha[s]);
+    const stale = staleBy[a.id] ?? [];
     if (stale.length) problems.push({ severity: 'warning', rule: 'asset-stale', file: LIBRARY_FILE, at: at(i), message: `asset '${a.id}' was made from ${stale.join(', ')}, which changed since`, fix: `pve assets rebake ${a.id} -p ${ref.id}` });
     const carried = carriedUse(lib, a);
     const use = a.rights?.use ?? 'unknown';
