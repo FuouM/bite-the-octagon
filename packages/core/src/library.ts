@@ -260,29 +260,41 @@ function compare(v: number | undefined, cond: string): boolean {
  * `rating:` with `>`, `>=`, `<`, `<=` or a value. A leading `-` excludes.
  */
 export function searchAssets(lib: Library, query: string, ctx: SearchContext = {}): Asset[] {
-  const terms = query.trim().split(/\s+/).filter(Boolean);
   const binPath = new Map(lib.bins.map((b) => [b.id, b.path]));
-  const test = (a: Asset, term: string): boolean => {
+  // each term becomes a test once, so the loop over the assets parses nothing (the pane searches on every key)
+  const compile = (term: string): ((a: Asset) => boolean) => {
     const colon = term.indexOf(':');
     if (colon < 0) {
       const q = term.toLowerCase();
-      return [a.id, a.name ?? '', a.file, a.notes ?? '', ...(a.tags ?? [])].some((s) => s.toLowerCase().includes(q));
+      const has = (s: string | undefined) => s !== undefined && s.toLowerCase().includes(q);
+      return (a) => has(a.id) || has(a.name) || has(a.file) || has(a.notes) || (a.tags?.some(has) ?? false);
     }
     const key = term.slice(0, colon), val = term.slice(colon + 1);
-    if (Object.hasOwn(NUMERIC, key)) return compare(NUMERIC[key]!(a), val);
+    if (Object.hasOwn(NUMERIC, key)) {
+      const get = NUMERIC[key]!;
+      return (a) => compare(get(a), val);
+    }
     switch (key) {
-      case 'kind': return a.kind === val;
-      case 'tag': return (a.tags ?? []).includes(val);
-      case 'bin': {
+      case 'kind': return (a) => a.kind === val;
+      case 'tag': return (a) => a.tags?.includes(val) ?? false;
+      case 'bin': return (a) => {
         const p = a.bin ? binPath.get(a.bin) : undefined;
         return p !== undefined && (p === val || p.startsWith(`${val}/`));
+      };
+      case 'flag': return (a) => a.flag === val;
+      case 'use': {
+        const use = { ok: 'commercial-ok', nc: 'non-commercial' }[val] ?? val;
+        return (a) => (a.rights?.use ?? 'unknown') === use;
       }
-      case 'flag': return a.flag === val;
-      case 'use': return (a.rights?.use ?? 'unknown') === ({ ok: 'commercial-ok', nc: 'non-commercial' }[val] ?? val);
-      case 'private': return (a.rights?.private === true) === (val === 'yes');
-      case 'used': return ctx.used !== undefined && ctx.used.has(a.id) === (val === 'yes');
+      case 'private': return (a) => (a.rights?.private === true) === (val === 'yes');
+      case 'used': return (a) => ctx.used !== undefined && ctx.used.has(a.id) === (val === 'yes');
       default: throw new Error(`search: unknown filter '${key}:' (kind, tag, bin, flag, use, private, used, ${Object.keys(NUMERIC).join(', ')})`);
     }
   };
-  return lib.assets.filter((a) => terms.every((t) => (t.startsWith('-') && t.length > 1 ? !test(a, t.slice(1)) : test(a, t))));
+  const tests = query.trim().split(/\s+/).filter(Boolean).map((t) => {
+    if (!t.startsWith('-') || t.length === 1) return compile(t);
+    const inner = compile(t.slice(1));
+    return (a: Asset) => !inner(a);
+  });
+  return lib.assets.filter((a) => tests.every((t) => t(a)));
 }

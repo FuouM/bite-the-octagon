@@ -560,6 +560,8 @@ A step where the whole figure switches gives no `jump` and no `slide`. Two kinds
 - `pve check` reports a missing file, a file that differs from its SHA-256 (`pve assets refresh <id>` after a change you meant), an id that the library does not have, a file without an asset, and a derived asset whose source changed. Its last line counts the used and the unused assets.
 - `pve assets pack` refuses a private asset: the release of the repository is public.
 - The files of `video/assets/` are read byte for byte: `.gitattributes` turns off line-ending conversion for them.
+- The studio shows the library in the Library pane (key `A`, left of the Program Monitor). It has bins, smart collections (Unused, Missing, Non-commercial, Recently added, and the saved searches of `smart`), the search of `pve assets find`, a list view and a tile view, and an inspector with the tabs Info, Usage and Rights. A click on a clip in the Usage tab moves the playhead to the clip and selects it. The clips that use the selected asset get a stripe on the CLIPS track. `Used by clip` shows only the assets of the selected clip. Drop files on the pane to import them. A file with the SHA-256 of an asset makes no new file: that asset gets the bin. `Ctrl+F` goes to the search box. `F2` edits the display name. The right-click menu copies `ctx.asset('id')`.
+- The pane writes `library.json` through the routes of `app/scripts/api-assets.ts`. Each write sends the SHA-256 of the text that the pane read. When an agent changed the file since, the route refuses the write (HTTP 409) and the pane reads the file again. A change to marks only updates the pane. A change to the file, kind or media of an asset that the page knows loads the page again.
 
 ### Preview cache
 
