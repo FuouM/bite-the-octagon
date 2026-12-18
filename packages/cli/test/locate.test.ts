@@ -12,7 +12,7 @@ const O = { syl: false, frames: false, max: 20 };
 function mapped() {
   const p = makeProject();
   const cal = path.join(p.dir, 'user_input/lyrics.calibrated.json');
-  writeFileSync(cal, readFileSync(cal, 'utf8').replace('"sylText": ["a", "gain"]', '"sylText": ["(a)", "gain"]').replace('{\n  "sections"', '{\n  "fps": 60,\n  "sections"'));
+  writeFileSync(cal, readFileSync(cal, 'utf8').replace('"sylText": ["a", "gain"]', '"sylText": ["(a)", "gain"]').replace(/\{(\r?\n)  "sections"/, '{$1  "fps": 60,$1  "sections"'));
   const map = {
     v: 1, song: 'fixture', calibrated: 'lyrics.calibrated.json', raw: { jp: 'lyrics.raw.jp.txt', en: 'lyrics.raw.en.txt' }, note: '', skip: [],
     lines: [

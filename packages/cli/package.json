@@ -7,6 +7,7 @@
     "@pve/aviutl": "workspace:*",
     "@pve/core": "workspace:*",
     "@pve/engine": "workspace:*",
+    "lyricsync": "link:lyricsync",
     "playwright-core": "^1.63.0"
   }
 }
