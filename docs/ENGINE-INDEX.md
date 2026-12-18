@@ -10,9 +10,9 @@ Kinds: `fn` function, `class` class with its public members, `const` value (a sh
 
 The assets of a project as a scene asks for them. The project lists its files in video/library.json (`pve assets`), each with a stable id. A scene asks for the URL of an id (`ctx.asset('teto-dance')`), never for a path, so a moved or renam…
 
-- class `class Assets` assets.ts:52 — The assets of the open project: the URL of its video/assets/ folder and its library.
+- class `class Assets` assets.ts:54 — The assets of the open project: the URL of its video/assets/ folder and its library.
   - info(), url()
-- types: `AssetKind` :7, `MediaInfo` :10, `AssetIntra` :24, `AssetInfo` :32, `AssetMap` :44, `AssetUrl` :47
+- types: `AssetKind` :7, `MediaInfo` :10, `AssetIntra` :24, `AssetInfo` :32, `AssetMap` :46, `AssetUrl` :49
 
 ## @pve/engine/audio
 
@@ -36,8 +36,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:64
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:70 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:65
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:71 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
