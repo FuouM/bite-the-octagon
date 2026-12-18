@@ -139,6 +139,27 @@ export function assetHash(dir: string, file: string, set: boolean): string {
   return h.digest('hex');
 }
 
+/**
+ * The files of video/assets/ (paths relative to it, with `/`) that may go to the public static site: the engine files
+ * (palette.json, fonts/) and the files of the library's assets that are neither private nor linked. A file that no
+ * asset holds does not go: a scene can only reach a file through its id.
+ */
+export function publicAssetFiles(dir: string): string[] {
+  const assetsDir = path.join(dir, 'video/assets');
+  const out: string[] = [];
+  const rel = (f: string) => path.relative(assetsDir, f).replaceAll('\\', '/');
+  for (const name of ENGINE_FILES) {
+    const p = path.join(assetsDir, name);
+    if (existsSync(p)) out.push(...(statSync(p).isDirectory() ? files(p).map(rel) : [name]));
+  }
+  for (const a of readLibrary(dir).assets) {
+    if (a.rights?.private || a.linked) continue;
+    if (a.kind === 'set') out.push(...setFiles(dir, a.file).map((f) => `${a.file}/${f}`));
+    else out.push(a.file);
+  }
+  return out.sort();
+}
+
 /** Asset ids that the strings of `files` name. */
 export function namedIds(files: string[], ids: ReadonlySet<string>): string[] {
   const out = new Set<string>();
@@ -162,10 +183,7 @@ export function sceneVersions(dir: string, inputs: string, only?: string[]): Rec
     if (!existsSync(p)) continue;
     for (const f of statSync(p).isDirectory() ? files(p) : [p]) base.update(`${path.relative(dir, f)}:${fileInfo(f).hash}\n`);
   }
-  const library = readLibrary(dir);
-  const byId = new Map(library.assets.map((a) => [a.id, a]));
-  const ids = new Set(byId.keys());
-  const links = library.assets.some((a) => a.linked) ? readLinks(dir) : {};
+  const lib = libraryHasher(dir);
   const scenesDir = path.join(dir, 'video/scenes');
   const names = only ?? readdirSync(scenesDir).filter((n) => n.endsWith('.ts')).map((n) => n.slice(0, -3));
   const out: Record<string, SceneVersion> = {};
@@ -175,21 +193,8 @@ export function sceneVersions(dir: string, inputs: string, only?: string[]): Rec
     try {
       const deps = closure(path.join(scenesDir, `${name}.ts`));
       for (const f of deps) h.update(path.relative(dir, f)).update(fileInfo(f).hash);
-      const named = namedIds(deps, ids);
-      // the parts of a named asset (the channels of a track header) go with it
-      assets = [...named, ...library.assets.filter((p) => p.partOf !== undefined && named.includes(p.partOf)).map((p) => p.id)].sort();
-      for (const id of assets) {
-        const a = byId.get(id)!;
-        if (a.linked) {
-          // a linked file can be many GB: its SHA-256 of the library stands for it (relink and refresh check it)
-          const p = Object.hasOwn(links, id) ? links[id]! : '';
-          if (!p || !existsSync(p)) throw new Error(`asset ${id}: no linked file`);
-          h.update(`${id} ${a.kind} linked ${a.sha256}\n`);
-          continue;
-        }
-        if (!existsSync(path.join(assetsDir, a.file))) throw new Error(`asset ${id}: no file ${a.file}`);
-        h.update(`${id} ${a.kind} ${a.file} ${assetHash(dir, a.file, a.kind === 'set')}\n`);
-      }
+      assets = lib.withParts(namedIds(deps, lib.ids));
+      for (const id of assets) h.update(lib.line(id));
     } catch {
       continue;
     }
@@ -203,6 +208,70 @@ export interface SongData {
   timing: unknown;
   lyrics?: unknown;
   lyricMap?: { doc: unknown };
+}
+
+/**
+ * The library of project `dir` for hashing: its ids, an id list with the parts of its assets (Asset.partOf), and the
+ * line of an asset for a hash (id, kind, path and the content of its files). `line` throws for a missing file.
+ */
+function libraryHasher(dir: string) {
+  const library = readLibrary(dir);
+  const byId = new Map(library.assets.map((a) => [a.id, a]));
+  const ids: ReadonlySet<string> = new Set(byId.keys());
+  const links = library.assets.some((a) => a.linked) ? readLinks(dir) : {};
+  const assetsDir = path.join(dir, 'video/assets');
+  return {
+    ids,
+    /** `named` with the parts of each named asset (the channels of a track header), sorted. */
+    withParts: (named: string[]) => [...named, ...library.assets.filter((p) => p.partOf !== undefined && named.includes(p.partOf)).map((p) => p.id)].sort(),
+    line(id: string): string {
+      const a = byId.get(id)!;
+      if (a.linked) {
+        // a linked file can be many GB: its SHA-256 of the library stands for it (relink and refresh check it)
+        const p = Object.hasOwn(links, id) ? links[id]! : '';
+        if (!p || !existsSync(p)) throw new Error(`asset ${id}: no linked file`);
+        return `${id} ${a.kind} linked ${a.sha256}\n`;
+      }
+      if (!existsSync(path.join(assetsDir, a.file))) throw new Error(`asset ${id}: no file ${a.file}`);
+      return `${id} ${a.kind} ${a.file} ${assetHash(dir, a.file, a.kind === 'set')}\n`;
+    },
+  };
+}
+
+/** The string values of a JSON value (deep). */
+function jsonStrings(v: unknown, out: string[] = []): string[] {
+  if (typeof v === 'string') out.push(v);
+  else if (Array.isArray(v)) for (const x of v) jsonStrings(x, out);
+  else if (typeof v === 'object' && v !== null) for (const x of Object.values(v)) jsonStrings(x, out);
+  return out;
+}
+
+/** The assets that the params of one clip name (a string value that is an asset id) and a hash of their content. */
+export interface ParamAssets { assets: string[]; h: string }
+
+/**
+ * For each clip and Over transition of video.json whose params name assets (a string value that is an id of the
+ * library, such as `{ "footage": "teto-dance" }`): those ids with their parts and a hash of their content. A clip's
+ * memo key and its render segments take the hash, and its ctx.asset gives those ids as well as the ones its code
+ * names. A missing file goes into the hash as missing: the scene fails when it asks for it.
+ */
+export function clipParamAssets(dir: string, video: { clips?: { id?: string; params?: unknown }[]; transitions?: { id?: string; params?: unknown }[] }): Record<string, ParamAssets> {
+  const lib = libraryHasher(dir);
+  const out: Record<string, ParamAssets> = {};
+  for (const c of [...(video.clips ?? []), ...(video.transitions ?? [])]) {
+    if (!c.id || c.params === undefined) continue;
+    const named = [...new Set(jsonStrings(c.params).filter((s) => lib.ids.has(s)))];
+    if (!named.length) continue;
+    const assets = lib.withParts(named);
+    const h = createHash('sha256');
+    try {
+      for (const id of assets) h.update(lib.line(id));
+    } catch (e) {
+      h.update(`missing ${(e as Error).message}`);
+    }
+    out[c.id] = { assets, h: h.digest('hex').slice(0, 16) };
+  }
+  return out;
 }
 
 /** A segment of a render: the frames [f0, f1) of a clip. */
@@ -225,6 +294,8 @@ export function segmentSignatures(dir: string, video: ResolvedVideo, song: SongD
   const inputs = inputsHash({ fps: video.fps, size: video.size, overlay: video.overlay ?? null, post: video.post ?? null, timing: song.timing, lyrics: song.lyrics ?? null, lyricMap: song.lyricMap?.doc ?? null });
   const versions = existsSync(path.join(dir, 'video/scenes')) ? sceneVersions(dir, inputs) : {};
   const version = (scene: string | undefined): string | null => (scene === undefined ? 'card' : versions[scene]?.v ?? null);
+  const params = clipParamAssets(dir, video);
+  const withAssets = <T extends { id: string }>(key: (x: T) => object) => (x: T) => ({ ...key(x), assets: params[x.id]?.h ?? null });
   const margin = Math.max(0, ...video.clips.map((c) => c.xfade ?? 0));
   return segments.map((s) => {
     const t0 = s.f0 / video.fps, t1 = s.f1 / video.fps;
@@ -233,6 +304,6 @@ export function segmentSignatures(dir: string, video: ResolvedVideo, song: SongD
     const over = video.transitions.filter((t) => t.end > t0 && t.start < t1);
     const scenes = [...clips.map((c) => version(c.scene)), ...over.map((t) => version(t.scene)), ...(video.overlay ? [version(video.overlay)] : [])];
     if (scenes.includes(null)) return null;
-    return createHash('sha256').update(inputs).update(JSON.stringify({ s, clips: clips.map(clipKey), over: over.map(transitionKey), scenes })).digest('hex').slice(0, 32);
+    return createHash('sha256').update(inputs).update(JSON.stringify({ s, clips: clips.map(withAssets(clipKey)), over: over.map(withAssets(transitionKey)), scenes })).digest('hex').slice(0, 32);
   });
 }

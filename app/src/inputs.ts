@@ -27,6 +27,8 @@ export interface ProjectInputs {
   library: AssetMap;
   /** Code version of each scene file and the asset ids it names (dev server only, for SceneCtx.memo; app/scripts/versions.ts). */
   versions?: Record<string, SceneVersion>;
+  /** Per clip or transition id: the asset ids that its params name and a hash of their content (dev server only). */
+  clipAssets?: Record<string, { assets: string[]; h: string }>;
 }
 
 /** URL of the data folder of the static site (with a trailing slash), or undefined on the dev server. */

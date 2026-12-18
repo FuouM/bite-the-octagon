@@ -13,7 +13,7 @@ import { Volume } from './volume';
 import { NotesEditor } from './notes';
 import { ChatPanel } from './chat';
 import { LibraryPane } from './library';
-import { updateSceneTimestamp } from '../project';
+import { entryVersion, updateSceneTimestamp } from '../project';
 import { RenderDialog } from './render-dialog';
 import { Metronome } from './metronome';
 import { PerfGraph } from './perf-graph';
@@ -595,14 +595,9 @@ export class NleStudio {
       for (const e of this.timelineEntries) {
         if (!e.scene || !data.scenes.includes(e.scene)) continue;
         // the new code version: a memo of the old code is not used (no version: the clip computes)
-        const v = data.versions[e.scene];
-        if (v === undefined) {
-          delete e.version;
-          delete e.assets;
-        } else {
-          e.version = v.v;
-          e.assets = v.assets;
-        }
+        delete e.version;
+        delete e.assets;
+        Object.assign(e, entryVersion(e.id, data.versions[e.scene]));
         this.stale.add(e);
       }
       if (this.engine.overlayScene && data.scenes.includes(this.engine.overlayScene)) this.overlayStale = true;

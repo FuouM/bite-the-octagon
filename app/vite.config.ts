@@ -12,7 +12,7 @@ import { assetJobsApi } from './scripts/api-assetjobs';
 import { assetCacheApi } from './scripts/api-assetcache';
 import { assetsApi, libraryChange, pageUrls, rememberLibrary } from './scripts/api-assets';
 import { projectInputs } from './scripts/inputs';
-import { inputsHash, sceneVersions } from './scripts/versions';
+import { clipParamAssets, inputsHash, sceneVersions } from './scripts/versions';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
 
 /** Query git status for modified/untracked scene files in a project (async: a sync spawn stalls the dev server for every file write). */
@@ -142,9 +142,11 @@ function projects(): Plugin {
           // (without the library: a scene's version hashes the assets that its code names, see sceneVersions)
           const { library: _library, ...versioned } = body;
           const ih = inputsHash(versioned);
+          // (the assets that clip params name: each clip's memo key and ctx.asset take them)
+          const clipAssets = clipParamAssets(dir, body.video as Parameters<typeof clipParamAssets>[1]);
           inputHashes.set(id, ih);
           rememberLibrary(id, body.library);
-          json(res, { ...body, versions: sceneVersions(dir, ih) });
+          json(res, { ...body, versions: sceneVersions(dir, ih), clipAssets });
         } catch (e) {
           res.statusCode = 404;
           res.setHeader('content-type', 'text/plain');

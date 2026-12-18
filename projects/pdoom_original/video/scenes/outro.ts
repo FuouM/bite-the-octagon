@@ -57,6 +57,8 @@ export default class Outro extends Scene {
     this.plateTex = await Promise.all(
       PLATES.map((_, i) => new Promise<THREE.Texture | null>((res) => {
         const n = String(i + 1).padStart(2, '0');
+        // a plate that make-plates.ts has not written yet draws as its placeholder
+        if (!this.ctx.assetInfo('plates').files?.includes(`fig${n}.jpg`)) return res(null);
         loader.load(this.ctx.asset('plates', `fig${n}.jpg`), (t) => { t.colorSpace = THREE.SRGBColorSpace; res(t); }, undefined, () => res(null));
       })),
     );

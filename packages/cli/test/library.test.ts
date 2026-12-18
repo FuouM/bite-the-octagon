@@ -2,11 +2,11 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { searchAssets, validateLibrary, idFromName, type Library } from '@pve/core/library';
-import { sceneVersions } from '@pve/core/versions';
+import { clipParamAssets, sceneVersions } from '@pve/core/versions';
 import { Assets } from '@pve/engine/assets';
 import { packAssets } from '../src/assets';
 import { checkProject } from '../src/check';
-import { adoptAssets, assetUsage, loadLibrary, renameAsset, setAsset } from '../src/library';
+import { adoptAssets, assetUsage, loadLibrary, removeAsset, renameAsset, setAsset } from '../src/library';
 import { makeProject, VIDEO } from './fixture';
 
 let cleanup = () => {};
@@ -89,6 +89,24 @@ describe('parts', () => {
     expect(v0.assets).toContain(part);
     writeFileSync(path.join(ref.dir, 'video/assets/midi.bin'), 'channel 2');
     expect(sceneVersions(ref.dir, 'inputs').verse!.v).not.toBe(v0.v);
+    // mv and rm of the parent keep a library that loads
+    renameAsset(ref, 'midi', 'song-midi');
+    expect(loadLibrary(ref).assets.find((a) => a.id === part)!.partOf).toBe('song-midi');
+    removeAsset(ref, 'song-midi', { force: true });
+    expect(loadLibrary(ref).assets.find((a) => a.id === part)!.partOf).toBeUndefined();
+  });
+});
+
+describe('assets named by clip params', () => {
+  test('a params value that is an id gives that clip the id and a hash of the content', () => {
+    const ref = project();
+    adoptAssets(ref, ['glyphs']);
+    const video = { clips: [{ id: 'verse', params: { take: { file: 'noto-serif-jp-wght' } } }, { id: 'chorus', params: { n: 2 } }] };
+    const a = clipParamAssets(ref.dir, video);
+    expect(Object.keys(a)).toEqual(['verse']);
+    expect(a.verse!.assets).toEqual(['noto-serif-jp-wght']);
+    writeFileSync(path.join(ref.dir, 'video/assets/type/NotoSerifJP-wght.ttf'), 'another font');
+    expect(clipParamAssets(ref.dir, video).verse!.h).not.toBe(a.verse!.h);
   });
 });
 

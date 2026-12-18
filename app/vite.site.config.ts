@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { REPO, listProjects, projectDir } from '@pve/core/projects';
+import { publicAssetFiles } from '@pve/core/versions';
 import { siteDir, staleSources, type SiteManifest } from './scripts/site-sources';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
 
@@ -73,9 +74,9 @@ function siteData(ids: string[]): Plugin {
         emit('audio.mp3', audio.get(id)!);
         const cover = existsSync(path.join(snap, 'thumbnail.jpg'));
         if (cover) emit('thumbnail.jpg', readFileSync(path.join(snap, 'thumbnail.jpg')));
-        // what the scenes fetch at run time: the project's video/assets/ (type faces, stroke data)
+        // what the scenes fetch at run time: the public files of the library (never a private or linked asset)
         const assets = path.join(dir, 'video/assets');
-        if (existsSync(assets)) for (const f of files(assets)) emit(`assets/${f}`, readFileSync(path.join(assets, f)));
+        for (const f of publicAssetFiles(dir)) emit(`assets/${f}`, readFileSync(path.join(assets, f)));
         const video = JSON.parse(readFileSync(path.join(dir, 'video/video.json'), 'utf8')) as { title?: string };
         return { id, title: video.title ?? id, duration: manifest.audio.duration, thumbnail: cover };
       });

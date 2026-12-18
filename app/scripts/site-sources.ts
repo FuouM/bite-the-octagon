@@ -8,7 +8,7 @@ import path from 'node:path';
 /** Files of a project folder that `projectInputs` (inputs.ts) reads, and the folders it reads whole. */
 const FILES = ['video/video.json', 'generated/timing.ai.json', 'generated/features.json', 'user_input/lyrics.calibrated.json'];
 /** Files that only some projects have: the lyric map (Japanese units and English phrases). */
-const OPTIONAL = ['user_input/lyrics.map.json'];
+const OPTIONAL = ['user_input/lyrics.map.json', 'video/library.json'];
 const TREES = ['video/assets'];
 
 export interface SiteManifest {
