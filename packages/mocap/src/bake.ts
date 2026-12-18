@@ -1,5 +1,6 @@
 // A bake: footage in, the channels of a track out. Decode (ffmpeg), detect and follow one person, whole-body points,
-// then the clean-up (gaps, two-sided smoothing), the records, the foot contacts, the face and the pose of each rig.
+// then the clean-up (gaps, two-sided smoothing), the records, the foot contacts, the face and the pose of each rig
+// with its planted feet held (`MocapRig.plant`).
 // Nothing here writes files: `pve track` writes the channels and the header (packages/cli/src/track.ts).
 import { encodePose, unwrapRows, type MocapRig } from '@pve/engine/figure/mocap';
 import { fillGaps, footContacts, smoothSeries } from './clean';
@@ -30,6 +31,9 @@ export interface BakeOptions {
   rigs: readonly MocapRig<unknown>[];
   onProgress?: (p: { frame: number; t: number; fps: number }) => void;
 }
+
+/** Sigma (s) of the smoothing of the root x and y: the hips of the 2D points jitter by a few px a frame. */
+const ROOT_SMOOTH = 0.25;
 
 export interface BakedPose { rig: string; fields: string[]; choices: Record<string, string[]>; rows: Float32Array }
 
@@ -85,12 +89,17 @@ export async function bake(o: BakeOptions): Promise<Baked> {
   const face = faceFields(Array.from({ length: n }, (_, i) => faceMeasure(kp2d, i * KP * 3)), o.threshold);
   const rec = clipRecords(kp2d, fill, time, face, o.threshold);
   const contact = footContacts(rec.feet, rec.size, time);
+  // the travel steadied: the planted feet hold against it (`plantTrack`), and a scene moves the figure by it
+  const root = smoothSeries(rec.root, time, 3, ROOT_SMOOTH);
+  for (let i = 0; i < n; i++) root[i * 3 + 2] = rec.root[i * 3 + 2]!;
   const poses = o.rigs.map((rig): BakedPose => {
-    const rowsOf = unwrapRows(rec.records.map((r) => encodePose(rig.pose(r), rig.fields)), rig.fields);
+    const each = rec.records.map((r) => rig.pose(r));
+    const posed = rig.plant ? rig.plant(each, { time, contact, root }) : each;
+    const rowsOf = unwrapRows(posed.map((p) => encodePose(p, rig.fields)), rig.fields);
     const out = new Float32Array(n * rig.fields.length);
     rowsOf.forEach((r, i) => out.set(r, i * rig.fields.length));
     const choices = Object.fromEntries(rig.fields.filter((f) => f.choices).map((f) => [f.path, [...f.choices!]]));
     return { rig: rig.rig, fields: rig.fields.map((f) => f.path), choices, rows: out };
   });
-  return { info, personId: follow.id, time, kp2d, fill, root: rec.root, contact, face, poses, found, inferS, frameMs: Float64Array.from(ms), cleanS: (performance.now() - t1) / 1000 };
+  return { info, personId: follow.id, time, kp2d, fill, root, contact, face, poses, found, inferS, frameMs: Float64Array.from(ms), cleanS: (performance.now() - t1) / 1000 };
 }

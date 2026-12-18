@@ -14,6 +14,7 @@
 // fields it keeps (Teto in `@pve/characters/teto/mocap`, the mannequin in `figure/mannequin`).
 import type { MouthShape, V3 } from '../puppet';
 import type { SceneCtx } from '../scene';
+import { smooth } from '../util';
 import type { Body, FigurePose } from './body';
 
 export const TRACK_KIND = 'pve-track';
@@ -141,11 +142,17 @@ export function validateTrack(doc: unknown): { header?: TrackHeader; problems: s
  *  between two frames. */
 export interface MocapField { path: string; wrap?: number; choices?: readonly string[] }
 
-/** A figure that a track can drive: its rig name, its fields and the pose of one frame of the record. */
+/** The channels of a bake that the foot planting reads: footage seconds, contacts (right, left per frame) and the
+ *  root (x, y in performer heights, size; 3 per frame). */
+export interface TrackContacts { time: ArrayLike<number>; contact: ArrayLike<number>; root: ArrayLike<number> }
+
+/** A figure that a track can drive: its rig name, its fields and the pose of one frame of the record. `plant`: the
+ *  poses of the whole clip with the planted feet held still (`plantTrack`), before they are stored. */
 export interface MocapRig<P> {
   rig: string;
   fields: readonly MocapField[];
   pose(rec: MocapRecord): P;
+  plant?(poses: P[], c: TrackContacts): P[];
 }
 
 const getPath = (o: unknown, path: string): unknown => path.split('.').reduce<unknown>((v, k) => (v == null ? undefined : (v as Record<string, unknown>)[k]), o);
@@ -457,6 +464,124 @@ export function retarget2d<P extends FigurePose>(body: Body<P>, rec: MocapRecord
   return p;
 }
 
+/** How `plantTrack` holds the feet. `ease`: seconds over which a foot takes hold before a contact, lets go after it,
+ *  and moves from one hold to the next. `tol`: a hold ends when the foot's own place is this far from it across the
+ *  picture (performer heights): a contact that shuffles makes a chain of holds, not one place for the whole run. The
+ *  depth holds at the mean of the hold whatever it does (2D footage does not show it). `turn`: a hold also ends when
+ *  the turn of the foot (`yaw` + `footYaw`, turn units) is this far from the turn it holds: a planted foot keeps its
+ *  turn while the hips turn above it, and a pivot on the ball of the foot makes a chain of turns. */
+export interface PlantOptions { ease: number; tol: number; turn: number }
+export const PLANT: PlantOptions = { ease: 0.12, tol: 0.05, turn: 0.15 };
+
+/**
+ * The poses of a clip with each planted foot held on one place of the floor (`Body.plant`), as a foot on the ground
+ * does not slide. A run of contact frames (`TrackContacts.contact`) holds its ankle joint at the mean place of its
+ * frames while the foot's own place stays within `tol` of it across the picture, then starts a new hold (`PlantOptions`). The
+ * place is in the picture: the figure part plus the performer's own travel (the root x, `height` units per
+ * performer height), so a scene that moves the figure by the root sees the foot stand still, and one that does not
+ * sees it move by the travel only. Over `ease` seconds the foot blends from its own place into a hold, from one hold
+ * to the next, and out of the last one. A planted foot also comes down to the floor (the line of the lower foot), and
+ * keeps the turn of its hold (`footYawR`, `footYawL`). The bake smooths the root first: the travel of a hold must not
+ * jitter.
+ */
+export function plantTrack<P extends FigurePose>(body: Body<P>, poses: P[], c: TrackContacts, height: number, o: PlantOptions = PLANT): P[] {
+  const n = poses.length, T = c.time, ease = o.ease, tol = o.tol * height;
+  if (n === 0) return poses;
+  const travel = Float64Array.from({ length: n }, (_, i) => (c.root[i * 3] ?? 0) * height);
+  const piv = poses.map((p) => (p.footR && p.footL ? body.pivots(p) : null));
+  const turnOf = (p: P, s: 0 | 1) => (p.yaw ?? 0) + ((s ? p.footYawL : p.footYawR) ?? 0);
+  // per side: the weight of the hold and its place (picture x, z) for every frame
+  const holds = ([0, 1] as const).map((s) => {
+    const held = (m: number) => c.contact[m * 2 + s] === 1 && piv[m] !== null;
+    const own = (m: number): [number, number] => {
+      const v = s ? piv[m]!.L : piv[m]!.R;
+      return [v[0] + travel[m]!, v[2]];
+    };
+    // the holds: piecewise means over the runs, a new one when the foot leaves the mean by `tol` or `turn`
+    const hx = new Float64Array(n), hz = new Float64Array(n), ht = new Float64Array(n), run = new Int32Array(n).fill(-1);
+    for (let i = 0; i < n; ) {
+      if (!held(i)) {
+        i++;
+        continue;
+      }
+      let a = i, sx = 0, sz = 0, st = 0, k = 0;
+      const close = (end: number) => {
+        for (let m = a; m < end; m++) [hx[m], hz[m], ht[m]] = [sx / k, sz / k, st / k];
+      };
+      let m = i;
+      for (; m < n && held(m); m++) {
+        run[m] = i;
+        // the turn on the side of the hold's mean (a yaw that wraps past the back keeps its hold)
+        const [x, z] = own(m), t0 = turnOf(poses[m]!, s), t = k ? t0 - Math.round((t0 - st / k) / 4) * 4 : t0;
+        // across the picture only: the depth of a foot is a guess of the retarget and flips from frame to frame
+        if (k && (Math.abs(x - sx / k) > tol || Math.abs(t - st / k) > o.turn)) {
+          close(m);
+          [a, sx, sz, st, k] = [m, 0, 0, 0, 0];
+        }
+        sx += x;
+        sz += z;
+        st += t;
+        k++;
+      }
+      close(m);
+      i = m;
+    }
+    // one hold slides into the next over `ease`: the mean of the holds of the run within ease/2
+    const same = (i: number, m: number) => m >= 0 && m < n && run[m] === run[i];
+    const ax = windowMean(T, hx, same, ease / 2), az = windowMean(T, hz, same, ease / 2), aturn = windowMean(T, ht, same, ease / 2);
+    // the frames within `ease` of a run blend toward its end; a frame between two runs takes the nearer one
+    const w = new Float64Array(n), at = new Float64Array(n * 3), near = new Float64Array(n).fill(Infinity);
+    const mark = (m: number, d: number, from: number) => {
+      if (d >= near[m]!) return;
+      near[m] = d;
+      w[m] = 1 - smooth(d / ease);
+      at[m * 3] = ax[from]!;
+      at[m * 3 + 1] = az[from]!;
+      at[m * 3 + 2] = aturn[from]!;
+    };
+    for (let i = 0; i < n; i++) {
+      if (run[i] < 0) continue;
+      mark(i, 0, i);
+      if (i === 0 || run[i - 1] !== run[i]) for (let m = i - 1; m >= 0 && T[i]! - T[m]! < ease; m--) mark(m, T[i]! - T[m]!, i);
+      if (i === n - 1 || run[i + 1] !== run[i]) for (let m = i + 1; m < n && T[m]! - T[i]! < ease; m++) mark(m, T[m]! - T[i]!, i);
+    }
+    return { w, at };
+  });
+  return poses.map((p, i) => {
+    const pv = piv[i];
+    if (!pv) return p;
+    let q = p;
+    const goals: { R?: V3; L?: V3 } = {};
+    for (const s of [0, 1] as const) {
+      const { w, at } = holds[s]!, k = w[i]!;
+      if (k <= 0) continue;
+      const key = s ? 'footL' : 'footR', yawKey = s ? 'footYawL' : 'footYawR', own = s ? pv.L : pv.R, f = q[key]!;
+      // down to the floor (the line of the lower foot, y down), and the turn of the hold
+      const floor = Math.max(p.footR![1], p.footL![1]), fy = (s ? p.footYawL : p.footYawR) ?? 0;
+      const held = at[i * 3 + 2]! - (p.yaw ?? 0);
+      q = { ...q, [key]: [f[0], f[1] + (floor - f[1]) * k, f[2] ?? 0], [yawKey]: fy + (held - fy) * k };
+      const gx = at[i * 3]! - travel[i]!, gz = at[i * 3 + 1]!;
+      goals[s ? 'L' : 'R'] = [own[0] + (gx - own[0]) * k, own[1], own[2] + (gz - own[2]) * k];
+    }
+    if (!goals.R && !goals.L) return q;
+    // the second foot's solve moves the pelvis (`plantDrop`) and so the first foot: a second pass meets both
+    q = body.plant(q, goals, 3, false);
+    return goals.R && goals.L ? body.plant(q, goals, 3, false) : q;
+  });
+}
+
+/** The mean of `v` over the frames m within `r` seconds of each frame i for which `keep(i, m)` holds (frame i always). */
+function windowMean(T: ArrayLike<number>, v: Float64Array, keep: (i: number, m: number) => boolean, r: number): Float64Array {
+  const n = v.length, out = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = v[i]!, k = 1;
+    for (let m = i - 1; keep(i, m) && T[i]! - T[m]! <= r; m--) (s += v[m]!), k++;
+    for (let m = i + 1; keep(i, m) && T[m]! - T[i]! <= r; m++) (s += v[m]!), k++;
+    out[i] = s / k;
+  }
+  return out;
+}
+
 /** The angle fields of `retarget2d` with their wrap, and its other fields: the body part of a rig's field list. */
 export const MOCAP_BODY_FIELDS: readonly MocapField[] = [
   { path: 'yaw', wrap: 4 }, { path: 'twist', wrap: 4 }, { path: 'pitch' }, { path: 'body' }, { path: 'hipTilt' },
@@ -465,7 +590,7 @@ export const MOCAP_BODY_FIELDS: readonly MocapField[] = [
   { path: 'armL', wrap: 2 * Math.PI }, { path: 'elbowL', wrap: 2 * Math.PI }, { path: 'armFwdL' }, { path: 'flexL' },
   { path: 'hip.0' }, { path: 'hip.1' }, { path: 'hip.2' },
   { path: 'footR.0' }, { path: 'footR.1' }, { path: 'footR.2' }, { path: 'footL.0' }, { path: 'footL.1' }, { path: 'footL.2' },
-  { path: 'kneeR' }, { path: 'kneeL' },
+  { path: 'kneeR' }, { path: 'kneeL' }, { path: 'footYawR', wrap: 4 }, { path: 'footYawL', wrap: 4 },
 ];
 
 const VISEMES = ['closed', 'a', 'i', 'u', 'e', 'o'] as const;

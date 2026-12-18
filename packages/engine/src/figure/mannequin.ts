@@ -27,7 +27,7 @@ import { HAND, Lathe, norm3, type Ring, type V3, type Xf } from '../puppet';
 import { rigBoard, type RigFigure, type RigParam, type RigValue } from '../rig';
 import type { SceneCtx } from '../scene';
 import { Body, bootFrame, type BodyLeg, type FigureMotion, type FigurePose, type LagChannel } from './body';
-import { MOCAP_BODY_FIELDS, MOCAP_PART_FIELDS, mocapParts, retarget2d, type MocapRig } from './mocap';
+import { MOCAP_BODY_FIELDS, MOCAP_PART_FIELDS, mocapParts, plantTrack, retarget2d, type MocapRig } from './mocap';
 import { CharacterGL, figure, limb2d, type Character, type CharacterSolve } from './character';
 import { gait, RUN, SPRINT, WALK, type Gait } from './gait';
 import { footwearPart, plainShoe, type BootLook } from './footwear';
@@ -870,4 +870,5 @@ export const MANNEQUIN_MOCAP: MocapRig<MannequinPose> = {
   rig: 'mannequin',
   fields: [...MOCAP_BODY_FIELDS, ...MOCAP_PART_FIELDS],
   pose: (rec) => ({ ...retarget2d(MOCAP_BODY, rec, NEUTRAL_BUILD.height), ...mocapParts(rec) }),
+  plant: (poses, c) => plantTrack(MOCAP_BODY, poses, c, NEUTRAL_BUILD.height),
 };

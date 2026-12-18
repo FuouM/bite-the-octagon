@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { deflateRawSync } from 'node:zlib';
+import { Body } from '@pve/engine/figure/body';
+import { MANNEQUIN_PROPORTIONS, NEUTRAL_BUILD, type MannequinPose } from '@pve/engine/figure/mannequin';
+import { plantTrack } from '@pve/engine/figure/mocap';
 import { fillGaps, footContacts } from '../src/clean.ts';
 import { decodeSimcc } from '../src/infer.ts';
 import { unzipMember } from '../src/models.ts';
@@ -67,6 +70,49 @@ describe('footContacts', () => {
     expect(c[45 * 2]).toBe(0);
     expect(c[45 * 2 + 1]).toBe(0);
     expect(c[10 * 2]).toBe(1);
+  });
+});
+
+describe('plantTrack', () => {
+  const body = new Body<MannequinPose>(MANNEQUIN_PROPORTIONS);
+  const n = 60, time = Float64Array.from({ length: n }, (_, i) => i / 30), root = new Float32Array(n * 3);
+  // a standing pose whose right foot jitters across the picture (the noise of the 2D points) and whose hips turn
+  const pose = (i: number, step = 0): MannequinPose => ({
+    yaw: 0.004 * i, hip: [0, 0, 0], footR: [8 * Math.sin(i * 2.3) + (i >= 30 ? step : 0), 0, 0], footL: [0, 0, 0],
+  });
+  const contact = (from: number, to: number) => Uint8Array.from({ length: n * 2 }, (_, k) => (k % 2 === 0 && k / 2 >= from && k / 2 < to ? 1 : 0));
+  const xs = (ps: MannequinPose[], from: number, to: number) => ps.slice(from, to).map((p) => body.pivots(p).R[0]);
+  const spread = (v: number[]) => Math.max(...v) - Math.min(...v);
+
+  it('holds the ankle joint and the turn of a planted foot, and leaves a lifted one alone', () => {
+    const raw = Array.from({ length: n }, (_, i) => pose(i));
+    const out = plantTrack(body, raw, { time, contact: contact(10, 50), root }, NEUTRAL_BUILD.height);
+    expect(spread(xs(raw, 14, 46))).toBeGreaterThan(10);
+    expect(spread(xs(out, 14, 46))).toBeLessThan(0.5);
+    const turns = out.slice(14, 46).map((p) => p.yaw! + (p.footYawR ?? 0));
+    expect(spread(turns)).toBeLessThan(1e-6);
+    expect(out[0]).toEqual(raw[0]!);
+    expect(out[59]).toEqual(raw[59]!);
+  });
+
+  it('starts a new hold when the foot moves past the tolerance, and steps between the two', () => {
+    const raw = Array.from({ length: n }, (_, i) => pose(i, 120));
+    const out = plantTrack(body, raw, { time, contact: contact(0, n), root }, NEUTRAL_BUILD.height);
+    const a = xs(out, 4, 26), b = xs(out, 34, 56);
+    expect(spread(a)).toBeLessThan(0.5);
+    expect(spread(b)).toBeLessThan(0.5);
+    expect(b[0]! - a[0]!).toBeGreaterThan(100);
+    // the step takes the ease, not one frame
+    const at = xs(out, 26, 34), moves = at.slice(1).map((x, i) => x - at[i]!);
+    expect(Math.max(...moves)).toBeLessThan(0.6 * (b[0]! - a[0]!));
+  });
+
+  it('holds the foot still in the picture while the performer travels', () => {
+    const r = Float32Array.from({ length: n * 3 }, (_, k) => (k % 3 === 0 ? (k / 3) * 0.002 : 0));
+    const raw = Array.from({ length: n }, (_, i) => pose(i));
+    const out = plantTrack(body, raw, { time, contact: contact(10, 50), root: r }, NEUTRAL_BUILD.height);
+    const world = out.slice(14, 46).map((p, j) => body.pivots(p).R[0] + r[(j + 14) * 3]! * NEUTRAL_BUILD.height);
+    expect(spread(world)).toBeLessThan(0.5);
   });
 });
 
