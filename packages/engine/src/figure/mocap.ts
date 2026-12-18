@@ -154,6 +154,8 @@ export interface MocapRig<P> {
   fields: readonly MocapField[];
   pose(rec: MocapRecord): P;
   plant?(poses: P[], c: TrackContacts): P[];
+  /** The pose that a long gap fades to (`fadeGaps`); none: every field 0 (the rig's rest). */
+  base?: P;
 }
 
 const getPath = (o: unknown, path: string): unknown => path.split('.').reduce<unknown>((v, k) => (v == null ? undefined : (v as Record<string, unknown>)[k]), o);
@@ -188,6 +190,44 @@ export function unwrapRows(rows: number[][], fields: readonly MocapField[]): num
       rows[i]![j] = rows[i]![j]! - Math.round((rows[i]![j]! - prev) / f.wrap) * f.wrap;
     }
   });
+  return rows;
+}
+
+/** How a long gap of a track fades: the pose holds `hold` s into the gap, then goes to the base pose over `fade` s
+ *  (and back again before the person is seen again). */
+export interface GapFade { hold: number; fade: number }
+export const GAP_FADE: GapFade = { hold: 0.25, fade: 0.5 };
+
+/**
+ * Rows of poses (after `unwrapRows`) with the frames where the person is lost (`lost[i]` 1) faded toward the row
+ * `base`: the weight of the base is `smooth((d - hold) / fade)`, d the seconds to the nearest seen frame (a gap at
+ * the start or the end of the clip has one side only). An angle field goes to the base angle nearest its value (by its
+ * wrap), so it never spins; a choice switches at the half. Returns the rows, changed in place.
+ */
+export function fadeGaps(rows: number[][], fields: readonly MocapField[], base: readonly number[], time: ArrayLike<number>, lost: ArrayLike<number>, o: GapFade = GAP_FADE): number[][] {
+  const n = rows.length;
+  // seconds to the last seen frame before each frame, and to the next one after it
+  const before = new Float64Array(n).fill(Infinity), after = new Float64Array(n).fill(Infinity);
+  for (let i = 0, last = -1; i < n; i++) {
+    if (!lost[i]) last = i;
+    else if (last >= 0) before[i] = time[i]! - time[last]!;
+  }
+  for (let i = n - 1, next = -1; i >= 0; i--) {
+    if (!lost[i]) next = i;
+    else if (next >= 0) after[i] = time[next]! - time[i]!;
+  }
+  for (let i = 0; i < n; i++) {
+    if (!lost[i]) continue;
+    const d = Math.min(before[i]!, after[i]!);
+    if (!Number.isFinite(d)) continue;
+    const k = smooth(Math.max(0, Math.min(1, (d - o.hold) / o.fade)));
+    if (k <= 0) continue;
+    const r = rows[i]!;
+    fields.forEach((f, j) => {
+      const b = f.wrap ? base[j]! + Math.round((r[j]! - base[j]!) / f.wrap) * f.wrap : base[j]!;
+      r[j] = f.choices ? (k < 0.5 ? r[j]! : b) : r[j]! + (b - r[j]!) * k;
+    });
+  }
   return rows;
 }
 
@@ -389,6 +429,9 @@ export interface MocapRecord {
   /** A 3D body: the turn of each foot, heel to toe (turn units, as `yaw`). */
   footTurnR?: number;
   footTurnL?: number;
+  /** A 3D body: the pitch of each foot, heel to toe against its usual pitch in the clip (rad, + toes down). */
+  footPitchR?: number;
+  footPitchL?: number;
 }
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -411,6 +454,8 @@ function pick(b: Bone2D, score: (d: V3) => number, d3?: V3): V3 {
 
 /** How far a foot may turn against the hips (turn units). */
 const FOOT_TURN = 0.6;
+/** How far a foot may pitch (rad): toes up, toes down. */
+const FOOT_PITCH = [0.6, 1.0] as const;
 
 /**
  * The body fields of a pose from a record, for a figure `body` that stands `height` units tall: the turn, the bow and
@@ -454,6 +499,8 @@ export function retarget2d<P extends FigurePose>(body: Body<P>, rec: MocapRecord
       // a shin turns back from its thigh: the candidate that does so the least wins
       return a <= ta + 0.05 ? 10 - Math.abs(ta - a) : -Math.abs(ta - a);
     }, rec.dir3?.[`shin${n}`]);
+    const fp = s < 0 ? rec.footPitchR : rec.footPitchL;
+    if (fp !== undefined) (p as Record<string, unknown>)[`footPitch${n}`] = Math.max(-FOOT_PITCH[0], Math.min(FOOT_PITCH[1], fp));
     const turn = s < 0 ? rec.footTurnR : rec.footTurnL;
     if (turn !== undefined) {
       const rel = turn - rec.yaw;
@@ -607,7 +654,7 @@ export const MOCAP_BODY_FIELDS: readonly MocapField[] = [
   { path: 'armL', wrap: 2 * Math.PI }, { path: 'elbowL', wrap: 2 * Math.PI }, { path: 'armFwdL' }, { path: 'flexL' },
   { path: 'hip.0' }, { path: 'hip.1' }, { path: 'hip.2' },
   { path: 'footR.0' }, { path: 'footR.1' }, { path: 'footR.2' }, { path: 'footL.0' }, { path: 'footL.1' }, { path: 'footL.2' },
-  { path: 'kneeR' }, { path: 'kneeL' }, { path: 'footYawR', wrap: 4 }, { path: 'footYawL', wrap: 4 },
+  { path: 'kneeR' }, { path: 'kneeL' }, { path: 'footYawR', wrap: 4 }, { path: 'footYawL', wrap: 4 }, { path: 'footPitchR' }, { path: 'footPitchL' },
 ];
 
 const VISEMES = ['closed', 'a', 'i', 'u', 'e', 'o'] as const;

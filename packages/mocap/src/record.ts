@@ -54,7 +54,8 @@ export interface ClipRecords {
 /**
  * The records of a clip. `kp`: n frames of 133 points (x, y, score), gaps filled and smoothed; `fill`: the fill state
  * of each point (`fillGaps`); `face`: the face rows (`faceFields`). `body`: a 3D body: where a frame has one, the
- * bones take its directions, the turn of the hips and of the shoulders comes from it, and the feet get their turn.
+ * bones take its directions, the turn of the hips and of the shoulders comes from it, and the feet get their turn and
+ * pitch.
  */
 export function clipRecords(kp: Float32Array, fill: Uint8Array, time: Float64Array, face: Float32Array, threshold: number, body?: Body3D): ClipRecords {
   const n = time.length;
@@ -128,6 +129,13 @@ export function clipRecords(kp: Float32Array, fill: Uint8Array, time: Float64Arr
     const v = Float32Array.from({ length: n }, (_, i) => along(i, a!, b!));
     for (let i = 1; i < n; i++) v[i] = v[i]! - Math.round((v[i]! - v[i - 1]!) / (2 * Math.PI)) * 2 * Math.PI;
     return smoothSeries(v, time, 1, 0.08);
+  }) : null;
+  // the pitch of each foot, heel to toe below the level (y down), against its median in the clip: the usual foot is
+  // flat, and a camera that looks down tilts every foot alike
+  const footPitch = body ? [[M.heelR, M.toeR], [M.heelL, M.toeL]].map(([a, b]) => {
+    const v = Float32Array.from({ length: n }, (_, i) => Math.atan2(P3(i, b!, 1) - P3(i, a!, 1), Math.hypot(P3(i, b!, 0) - P3(i, a!, 0), P3(i, b!, 2) - P3(i, a!, 2))));
+    const m = quantile(v, 0.5);
+    return smoothSeries(v.map((x) => x - m), time, 1, 0.08);
   }) : null;
 
   // head: the eye line against the shoulder line, the nose against the eyes; held where the face is not seen
@@ -214,7 +222,7 @@ export function clipRecords(kp: Float32Array, fill: Uint8Array, time: Float64Arr
       hipTilt: Math.max(-0.4, Math.min(0.4, Math.atan2(hv[1]!, Math.abs(hv[0]!) || 1e-6) * front)),
       head: hR[i]!, headYaw: hY[i]!, headPitch: hP[i]!, lift,
       curlR: cR, curlL: cL, face: f,
-      ...(body?.seen[i] ? { dir3, footTurnR: footTurn![0]![i]! / TURN, footTurnL: footTurn![1]![i]! / TURN } : {}),
+      ...(body?.seen[i] ? { dir3, footTurnR: footTurn![0]![i]! / TURN, footTurnL: footTurn![1]![i]! / TURN, footPitchR: footPitch![0]![i]!, footPitchL: footPitch![1]![i]! } : {}),
     });
   }
   return { records, root, feet, size };

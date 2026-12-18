@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { Mocap, validateTrack, type TrackHeader } from '../src/figure/mocap.ts';
+import { fadeGaps, Mocap, validateTrack, type TrackHeader } from '../src/figure/mocap.ts';
 
 const SHA = 'ab'.repeat(32);
 
@@ -88,5 +88,29 @@ describe('Mocap sampler', () => {
 
   it('throws for a rig whose pose is not loaded', () => {
     expect(() => make().pose('teto', 0)).toThrow("no loaded pose for rig 'teto'");
+  });
+});
+
+describe('fadeGaps', () => {
+  const fields = [{ path: 'yaw', wrap: 4 }, { path: 'armR' }, { path: 'handR', choices: ['open', 'fist'] }];
+  const time = Array.from({ length: 41 }, (_, i) => i * 0.05);
+  // seen for frames 0..9 and 31..40, lost for 10..30 (1 s): yaw 4.1 (a full turn past 0.1), arm 1, a fist
+  const rows = () => time.map(() => [4.1, 1, 1]);
+  const lost = time.map((_, i) => (i >= 10 && i <= 30 ? 1 : 0));
+
+  it('holds the pose at the start of a gap, reaches the base in its middle, and never spins an angle', () => {
+    const out = fadeGaps(rows(), fields, [0, 0, 0], time, lost, { hold: 0.25, fade: 0.2 });
+    expect(out[11]).toEqual([4.1, 1, 1]);
+    expect(out[20]![0]).toBeCloseTo(4, 6);
+    expect(out[20]![1]).toBeCloseTo(0, 6);
+    expect(out[20]![2]).toBe(0);
+    expect(out[29]).toEqual([4.1, 1, 1]);
+    expect(out[5]).toEqual([4.1, 1, 1]);
+  });
+
+  it('fades a gap at the end of the clip from its seen side only', () => {
+    const end = time.map((_, i) => (i >= 10 ? 1 : 0));
+    const out = fadeGaps(rows(), fields, [0, 0, 0], time, end, { hold: 0.25, fade: 0.2 });
+    expect(out[40]![1]).toBeCloseTo(0, 6);
   });
 });

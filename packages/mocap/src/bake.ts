@@ -2,7 +2,7 @@
 // then the clean-up (gaps, two-sided smoothing), the records, the foot contacts, the face and the pose of each rig
 // with its planted feet held (`MocapRig.plant`).
 // Nothing here writes files: `pve track` writes the channels and the header (packages/cli/src/track.ts).
-import { encodePose, unwrapRows, type MocapRig } from '@pve/engine/figure/mocap';
+import { encodePose, fadeGaps, unwrapRows, type MocapRig } from '@pve/engine/figure/mocap';
 import { fillGaps, fillRows, footContacts, smoothSeries } from './clean';
 import { decodeFrames, probeVideo, type VideoInfo } from './decode';
 import { faceFields, faceMeasure } from './face';
@@ -32,6 +32,15 @@ export interface BakeOptions {
   /** A body3d model (InstantHMR): the 3D body of each frame from the person's box. None: the 2D points alone. */
   body3d?: string;
   onProgress?: (p: { frame: number; t: number; fps: number }) => void;
+}
+
+/** COCO-WholeBody body points from the shoulders to the ankles (5..16). */
+const LIMBS = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+
+/** The frames where the person is lost: fewer than half of the limb points are seen or bridged over a short gap
+ *  (`fillGaps` 0 or 1); the rest hold over a long gap or were never seen. */
+export function lostFrames(fill: Uint8Array, n: number): Uint8Array {
+  return Uint8Array.from({ length: n }, (_, i) => (LIMBS.filter((j) => fill[i * KP + j]! <= 1).length < LIMBS.length / 2 ? 1 : 0));
 }
 
 /** Sigma (s) of the smoothing of the root x and y: the hips of the 2D points jitter by a few px a frame. */
@@ -100,10 +109,12 @@ export async function bake(o: BakeOptions): Promise<Baked> {
   // the travel steadied: the planted feet hold against it (`plantTrack`), and a scene moves the figure by it
   const root = smoothSeries(rec.root, time, 3, ROOT_SMOOTH);
   for (let i = 0; i < n; i++) root[i * 3 + 2] = rec.root[i * 3 + 2]!;
+  const lost = lostFrames(fill, n);
   const poses = o.rigs.map((rig): BakedPose => {
     const each = rec.records.map((r) => rig.pose(r));
     const posed = rig.plant ? rig.plant(each, { time, contact, root }) : each;
-    const rowsOf = unwrapRows(posed.map((p) => encodePose(p, rig.fields)), rig.fields);
+    // a long gap holds the last pose, then fades to the rig's base pose
+    const rowsOf = fadeGaps(unwrapRows(posed.map((p) => encodePose(p, rig.fields)), rig.fields), rig.fields, encodePose(rig.base ?? {}, rig.fields), time, lost);
     const out = new Float32Array(n * rig.fields.length);
     rowsOf.forEach((r, i) => out.set(r, i * rig.fields.length));
     const choices = Object.fromEntries(rig.fields.filter((f) => f.choices).map((f) => [f.path, [...f.choices!]]));
