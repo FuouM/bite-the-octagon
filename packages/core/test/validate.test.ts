@@ -105,7 +105,24 @@ describe('validateVideo', () => {
     ['transition pre is negative', (j) => (j.transitions[0].pre = -1), 'transitions[0].pre'],
     ['transition has zero length', (j) => ((j.transitions[0].pre = 0), (j.transitions[0].post = 0)), 'transitions[0]'],
     ['transition has a clip field', (j) => (j.transitions[0].xfade = 1), 'transitions[0].xfade'],
+    ['timing is a string', (j) => (j.timing = 'measured'), 'timing'],
+    ['timing.offsets is unknown', (j) => (j.timing = { offsets: 'tempo' }), 'timing.offsets'],
+    ['timing has an unknown field', (j) => (j.timing = { offsets: 'measured', snap: 1 }), 'timing.snap'],
   ];
+
+  it('accepts timing.offsets "linear" and "measured"', () => {
+    for (const offsets of ['linear', 'measured']) {
+      const json = designSample();
+      json.timing = { offsets };
+      expect(validateVideo(json).ok).toBe(true);
+    }
+  });
+
+  it('accepts a marker name with a hyphen', () => {
+    const json = designSample();
+    json.markers['hook-2'] = { at: 3 };
+    expect(validateVideo(json).ok).toBe(true);
+  });
 
   for (const [name, mutate, path] of cases) {
     it(`reports ${path} when ${name}`, () => {

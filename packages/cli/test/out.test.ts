@@ -29,6 +29,25 @@ describe('formatters', () => {
     expect(fmtBarBeat(timing, 0.1)).toBe('0.1');
   });
 
+  test('fmtBarBeat after the last downbeat extrapolates the bar grid', () => {
+    // 120 bpm, 100 beats from 0 (to 49.5 s), the last downbeat at 48 s, the song ends at 50 s
+    const beats = Array.from({ length: 100 }, (_, i) => i * 0.5);
+    const song = new TimingData({ duration: 50, bpm: 120, beatPeriod: 0.5, beats, downbeats: beats.filter((_, i) => i % 4 === 0), lines: [], sections: [] });
+    expect(fmtBarBeat(song, 48)).toBe('25.1');
+    expect(fmtBarBeat(song, 49.3)).toBe('25.3');
+    expect(fmtBarBeat(song, 50)).toBe('26.1');
+    expect(fmtBarBeat(song, 50.6)).toBe('26.2');
+    // a pickup beat before the first downbeat, and a time after the last beat
+    const pickup = new TimingData({
+      duration: 5, bpm: 120, beatPeriod: 0.5,
+      beats: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4], downbeats: [0.5, 2.5], lines: [], sections: [],
+    });
+    expect(fmtBarBeat(pickup, 0.2)).toBe('0.1');
+    expect(fmtBarBeat(pickup, 0.5)).toBe('1.1');
+    expect(fmtBarBeat(pickup, 4.6)).toBe('3.1');
+    expect(fmtBarBeat(pickup, 4.2)).toBe('2.4');
+  });
+
   test('fmtBeatOffset: signed ms from the nearest beat', () => {
     expect(fmtBeatOffset(timing, 1.0004)).toBe('on beat');
     expect(fmtBeatOffset(timing, 1.031)).toBe('+31ms');

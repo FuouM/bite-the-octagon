@@ -48,6 +48,20 @@ export interface Transition {
   brief?: string;
 }
 
+/**
+ * How a `b` or `bar` offset in a time expression moves a time.
+ * `linear` (the default): one beat is 60 / bpm seconds of the song and one bar is 4 beats.
+ * `measured`: each offset moves along the measured beat or downbeat grid, so `bar:12+1bar` is `bar:13`
+ * also where the tempo changes. Frame and second offsets are linear in both modes.
+ */
+export type OffsetMode = 'linear' | 'measured';
+
+/** Options for the time expressions of one edit. */
+export interface TimingOptions {
+  /** Default `linear`. */
+  offsets?: OffsetMode;
+}
+
 export interface VideoJson {
   v: 2;
   title: string;
@@ -63,6 +77,8 @@ export interface VideoJson {
   overlay?: string;
   /** Project defaults for PostParams. */
   post?: Record<string, unknown>;
+  /** Options for the time expressions. */
+  timing?: TimingOptions;
 }
 
 export interface ResolvedClip {
@@ -101,6 +117,8 @@ export interface ResolvedVideo {
   transitions: ResolvedTransition[];
   overlay?: string;
   post?: Record<string, unknown>;
+  /** Set only when the edit uses `measured` offsets. Locator commands resolve their expressions in the same mode. */
+  offsets?: OffsetMode;
 }
 
 export type LintSeverity = 'error' | 'warning' | 'info';

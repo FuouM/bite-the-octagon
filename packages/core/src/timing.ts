@@ -47,7 +47,11 @@ function pickMatch<T>(kind: string, query: string, matches: T[], nth: number | u
   return matches[nth]!;
 }
 
-/** Continuous index on a sorted grid: 0 at grid[0], fractional between points, extrapolated outside. */
+/**
+ * Continuous index on a sorted grid: 0 at grid[0], fractional between points, extrapolated outside.
+ * Outside the grid, the period of the nearest interval (the first or the last) extrapolates. timeAt uses
+ * the same rule, so the two functions are inverses everywhere.
+ */
 function indexAt(grid: number[], t: number): number {
   if (t <= grid[0]!) {
     return (t - grid[0]!) / (grid[1]! - grid[0]!);
@@ -66,12 +70,14 @@ function indexAt(grid: number[], t: number): number {
   return lo + (t - grid[lo]!) / (grid[hi]! - grid[lo]!);
 }
 
-/** Time of a fractional grid index. Outside the grid, the mean period extrapolates. */
+/**
+ * Time of a fractional grid index. Outside the grid, the period of the nearest interval (the first or the
+ * last) extrapolates, as in indexAt.
+ */
 function timeAt(grid: number[], i: number): number {
   const n = grid.length;
-  const period = (grid[n - 1]! - grid[0]!) / (n - 1);
-  if (i <= 0) return grid[0]! + i * period;
-  if (i >= n - 1) return grid[n - 1]! + (i - (n - 1)) * period;
+  if (i <= 0) return grid[0]! + i * (grid[1]! - grid[0]!);
+  if (i >= n - 1) return grid[n - 1]! + (i - (n - 1)) * (grid[n - 1]! - grid[n - 2]!);
   const k = Math.floor(i);
   return grid[k]! + (grid[k + 1]! - grid[k]!) * (i - k);
 }

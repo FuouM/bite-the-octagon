@@ -9,15 +9,18 @@ export type {
   LintResult,
   LintSeverity,
   Marker,
+  OffsetMode,
   ResolvedClip,
   ResolvedTransition,
   ResolvedVideo,
   TimeValue,
+  TimingOptions,
   Transition,
   VideoJson,
 } from './types.ts';
 export { foldText, TimingData, TimingError, type TimingErrorCode } from './timing.ts';
 export {
+  markerAmbiguities,
   parseExpression,
   resolveAnchor,
   resolveVideo,
@@ -26,6 +29,8 @@ export {
   type Edge,
   type ErrorCode,
   type ExpressionNode,
+  type MarkerAmbiguity,
+  type MarkerReading,
   type OffsetNode,
   type OffsetUnit,
   type ResolveContext,

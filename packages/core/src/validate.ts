@@ -14,7 +14,9 @@ export type ValidateResult = { ok: true; video: VideoJson } | { ok: false; error
 /** Marker names and clip ids. Expressions refer to them as `@name` and `clip:id.start`. */
 const ID_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
-const ROOT_KEYS = ['v', 'title', 'fps', 'size', 'markers', 'clips', 'transitions', 'overlay', 'post'];
+const ROOT_KEYS = ['v', 'title', 'fps', 'size', 'markers', 'clips', 'transitions', 'overlay', 'post', 'timing'];
+const TIMING_KEYS = ['offsets'];
+const OFFSET_MODES = ['linear', 'measured'];
 const MARKER_KEYS = ['at'];
 const CLIP_KEYS = ['id', 'scene', 'at', 'to', 'params', 'samples', 'xfade', 'brief'];
 const SAMPLES_KEYS = ['max'];
@@ -179,6 +181,17 @@ export function validateVideo(json: unknown): ValidateResult {
 
   if (json.overlay !== undefined) checkName(json.overlay, 'overlay');
   if (json.post !== undefined && !isObject(json.post)) fail('post', 'must be an object');
+  if (json.timing !== undefined) {
+    if (!isObject(json.timing)) {
+      fail('timing', 'must be an object with "offsets"');
+    } else {
+      checkKeys(json.timing, TIMING_KEYS, 'timing');
+      const mode = json.timing.offsets;
+      if (mode !== undefined && (typeof mode !== 'string' || !OFFSET_MODES.includes(mode))) {
+        fail('timing.offsets', `must be one of ${OFFSET_MODES.map((m) => `"${m}"`).join(', ')}`);
+      }
+    }
+  }
 
   if (errors.length > 0) return { ok: false, errors };
   return { ok: true, video: json as unknown as VideoJson };

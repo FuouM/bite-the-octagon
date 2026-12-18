@@ -12,21 +12,36 @@
 //   Offset      ::= ('+'|'-') Number ('f'|'b'|'bar'|'s')?
 // beat:N is 0-based (beat:0 = first beat). bar:N is 1-based (bar:1 = first downbeat).
 // #n is 0-based. Without #n, a lyric, word or syl query must match exactly once.
+// Every number and every result must be finite.
+//
+// A marker name can contain '-', so `@hook-2` has two readings: the marker `hook-2`, or the marker `hook`
+// minus 2 seconds. A defined marker with the longest name wins. `pve check` warns when two readings name
+// defined markers. A space before the offset (`@hook -2`) always means the offset.
 
 import { TimingData, TimingError } from './timing.ts';
-import type { ResolvedClip, ResolvedTransition, ResolvedVideo, TimeValue, VideoJson } from './types.ts';
+import type { OffsetMode, ResolvedClip, ResolvedTransition, ResolvedVideo, TimeValue, VideoJson } from './types.ts';
 
-export type ErrorCode = 'SYNTAX_ERROR' | 'AMBIGUOUS_QUERY' | 'TOLERANCE_EXCEEDED' | 'UNRESOLVED_ANCHOR' | 'CIRCULAR_REFERENCE';
+export type ErrorCode =
+  | 'SYNTAX_ERROR'
+  | 'AMBIGUOUS_QUERY'
+  | 'TOLERANCE_EXCEEDED'
+  | 'UNRESOLVED_ANCHOR'
+  | 'CIRCULAR_REFERENCE'
+  | 'NON_FINITE_TIME'
+  | 'INVALID_SPAN';
 
 export class ResolveError extends Error {
   readonly code: ErrorCode;
   /** JSON path in video.json, for example `clips[3].at`, when the error comes from resolveVideo. */
   readonly path?: string;
-  constructor(code: ErrorCode, message: string, path?: string) {
+  /** For INVALID_SPAN: the resolved start and end of the clip. */
+  readonly span?: { start: number; end: number };
+  constructor(code: ErrorCode, message: string, path?: string, span?: { start: number; end: number }) {
     super(path ? `${path}: ${message}` : message);
     this.name = 'ResolveError';
     this.code = code;
     this.path = path;
+    if (span) this.span = span;
   }
 }
 
@@ -54,10 +69,21 @@ export type TargetNode =
   | { kind: 'end' }
   | { kind: 'number'; value: number };
 
+/** One reading of a marker clause: the marker name and the offsets after it. */
+export interface MarkerReading {
+  name: string;
+  offsets: OffsetNode[];
+}
+
 export interface AnchorClauseNode {
   target: TargetNode;
   snap?: SnapDirectiveKind;
   offsets: OffsetNode[];
+  /**
+   * Set only when a marker clause has more than one reading (`@hook-2`). The longest name is first. The
+   * last reading is `target` with `offsets`.
+   */
+  markerReadings?: MarkerReading[];
 }
 
 export interface ExpressionNode {
@@ -72,6 +98,10 @@ export interface ResolveContext {
   marker?: (name: string) => number;
   /** Time of `clip:id.start` or `clip:id.end`. Throws a ResolveError when the clip does not resolve. */
   clipEdge?: (clipId: string, edge: Edge) => number;
+  /** True when the marker `name` is defined. Without it, `@hook-2` reads as `@hook` minus 2 seconds. */
+  hasMarker?: (name: string) => boolean;
+  /** How `b` and `bar` offsets move a time. Default `linear`. */
+  offsets?: OffsetMode;
 }
 
 const DEFAULT_SNAP_TOL_SEC = 0.02;
@@ -91,16 +121,9 @@ function parseAnchorClause(clauseStr: string): AnchorClauseNode {
   }
 
   // Offsets are at the end of the clause. Read them from right to left.
-  let remaining = clauseStr;
-  const offsets: OffsetNode[] = [];
-  const offsetRegex = /[+-]\s*\d+(?:\.\d+)?(?:f|bar|b|s)?$/;
-  while (true) {
-    remaining = remaining.trim();
-    const match = remaining.match(offsetRegex);
-    if (!match || match.index === undefined) break;
-    offsets.unshift(parseOffset(match[0].replace(/\s+/g, '')));
-    remaining = remaining.slice(0, match.index).trim();
-  }
+  const split = splitOffsets(clauseStr);
+  let remaining = split.rest;
+  const offsets = split.offsets;
 
   // A snap directive is an '@' after the target. A marker target starts with '@'.
   let snap: SnapDirectiveKind | undefined;
@@ -113,7 +136,45 @@ function parseAnchorClause(clauseStr: string): AnchorClauseNode {
     throw new ResolveError('SYNTAX_ERROR', `Invalid snap directive "@${cand}" in "${clauseStr}"`);
   }
 
-  return { target: parseTarget(remaining.trim()), snap, offsets };
+  const target = parseTarget(remaining.trim());
+  const clause: AnchorClauseNode = { target, snap, offsets };
+  const readings = snap === undefined ? markerReadings(clauseStr, target) : undefined;
+  if (readings) clause.markerReadings = readings;
+  return clause;
+}
+
+const OFFSET_REGEX = /[+-]\s*\d+(?:\.\d+)?(?:f|bar|b|s)?$/;
+
+/** Splits the offsets from the end of a clause. `rest` is the text before them. */
+function splitOffsets(s: string): { rest: string; offsets: OffsetNode[] } {
+  let rest = s;
+  const offsets: OffsetNode[] = [];
+  while (true) {
+    rest = rest.trim();
+    const match = rest.match(OFFSET_REGEX);
+    if (!match || match.index === undefined) break;
+    offsets.unshift(parseOffset(match[0].replace(/\s+/g, '')));
+    rest = rest.slice(0, match.index).trim();
+  }
+  return { rest, offsets };
+}
+
+/**
+ * The readings of a marker clause whose name runs into its offsets with no space (`@hook-2`, `@a-1-2b`).
+ * Each '-' in the name can start the offsets. The longest name is first. Undefined when there is only one.
+ */
+function markerReadings(clauseStr: string, target: TargetNode): MarkerReading[] | undefined {
+  if (target.kind !== 'marker') return undefined;
+  const m = clauseStr.match(/^@\s*([A-Za-z_][A-Za-z0-9_-]*)/);
+  const id = m?.[1];
+  if (!m || !id || id.length <= target.name.length || !id.startsWith(target.name)) return undefined;
+  const rest = clauseStr.slice(m[0].length);
+  const readings: MarkerReading[] = [];
+  for (let k = id.length; k > 0; k = id.lastIndexOf('-', k - 1)) {
+    const tail = splitOffsets(id.slice(k) + rest);
+    if (tail.rest === '') readings.push({ name: id.slice(0, k), offsets: tail.offsets });
+  }
+  return readings.length > 1 ? readings : undefined;
 }
 
 function parseOffset(s: string): OffsetNode {
@@ -122,7 +183,11 @@ function parseOffset(s: string): OffsetNode {
   if (!match) {
     throw new ResolveError('SYNTAX_ERROR', `Invalid offset syntax: "${s}"`);
   }
-  return { sign, amount: Number(match[1]), unit: (match[2] ?? 's') as OffsetUnit };
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount)) {
+    throw new ResolveError('SYNTAX_ERROR', `Offset "${s}" is not a finite number`);
+  }
+  return { sign, amount, unit: (match[2] ?? 's') as OffsetUnit };
 }
 
 /** Splits a trailing `.end` from a lyric, word, syl or section reference. */
@@ -147,8 +212,8 @@ function splitNth(prefix: string, inner: string): { text: string; nth?: number }
 function parseGridNumber(prefix: string, s: string): number {
   const numStr = s.slice(prefix.length).trim();
   const n = Number(numStr);
-  if (numStr.length === 0 || Number.isNaN(n)) {
-    throw new ResolveError('SYNTAX_ERROR', `Invalid number "${numStr}" in "${s}"`);
+  if (numStr.length === 0 || !Number.isFinite(n)) {
+    throw new ResolveError('SYNTAX_ERROR', `Invalid number "${numStr}" in "${s}" (it must be finite)`);
   }
   return n;
 }
@@ -188,7 +253,7 @@ function parseTarget(s: string): TargetNode {
     if (tolIdx !== -1) {
       const tolStr = body.slice(tolIdx + ':tol='.length).trim();
       tol = Number(tolStr);
-      if (tolStr.length === 0 || Number.isNaN(tol)) {
+      if (tolStr.length === 0 || !Number.isFinite(tol)) {
         throw new ResolveError('SYNTAX_ERROR', `Invalid tolerance value in lyric target: "${s}"`);
       }
       textAndNth = body.slice(0, tolIdx);
@@ -228,6 +293,9 @@ function parseTarget(s: string): TargetNode {
 
   const num = Number(s);
   if (!Number.isNaN(num)) {
+    if (!Number.isFinite(num)) {
+      throw new ResolveError('SYNTAX_ERROR', `"${s}" is not a finite number of seconds`);
+    }
     return { kind: 'number', value: num };
   }
 
@@ -236,6 +304,9 @@ function parseTarget(s: string): TargetNode {
 
 export function resolveAnchor(expr: TimeValue, context: ResolveContext): number {
   if (typeof expr === 'number') {
+    if (!Number.isFinite(expr)) {
+      throw new ResolveError('NON_FINITE_TIME', `Time ${expr} is not a finite number of seconds`);
+    }
     return expr;
   }
 
@@ -245,10 +316,13 @@ export function resolveAnchor(expr: TimeValue, context: ResolveContext): number 
     try {
       return resolveClause(clause, context);
     } catch (err) {
-      // Ambiguity, syntax errors and cycles are never hidden by a `||` alternative.
+      // Ambiguity, syntax errors, cycles and non-finite results are never hidden by a `||` alternative.
       if (
         err instanceof ResolveError &&
-        (err.code === 'AMBIGUOUS_QUERY' || err.code === 'SYNTAX_ERROR' || err.code === 'CIRCULAR_REFERENCE')
+        (err.code === 'AMBIGUOUS_QUERY' ||
+          err.code === 'SYNTAX_ERROR' ||
+          err.code === 'CIRCULAR_REFERENCE' ||
+          err.code === 'NON_FINITE_TIME')
       ) {
         throw err;
       }
@@ -262,10 +336,18 @@ export function resolveAnchor(expr: TimeValue, context: ResolveContext): number 
   throw new ResolveError('UNRESOLVED_ANCHOR', lastError instanceof Error ? lastError.message : `Failed to resolve anchor: "${expr}"`);
 }
 
+/** The reading of a clause to resolve: the first marker reading whose marker is defined, else the clause as parsed. */
+function readingOf(clause: AnchorClauseNode, context: ResolveContext): { target: TargetNode; offsets: OffsetNode[] } {
+  const hasMarker = context.hasMarker;
+  const reading = hasMarker ? clause.markerReadings?.find((r) => hasMarker(r.name)) : undefined;
+  return reading ? { target: { kind: 'marker', name: reading.name }, offsets: reading.offsets } : clause;
+}
+
 function resolveClause(clause: AnchorClauseNode, context: ResolveContext): number {
   const { timing, fps } = context;
-  let rawTime = resolveTarget(clause.target, context);
-  const tol = clause.target.kind === 'lyric' && clause.target.tol !== undefined ? clause.target.tol : DEFAULT_SNAP_TOL_SEC;
+  const { target, offsets } = readingOf(clause, context);
+  let rawTime = resolveTarget(target, context);
+  const tol = target.kind === 'lyric' && target.tol !== undefined ? target.tol : DEFAULT_SNAP_TOL_SEC;
 
   switch (clause.snap) {
     case undefined:
@@ -296,12 +378,24 @@ function resolveClause(clause: AnchorClauseNode, context: ResolveContext): numbe
     }
   }
 
+  // Offsets apply one at a time, after the snap. In `measured` mode a beat or bar offset moves along the
+  // measured grid. Otherwise it uses the song BPM (one bar = 4 beats).
   const secPerBeat = 60 / timing.bpm;
-  for (const offset of clause.offsets) {
-    const unitSec = { f: 1 / fps, b: secPerBeat, bar: 4 * secPerBeat, s: 1 }[offset.unit];
-    rawTime += offset.sign * offset.amount * unitSec;
+  const measured = context.offsets === 'measured';
+  for (const offset of offsets) {
+    const delta = offset.sign * offset.amount;
+    if (measured && offset.unit === 'b') {
+      rawTime = timing.timeOfBeat(timing.beatAt(rawTime) + delta);
+    } else if (measured && offset.unit === 'bar') {
+      rawTime = timing.timeOfBar(timing.barAt(rawTime) + delta);
+    } else {
+      rawTime += delta * { f: 1 / fps, b: secPerBeat, bar: 4 * secPerBeat, s: 1 }[offset.unit];
+    }
   }
 
+  if (!Number.isFinite(rawTime)) {
+    throw new ResolveError('NON_FINITE_TIME', `The expression gives ${rawTime}, not a finite time`);
+  }
   return rawTime;
 }
 
@@ -426,6 +520,8 @@ export function resolveVideo(video: VideoJson, timing: TimingData): ResolvedVide
   const context: ResolveContext = {
     timing,
     fps: video.fps,
+    offsets: video.timing?.offsets,
+    hasMarker: (name) => Object.hasOwn(video.markers, name),
     marker: markerTime,
     clipEdge: (clipId, edge) => {
       const i = clipIndex.get(clipId);
@@ -444,6 +540,17 @@ export function resolveVideo(video: VideoJson, timing: TimingData): ResolvedVide
   const clips: ResolvedClip[] = video.clips.map((clip, i) => {
     const start = clipStart(i);
     const end = clipEnd(i);
+    if (!(Number.isFinite(start) && Number.isFinite(end) && end > start)) {
+      // the field that sets the end: `to`, the `at` of the next clip, or the end of the song
+      const endField = clip.to !== undefined ? `clips[${i}].to` : i + 1 < video.clips.length ? `clips[${i + 1}].at` : 'end';
+      const path = endField === 'end' ? `clips[${i}].at` : endField;
+      throw new ResolveError(
+        'INVALID_SPAN',
+        `Clip '${clip.id}' starts at ${start} (clips[${i}].at) and ends at ${end} (${endField}): a clip needs a finite end after its start`,
+        path,
+        { start, end },
+      );
+    }
     const resolved: ResolvedClip = {
       id: clip.id,
       start,
@@ -487,5 +594,53 @@ export function resolveVideo(video: VideoJson, timing: TimingData): ResolvedVide
   };
   if (video.overlay !== undefined) out.overlay = video.overlay;
   if (video.post !== undefined) out.post = video.post;
+  if (video.timing?.offsets === 'measured') out.offsets = 'measured';
+  return out;
+}
+
+function fmtOffsets(offsets: OffsetNode[]): string {
+  return offsets.map((o) => ` ${o.sign < 0 ? '-' : '+'}${o.amount}${o.unit}`).join('');
+}
+
+/** A marker reference with more than one reading that names a defined marker. */
+export interface MarkerAmbiguity {
+  /** JSON path of the expression, for example `clips[3].at`. */
+  path: string;
+  expr: string;
+  /** The reading that resolves: the defined marker with the longest name, with its offsets. */
+  used: string;
+  /** The other readings that also name a defined marker. */
+  others: string[];
+}
+
+/**
+ * The marker references of a video.json that read in two ways with defined markers: `@hook-2` when both
+ * `hook-2` and `hook` are markers. The resolver uses the longest name. Expressions that do not parse are left out.
+ */
+export function markerAmbiguities(video: VideoJson): MarkerAmbiguity[] {
+  const exprs: [string, TimeValue][] = [
+    ...Object.entries(video.markers).map(([name, m]): [string, TimeValue] => [`markers.${name}.at`, m.at]),
+    ...video.clips.flatMap((c, i): [string, TimeValue][] => [
+      [`clips[${i}].at`, c.at],
+      ...(c.to !== undefined ? [[`clips[${i}].to`, c.to] as [string, TimeValue]] : []),
+    ]),
+    ...(video.transitions ?? []).map((tr, i): [string, TimeValue] => [`transitions[${i}].at`, tr.at]),
+  ];
+  const out: MarkerAmbiguity[] = [];
+  for (const [path, expr] of exprs) {
+    if (typeof expr !== 'string') continue;
+    let ast: ExpressionNode;
+    try {
+      ast = parseExpression(expr);
+    } catch {
+      continue;
+    }
+    for (const clause of ast.clauses) {
+      const defined = (clause.markerReadings ?? []).filter((r) => Object.hasOwn(video.markers, r.name));
+      if (defined.length < 2) continue;
+      const fmt = (r: MarkerReading) => `@${r.name}${fmtOffsets(r.offsets)}`;
+      out.push({ path, expr, used: fmt(defined[0]!), others: defined.slice(1).map(fmt) });
+    }
+  }
   return out;
 }
