@@ -561,6 +561,31 @@ A step where the whole figure switches gives no `jump` and no `slide`. Two kinds
 - `pve assets pack` refuses a private asset: the release of the repository is public.
 - The files of `video/assets/` are read byte for byte: `.gitattributes` turns off line-ending conversion for them.
 
+### Preview cache
+
+- `pve assets cache [id...]` makes the preview files of the assets in `out/cache/assets/<sha[0:2]>/<sha>/`. Git ignores them. The SHA-256 of the content is the key, so a rename or a move keeps them.
+- Footage gets `probe.json` (ffprobe), `poster.webp` (one frame at 10% of the length, 320 px wide) and `strip.webp` (20 frames at 160 px wide in one row). An image gets `probe.json` and `poster.webp`. Audio gets `probe.json`.
+- Footage gets `proxy.mp4` only when it is above 1080p, has a variable frame rate, or has a codec that Chrome cannot play (Chrome plays H.264, VP8, VP9 and AV1). The proxy is H.264 at 540 px on the short side or less, with a keyframe every 12 frames. NVENC encodes it when a test encode works and the frame is at least 145x49 px. Else x264 encodes it.
+- `recipe.json` in the folder holds the recipe version of each file. When a recipe changes, its number goes up in `RECIPES` (`packages/cli/src/assetcache.ts`), and the next `pve assets cache` makes the file again.
+- The command runs one job at a time at low priority. `--prune` removes the folders of content that no asset has. `--progress-json` prints `PROGRESS:` lines for a UI.
+- `pve assets add` and `adopt` make the probe and the poster of the new assets at once.
+
+### Linked assets
+
+- `pve assets add <file> --link` registers a file where it is, with no copy. The library keeps the id, the SHA-256, the size and the original name, and `linked: true`. The path on this machine goes into `out/cache/links.json` only, never into git.
+- `add` refuses a file over 2 GiB without `--link`: a release asset can be 2 GiB at most.
+- `ctx.asset(id)` of a linked asset gives the dev-server URL `/api/project/<id>/assets/linked/<asset>`. The route reads the file with byte ranges. The static site leaves linked assets out.
+- `pve assets relink --search <folder>[,<folder>]` finds the files of the linked assets whose path is missing. It searches below each folder, takes the files of the same size, and then the file of the same SHA-256. A file of the same name and other content is never taken.
+- `pve check` reports a linked asset with no file (fix: `relink`) and a linked file of another size. It does not hash a linked file: `pve assets refresh <id>` does.
+- `pack` and `fetch` skip linked assets.
+
+### Derived assets
+
+- `pve assets derive <id> --from <ids> --tool <name> --version <v> -- <command...>` records how an asset was made: the sources and their SHA-256 now, the tool, the version, the command and the date.
+- `pve check` warns when a source changed since (`asset-stale`). `pve assets rebake <id>` runs the command in the repository root, then takes the new SHA-256 of the asset and of its sources.
+- The use of a derived asset is at most the most restrictive use of its sources and of the licences of its models. The order, from the most restrictive: `unknown`, `non-commercial`, `commercial-ok`. A source with no rights is `unknown`. A model licence with an `nc` part or "non-commercial" is `non-commercial`. A known open licence (MIT, Apache-2.0, CC-BY-4.0, ...) is `commercial-ok`. Any other licence is `unknown`. `pve check` warns when the asset claims a less restrictive use (`asset-licence`).
+- The dev server starts cache and rebake jobs at `POST /api/project/<id>/assets/jobs/cache` (`{ ids?, prune? }`) and `.../jobs/rebake` (`{ id }`). It sends each progress line as the event `pve:asset-job`. `GET .../assets/jobs` gives the job that runs now, and `POST .../jobs/cancel` stops it.
+
 ## Real interface code (the DOM interpreter)
 
 `@pve/engine/dom` shows real HTML and CSS as objects of a scene. The interface code lives in a hidden frame of the page. The browser parses it, applies the cascade and lays it out. The interpreter reads the computed style and the boxes, paints them on a canvas, and gives a textured object. The read is synchronous: a scene sets the state of the interface from the song time and calls `update()`, so a frame depends only on `t`.

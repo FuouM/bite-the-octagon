@@ -28,6 +28,8 @@ export interface AssetInfo {
   /** The files of a set, relative to its folder, sorted. */
   files?: string[];
   media?: MediaInfo;
+  /** The URL of a linked asset (a file outside the project, served by id): it replaces the base URL + path. */
+  url?: string;
 }
 
 /** Asset id -> asset. */
@@ -65,7 +67,7 @@ export class Assets {
     const a = this.info(id);
     if (a.kind !== 'set') {
       if (file !== undefined) throw new Error(`asset '${id}' is one file (${a.kind}), not a set: ask for it without '${file}'`);
-      return this.base + encodePath(a.path);
+      return a.url ?? this.base + encodePath(a.path);
     }
     if (file === undefined) throw new Error(`asset '${id}' is a set (folder ${a.path}/): name a file inside it`);
     if (!a.files?.includes(file)) throw new Error(`asset '${id}': the set has no file '${file}'`);
