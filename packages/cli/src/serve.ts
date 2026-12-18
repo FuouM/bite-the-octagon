@@ -8,12 +8,14 @@ import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { chromium, type BrowserContext } from 'playwright-core';
 import { acquireProfile, alive, angleOf, CHROME_ARGS, deadline, ensureServer, killTree, readServe, SERVE_FILE, SERVE_USED, type ServeState } from './browser';
+import { chromeId, chromeLaunch } from './chrome';
 import { startJob } from './jobs';
 
 /** Runs the server in this process until it is idle for `idleMin` minutes or is stopped. */
 export async function runServe(idleMin: number): Promise<void> {
   const old = readServe();
   if (old) throw new Error(`a render server runs already (pid ${old.pid}, ${old.url})`);
+  const launch = chromeLaunch(); // a bad PVE_CHROME fails here, before Vite starts
   const { url, stop } = await ensureServer();
   const { dir, release } = acquireProfile();
   let ctx: BrowserContext | null = null;
@@ -26,16 +28,16 @@ export async function runServe(idleMin: number): Promise<void> {
   try {
     rmSync(path.join(dir, 'DevToolsActivePort'), { force: true });
     // port 0: Chrome picks a free port and writes it to DevToolsActivePort in the profile
-    ctx = await chromium.launchPersistentContext(dir, { channel: 'chrome', headless: true, viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, args: [...CHROME_ARGS, '--remote-debugging-port=0'] });
+    ctx = await chromium.launchPersistentContext(dir, { ...launch, headless: true, viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, args: [...CHROME_ARGS, '--remote-debugging-port=0'] });
     let port = 0;
     for (let i = 0; i < 100 && !port; i++) {
       try { port = Number(readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').split('\n')[0]); } catch { await Bun.sleep(100); }
     }
     if (!port) throw new Error('Chrome wrote no DevToolsActivePort within 10 s');
-    const state: ServeState = { pid: process.pid, url, cdp: `http://127.0.0.1:${port}`, angle: angleOf(), profile: path.basename(dir), since: new Date().toISOString(), idleMin };
+    const state: ServeState = { pid: process.pid, url, cdp: `http://127.0.0.1:${port}`, angle: angleOf(), chrome: chromeId(), profile: path.basename(dir), since: new Date().toISOString(), idleMin };
     writeFileSync(SERVE_USED, '');
     writeFileSync(SERVE_FILE, JSON.stringify(state, null, 2));
-    console.log(`render server ready: ${url}, Chrome ${state.cdp} (${state.angle}), stops after ${idleMin} min idle`);
+    console.log(`render server ready: ${url}, Chrome ${state.cdp} (${state.angle}, ${state.chrome}), stops after ${idleMin} min idle`);
     const { promise: closed, resolve } = Promise.withResolvers<void>();
     ctx.on('close', () => resolve());
     for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => resolve());

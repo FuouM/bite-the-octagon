@@ -62,8 +62,10 @@ This repository contains five code-rendered music videos:
 ## Requirements
 
 - [Bun](https://bun.sh) (v1.4+)
-- Google Chrome (headless renderer driven via playwright-core)
-- FFmpeg (with libx264 and AAC support)
+- Google Chrome (headless renderer driven via playwright-core). To use another Chrome or Chromium build, set `PVE_CHROME` to the path of its executable. When `PVE_CHROME` is not set or is empty, the commands use the installed Google Chrome. When the path is not an executable file, each command stops at once with an error that names the path. A render server (`pve serve`) serves only the commands that select the same executable.
+- FFmpeg and ffprobe (with libx264 and AAC support). `pve render` encodes with NVENC by default. Without an NVIDIA GPU, use `--encoder x264`.
+
+Run `bun run pve doctor` to check these tools. It starts Chrome as the commands do and shows a part of its error output when it does not start. It encodes a few frames with the encoder of `pve render` (`--encoder x264` checks the CPU encoder) and starts Vite with the command of the renders.
 - Sibling repository `../Lyric-Sync` (see Setup in `AGENTS.md`)
 
 ## Studio and Preview
@@ -137,7 +139,7 @@ bun run pve gate -p god_ish --quick
 
 The render pipeline operates in two stages:
 1. **Render**: Headless Chrome renders chunks of frames. Chrome streams raw frames over WebSocket to FFmpeg workers. Workers write lossless FFV1 segments in Matroska containers (`yuv420p` BT.709).
-2. **Encode**: FFmpeg concatenates the segments and encodes the final H.264 MP4 with AAC audio on the GPU (`h264_nvenc -preset p7 -tune hq -cq 16`). Use `--encoder x264` to encode on the CPU.
+2. **Encode**: FFmpeg concatenates the segments and encodes the final H.264 MP4 with AAC audio on the GPU (`h264_nvenc -preset p7 -tune hq -cq 16`). Use `--encoder x264` to encode on the CPU. Before it renders frames, `pve render` encodes a few frames with the selected encoder. When that fails, the command stops before the render and names the other encoder. It never changes the encoder by itself.
 
 In the studio UI, users can also export directly to MP4 using browser WebCodecs hardware encoding.
 

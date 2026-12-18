@@ -12,6 +12,7 @@ import type { BenchOptions, BenchPageResult } from '@pve/engine/bench/types';
 import type { AdaptiveSampling } from '@pve/engine/engine';
 import type { CamRecord, Mark, Metric } from '@pve/engine/marks';
 import type { Lyrics } from '@pve/engine/lyrics';
+import { chromeId, chromeLaunch } from './chrome';
 
 export const ROOT = path.resolve(import.meta.dir, '../../..');
 export const APP = path.join(ROOT, 'app');
@@ -96,7 +97,14 @@ async function reachable(url: string) {
   try { const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.ok; } catch { return false; }
 }
 
-/** Stop a child process and its children (on Windows `bunx` is a shim with the real process as a child). */
+/**
+ * The command that starts Vite from `app/`: the Bun that runs this command, as `bun x --bun vite`. It needs no `bunx`
+ * on PATH (a minimal Bun install can lack that link). `--bun`: the project loader in vite.config.ts reads prompt.yaml
+ * with Bun.YAML, so Vite runs in the Bun runtime, not in Node. `pve doctor` runs it with `--version`.
+ */
+export const VITE_CMD: readonly string[] = [process.execPath, 'x', '--bun', 'vite'];
+
+/** Stop a child process and its children (on Windows `bun` can be a shim with the real process as a child). */
 export function killTree(proc: { pid: number; kill: () => void }) {
   if (process.platform === 'win32') Bun.spawnSync(['taskkill', '/PID', String(proc.pid), '/T', '/F'], { stdout: 'ignore', stderr: 'ignore' });
   else proc.kill();
@@ -128,9 +136,8 @@ export async function ensureServer(url?: string): Promise<{ url: string; stop: (
   const probe = Bun.serve({ port: 0, fetch: () => new Response() });
   const port = probe.port;
   probe.stop(true);
-  // no live reload: a file saved mid-render must not reload the page. `--bun`: the project loader in
-  // vite.config.ts reads prompt.yaml with Bun.YAML, so Vite runs in the Bun runtime, not in Node.
-  const proc = Bun.spawn(['bunx', '--bun', 'vite', '--port', String(port), '--strictPort'], { cwd: APP, stdout: 'ignore', stderr: 'ignore', env: { ...process.env, PVE_NO_HMR: '1', PVE_VITE_CACHE: dir } });
+  // no live reload: a file saved mid-render must not reload the page
+  const proc = Bun.spawn([...VITE_CMD, '--port', String(port), '--strictPort'], { cwd: APP, stdout: 'ignore', stderr: 'ignore', env: { ...process.env, PVE_NO_HMR: '1', PVE_VITE_CACHE: dir } });
   const u = `http://localhost:${port}`;
   const stop = () => { killTree(proc); release(); };
   for (let i = 0; i < 300 && !(await reachable(u)); i++) await Bun.sleep(100);
@@ -278,7 +285,7 @@ export async function openPage(url: string, project: string, o: OpenOptions = {}
   let browser: BrowserContext;
   try {
     browser = await chromium.launchPersistentContext(profile, {
-      channel: 'chrome',
+      ...chromeLaunch(),
       headless: !o.headed,
       viewport: { width: 1920, height: 1080 },
       deviceScaleFactor: 1,
@@ -352,9 +359,16 @@ export interface Pages {
 export const SERVE_FILE = path.join(ROOT, 'out/cache/serve.json');
 /** Its mtime is the last use of the render server: the server stops after its idle time. */
 export const SERVE_USED = path.join(ROOT, 'out/cache/serve.used');
-export interface ServeState { pid: number; url: string; cdp: string; angle: string; profile: string; since: string; idleMin: number }
+export interface ServeState {
+  pid: number; url: string; cdp: string; angle: string;
+  /** The Chrome binary of the server (`chromeId`: `chrome` or the PVE_CHROME path). A state file without it is from a server that ran the `chrome` channel. */
+  chrome?: string;
+  profile: string; since: string; idleMin: number;
+}
 /** The ANGLE backend of the Chrome that these flags launch: a server serves only the commands of its backend. */
 export const angleOf = () => process.env.PVE_ANGLE ?? ANGLE[process.platform] ?? 'default';
+/** True when the render server `s` runs the Chrome binary and the ANGLE backend that this command would launch. Throws when PVE_CHROME names no executable. */
+export const serveMatches = (s: ServeState): boolean => s.angle === angleOf() && (s.chrome ?? 'chrome') === chromeId();
 /** Idle warm pages that the server keeps (the least recently used one closes first). */
 const WARM_PAGES = 3;
 
@@ -466,14 +480,15 @@ async function openOnServer(ctx: BrowserContext, url: string, project: string, o
 }
 
 /**
- * Runs `fn` with pages of `project`. With a render server (`pve serve`, same ANGLE backend) the pages open in its Chrome
+ * Runs `fn` with pages of `project`. With a render server (`pve serve`, same ANGLE backend and Chrome binary) the pages open in its Chrome
  * on its dev server; else the command starts its own server and Chrome. Releases every page (log first) after, and
  * fails on browser errors of any page. `PVE_NO_SERVE=1`, `url`, `headed` and `gpuCanvas` never use the render server.
  */
 export async function withPages<T>(project: string, o: OpenOptions & { url?: string }, fn: (pages: Pages) => Promise<T>): Promise<T> {
+  chromeLaunch(); // a bad PVE_CHROME fails here, before Vite starts
   const serve = o.url || o.headed || o.gpuCanvas || process.env.PVE_NO_SERVE ? null : readServe();
   let ctx: BrowserContext | null = null, cdp: Browser | null = null;
-  if (serve && serve.angle === angleOf()) {
+  if (serve && serveMatches(serve)) {
     cdp = await deadline(chromium.connectOverCDP(serve.cdp), 10_000, 'connecting to the render server');
     ctx = cdp.contexts()[0] ?? null;
     if (!ctx) throw new Error(`the render server (pid ${serve.pid}) has no browser context: stop it with pve serve stop`);

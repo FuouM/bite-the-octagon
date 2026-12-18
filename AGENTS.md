@@ -76,7 +76,7 @@ Each message turn re-reads the full conversation context from prompt cache (ofte
 |---|---|
 | `bun run pve <command> -p <id>` | The unified CLI. Run `bun run pve help` to list all subcommands. `bun run pve help <command>` (or `--help`) lists the options of a command, each with its description. `skills/pve/SKILL.md` documents the agent workflow. |
 | `bun run pve init <song folder>` | Make `projects/<id>/` from a finished Lyric-Sync song folder, with a storyboard `video.json` (one clip per section). |
-| `bun run pve doctor` | Check Bun, ffmpeg, Chrome, the GPU, timer query support, the Lyric-Sync link and Vite. |
+| `bun run pve doctor` | Check Bun, ffmpeg and a short encode with the encoder of `pve render` (`--encoder x264` for the CPU), ffprobe, Chrome (`PVE_CHROME`), the GPU, timer query support, the Lyric-Sync link and the start of Vite. |
 | `bun run pve outline -p <id> [clip...]` | Print the resolved edit and the song: clips, markers, sections, lyric lines and notes, with times and bar.beat. |
 | `bun run pve find -p <id> <text>` | Find lyric lines, words, syllables, sections, markers and clips that match, each with a time expression. |
 | `bun run pve scene new <name> -p <id>` | Write `video/scenes/<name>.ts` from the scene template. |
