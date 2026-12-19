@@ -29,6 +29,8 @@ interface ActiveRenderJob {
  */
 export const renderGate = {
   ended: null as PromiseWithResolvers<void> | null,
+  /** Called when a render begins (the asset jobs pause the job that runs). */
+  onBegin: new Set<() => void>(),
   busy(): boolean {
     return this.ended !== null;
   },
@@ -37,7 +39,9 @@ export const renderGate = {
     return this.ended?.promise ?? Promise.resolve();
   },
   begin(): void {
-    this.ended ??= Promise.withResolvers<void>();
+    if (this.ended) return;
+    this.ended = Promise.withResolvers<void>();
+    for (const f of this.onBegin) f();
   },
   end(): void {
     const e = this.ended;

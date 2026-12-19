@@ -85,6 +85,40 @@ describe('asset jobs', () => {
     expect(ended).toEqual(['song:relink']);
   });
 
+  test('a render that begins pauses the job that runs, with no progress until the render ends', async () => {
+    // A CLI that prints its low-priority flag, then a numbered PROGRESS line every 30 ms, 12 lines in all.
+    const counter = ['bun', '-e', 'let i = 0; const t = setInterval(() => { console.log("PROGRESS: " + JSON.stringify({ i, low: process.env.PVE_LOW_PRIORITY })); if (++i === 12) clearInterval(t); }, 30)'];
+    const events: Record<string, unknown>[] = [];
+    const { promise: started, resolve: onStart } = Promise.withResolvers<void>();
+    const { promise: finished, resolve: onDone } = Promise.withResolvers<void>();
+    const ws = { send: (m: { data: Record<string, unknown> }) => {
+      events.push(m.data);
+      if (m.data.i === 2) onStart();
+      if (m.data.status === 'done' || m.data.status === 'error') onDone();
+    } };
+    const jobs = assetJobsApi({ ws } as never, { dirOf: () => dir, cli: counter });
+    expect(jobs.start('song', 'cache', {})).toBeUndefined();
+    await started;
+    renderGate.begin();
+    let during: Record<string, unknown>[];
+    try {
+      // The job is a real process that a real suspend stops: no fake clock reaches it. 400 ms is time for the
+      // rest of its lines if it still ran.
+      await Bun.sleep(400);
+      during = events.slice(events.findIndex((e) => e.status === 'paused'));
+    } finally {
+      renderGate.end();
+    }
+    await finished;
+    expect(during.map((e) => e.status)).toEqual(['paused']);
+    // (the resume sends the last progress again, so the page shows it in place of `paused`)
+    const counts = events.filter((e) => typeof e.i === 'number').map((e) => e.i);
+    expect([...new Set(counts)]).toEqual([...Array(12).keys()]);
+    expect(counts.length).toBe(13);
+    expect(events[events.length - 1]!.status).toBe('done');
+    expect(events.find((e) => e.i === 0)!.low).toBe('1');
+  });
+
   test('a job with no data it needs is refused before it is queued', () => {
     const jobs = assetJobsApi({ ws: { send() {} } } as never, { dirOf: () => dir, cli: CLI });
     expect(jobs.start('song', 'relink', { search: [] })).toContain('relink needs');

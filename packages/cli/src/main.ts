@@ -3,6 +3,7 @@
 // Every command except init works on one project: --project <id|path>, else PVE_PROJECT, else the folder
 // (or the nearest folder above it) that has video/video.json.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { runBench } from './bench';
@@ -2215,6 +2216,8 @@ function commandHelp(name: string, cmd: Command): string {
 
 async function main(argv: string[]): Promise<number> {
   const [name, ...rest] = argv;
+  // An asset job of the studio: below-normal priority, inherited by the processes it starts (ffmpeg).
+  if (process.env.PVE_LOW_PRIORITY) os.setPriority(0, os.constants.priority.PRIORITY_BELOW_NORMAL);
   if (!name || name === '--help' || name === '-h') {
     console.log(usage());
     return name ? EXIT.ok : EXIT.usage;

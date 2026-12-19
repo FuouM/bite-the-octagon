@@ -9,9 +9,10 @@
 //   GET  /api/project/<id>/assets/people?asset=<footage>&at=<s>  pve track people: the people of a frame, left to right
 //   POST /api/project/<id>/assets/jobs/cancel     stops the job that runs and drops the jobs that wait
 // A job spawns the CLI with --progress-json (as the render route does) and sends each PROGRESS line to the page as
-// the event `pve:asset-job`. One job runs at a time, the others wait in line. No job starts while a render runs
-// (renderGate of api-render.ts): it waits (status `waiting`) and starts when the render ends. The last event of a job
-// has the status `done`, `error` or `aborted`.
+// the event `pve:asset-job`. One job runs at a time, the others wait in line, at below-normal priority
+// (PVE_LOW_PRIORITY). Jobs and renders both need the GPU, so a render goes first (renderGate of api-render.ts): no job
+// starts while a render runs (status `waiting`), and a render that begins suspends the job that runs, with all its
+// processes (status `paused`), until the render ends. The last event of a job has the status `done`, `error` or `aborted`.
 import { execSync } from 'node:child_process';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -21,6 +22,7 @@ import { assetPath } from '@pve/core/links';
 import { REPO, projectDir } from '@pve/core/projects';
 import { errorText, json, readBody, routeProject, type ApiHandler } from './api';
 import { renderGate } from './api-render';
+import { resumeTree, suspendTree } from './suspend';
 
 /** The URL of linked asset `asset` of project `id`. */
 export const linkedUrl = (id: string, asset: string) => `/api/project/${encodeURIComponent(id)}/assets/linked/${encodeURIComponent(asset)}`;
@@ -154,10 +156,25 @@ export function assetJobsApi(server: Pick<ViteDevServer, 'ws'>, deps: AssetJobsD
       await renderGate.idle();
       if (job !== j) return; // canceled while it waited
     }
-    const proc = Bun.spawn([...cli, ...j.args], { cwd: REPO, stdout: 'pipe', stderr: 'pipe' });
+    const proc = Bun.spawn([...cli, ...j.args], { cwd: REPO, stdout: 'pipe', stderr: 'pipe', env: { ...process.env, PVE_LOW_PRIORITY: '1' } });
     j.proc = proc;
     j.status = { status: 'running' };
     send({ projectId: j.project, kind: j.kind, status: 'running' });
+    let held: Record<string, unknown> | null = null; // the last progress while paused, sent on resume
+    const pause = async () => {
+      if (job !== j || !suspendTree(proc.pid)) return; // ended in between
+      held = j.status;
+      j.status = { status: 'paused', reason: 'a render runs' };
+      send({ projectId: j.project, kind: j.kind, ...j.status });
+      await renderGate.idle();
+      if (job !== j) return; // canceled while paused: the cancel route killed the processes
+      resumeTree(proc.pid);
+      j.status = held;
+      held = null;
+      send({ projectId: j.project, kind: j.kind, ...j.status });
+    };
+    const onRender = () => void pause();
+    renderGate.onBegin.add(onRender);
     let buf = '';
     const dec = new TextDecoder();
     const errText = new Response(proc.stderr).text();
@@ -170,12 +187,17 @@ export function assetJobsApi(server: Pick<ViteDevServer, 'ws'>, deps: AssetJobsD
         if (!t.startsWith('PROGRESS: ')) continue;
         try {
           const p = JSON.parse(t.slice('PROGRESS: '.length)) as Record<string, unknown>;
+          if (held) {
+            held = p; // a line that the pipe held before the pause
+            continue;
+          }
           if (job === j) j.status = p;
           send({ projectId: j.project, kind: j.kind, ...p });
         } catch {}
       }
     }
     const code = await proc.exited;
+    renderGate.onBegin.delete(onRender);
     const err = await errText;
     if (job !== j) return; // canceled: finish ran in the cancel route
     if (code === 0) finish(j, { status: 'done' });

@@ -1127,6 +1127,7 @@ export class LibraryPane {
     let text: string;
     if (d.status === 'queued') text = `${d.kind}: queued`;
     else if (d.status === 'waiting') text = `${d.kind}: waits, ${d.reason ?? 'another job runs'}`;
+    else if (d.status === 'paused') text = `${d.kind}: paused, ${d.reason ?? 'a render runs'}`;
     else if (d.status === 'error') text = `${d.kind} failed: ${d.error ?? ''}`;
     else if (d.status === 'aborted') text = `${d.kind}: canceled`;
     else if (d.status === 'done') text = `${d.kind}: done`;
