@@ -27,7 +27,7 @@
         "codemirror": "^6.0.2",
         "marked": "^18.2.1",
         "opentype.js": "^2.0.0",
-        "soulwindow": "github:FuouM/soulwindow#v0.5.2",
+        "soulwindow": "github:FuouM/soulwindow#v1.1.0",
         "three": "^0.186.0",
       },
       "devDependencies": {
@@ -335,7 +335,7 @@
 
     "serialize-error": ["serialize-error@8.1.0", "", { "dependencies": { "type-fest": "^0.20.2" } }, "sha512-3NnuWfM6vBYoy5gZFvHiYsVbafvI9vZv/+jlIigFn4oP4zjNPK3LhcY0xSCgeb1a5L8jO71Mit9LlNoi2UfDDQ=="],
 
-    "soulwindow": ["soulwindow@github:FuouM/soulwindow#7fd0ff1", { "peerDependencies": { "bootstrap-icons": "^1.11.0", "solid-js": "^1.9.0" }, "optionalPeers": ["bootstrap-icons", "solid-js"] }, "FuouM-soulwindow-7fd0ff1", "sha512-GH/Bnj7lnSmOVoMiNGCjtQprQ7r5Hk3VMniebcdNwzoSpVnXZKsFU26TTbdhhmDXOT8BNAXHnG4TEGUOr7Vciw=="],
+    "soulwindow": ["soulwindow@github:FuouM/soulwindow#a62c141", { "peerDependencies": { "@solidjs/web": "^2.0.0", "bootstrap-icons": "^1.11.0", "solid-js": "^2.0.0" }, "optionalPeers": ["@solidjs/web", "bootstrap-icons", "solid-js"] }, "FuouM-soulwindow-a62c141", "sha512-/+UU7yfpBNvrdFTm1pgpILR6fHTjMSBv7duJuWbBgRjGNoyqnSoO1+wjQ8GdxXmj2thIgY2DZtN1nI+f1RbirQ=="],
 
     "source-map-js": ["source-map-js@1.2.2", "", {}, "sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw=="],
 
@@ -357,8 +357,8 @@
 
     "@types/node/undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
 
-    "app/@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
+    "app/@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
 
-    "app/@types/bun/bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
+    "app/@types/bun/bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
   }
 }
