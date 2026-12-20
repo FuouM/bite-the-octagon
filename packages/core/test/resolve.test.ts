@@ -53,6 +53,15 @@ describe('Grammar target variants and snapping', () => {
     expect(resolveAnchor('bar:3', ctx)).toBeCloseTo(4.0, 4);
   });
 
+  it('frame:N and fN are 0-based frames at the fps, with offsets', () => {
+    const ctx = ctxFor(syntheticTiming(120), 30);
+    expect(resolveAnchor('f0', ctx)).toBe(0);
+    expect(resolveAnchor('f433', ctx)).toBeCloseTo(433 / 30, 9);
+    expect(resolveAnchor('frame:60', ctx)).toBeCloseTo(2, 9);
+    expect(resolveAnchor('f60 +1b', ctx)).toBeCloseTo(2.5, 9);
+    expect(resolveErrorOf(() => resolveAnchor('frame:x', ctx)).code).toBe('SYNTAX_ERROR');
+  });
+
   it('beat:N is 0-based: beat:0 is the first beat', () => {
     const ctx = ctxFor(syntheticTiming(120));
     expect(resolveAnchor('beat:0', ctx)).toBeCloseTo(0.0, 6);

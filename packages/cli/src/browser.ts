@@ -91,8 +91,19 @@ export async function deadline<T>(p: Promise<T>, ms: number, what: string): Prom
   try { return await Promise.race([p, late]); } finally { clearTimeout(timer); }
 }
 
-/** ANGLE backend for this platform (Chrome's default elsewhere). */
+/** ANGLE backend for this platform (Chrome's default elsewhere). The goldens, the benchmarks and the renders use it. */
 export const ANGLE: Partial<Record<NodeJS.Platform, string>> = { win32: 'd3d11', darwin: 'metal' };
+/**
+ * The ANGLE backend of the review commands (still, look, probe, board, rig, ...) on this platform, when PVE_ANGLE is not set.
+ * D3D11 ANGLE compiles a large shader through FXC in minutes; ANGLE over OpenGL compiles it in seconds. The review commands
+ * look at pictures, they do not compare them with stored pixels, so they take the fast backend.
+ */
+export const REVIEW_ANGLE: Partial<Record<NodeJS.Platform, string>> = { win32: 'gl' };
+/** Makes this process use the review backend (REVIEW_ANGLE) when PVE_ANGLE does not name one. Call it before the first page opens. */
+export function useReviewAngle(): void {
+  const angle = REVIEW_ANGLE[process.platform];
+  if (angle && !process.env.PVE_ANGLE) process.env.PVE_ANGLE = angle;
+}
 
 async function reachable(url: string) {
   try { const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.ok; } catch { return false; }
@@ -212,7 +223,7 @@ export interface OpenOptions {
  * D3D11 ANGLE the same frame drifts by up to 17 levels on Canvas2D text and line edges during a session
  * and between runs. The software 2D canvas gives the same pixels on every render. WebGL stays on the GPU.
  */
-export const CHROME_ARGS = [
+export const chromeArgs = (): string[] => [
   // PVE_ANGLE (such as `gl`) renders on another ANGLE backend, to reproduce a fault that one browser setup shows
   ...(process.env.PVE_ANGLE ? [`--use-angle=${process.env.PVE_ANGLE}`] : ANGLE[process.platform] ? [`--use-angle=${ANGLE[process.platform]}`] : []),
   '--disable-accelerated-2d-canvas',
@@ -223,6 +234,8 @@ export const CHROME_ARGS = [
   '--disable-domain-blocking-for-3d-apis',
   // a headed run (perf, live) plays the song: keep it silent. The page still decodes and plays the audio
   '--mute-audio',
+  // PVE_CHROME_FLAGS: more flags, separated by spaces (pve live --flags), to test a Chrome setting
+  ...(process.env.PVE_CHROME_FLAGS ?? '').split(/\s+/).filter(Boolean),
 ];
 
 /** An open export page. `release` ends its use: it closes the Chrome of the command, or the page of the render server, or hands a warm page back. */
@@ -234,11 +247,24 @@ export interface OpenPage {
   release(): Promise<void>;
 }
 
-/** Collects the console errors and warnings, page errors and failed requests of `page` into `logs`. Returns the function that stops it. */
+/** The song time of the frame that the page renders now, for the lines of PVE_CONSOLE. Null between frames. */
+let frameTime: number | null = null;
+/** Sets the song time of the frame that the page renders now (the commands call it before each frame). */
+export function consoleTime(t: number | null): void {
+  frameTime = t;
+}
+
+/**
+ * Collects the console errors and warnings, page errors and failed requests of `page` into `logs`. Returns the function that stops it.
+ * PVE_CONSOLE=1 (the --console option) also prints every other console line of the page (log, info, debug) at once, with the time
+ * of the frame that the page renders.
+ */
 function listen(page: Page, logs: string[]): () => void {
+  const relay = !!process.env.PVE_CONSOLE;
   // A failed load (404, network error) is a console error whose location is the failed URL. The
   // favicon request is not a page request, so the console is the only place where it shows.
   const onConsole = (m: ConsoleMessage) => {
+    if (relay && m.type() !== 'error' && m.type() !== 'warning') console.error(`[page ${m.type()}${frameTime === null ? '' : ` t=${frameTime.toFixed(3)}`}] ${m.text()}`);
     if (m.type() !== 'error' && m.type() !== 'warning') return;
     logs.push(`[${m.type()}] ${m.text()}${m.text().startsWith('Failed to load resource') ? ` ${m.location().url}` : ''}`);
   };
@@ -290,7 +316,7 @@ export async function openPage(url: string, project: string, o: OpenOptions = {}
       headless: !o.headed,
       viewport: { width: 1920, height: 1080 },
       deviceScaleFactor: 1,
-      args: o.gpuCanvas ? CHROME_ARGS.filter((x) => x !== '--disable-accelerated-2d-canvas') : CHROME_ARGS,
+      args: o.gpuCanvas ? chromeArgs().filter((x) => x !== '--disable-accelerated-2d-canvas') : chromeArgs(),
     });
   } catch (e) {
     release();
@@ -365,6 +391,8 @@ export interface ServeState {
   /** The Chrome binary of the server (`chromeId`: `chrome` or the PVE_CHROME path). A state file without it is from a server that ran the `chrome` channel. */
   chrome?: string;
   profile: string; since: string; idleMin: number;
+  /** The process whose end stops the server (`pve serve start --owner`). */
+  owner?: number;
 }
 /** The ANGLE backend of the Chrome that these flags launch: a server serves only the commands of its backend. */
 export const angleOf = () => process.env.PVE_ANGLE ?? ANGLE[process.platform] ?? 'default';
@@ -487,7 +515,7 @@ async function openOnServer(ctx: BrowserContext, url: string, project: string, o
  */
 export async function withPages<T>(project: string, o: OpenOptions & { url?: string }, fn: (pages: Pages) => Promise<T>): Promise<T> {
   chromeLaunch(); // a bad PVE_CHROME fails here, before Vite starts
-  const serve = o.url || o.headed || o.gpuCanvas || process.env.PVE_NO_SERVE ? null : readServe();
+  const serve = o.url || o.headed || o.gpuCanvas || process.env.PVE_NO_SERVE || process.env.PVE_CHROME_FLAGS ? null : readServe();
   let ctx: BrowserContext | null = null, cdp: Browser | null = null;
   if (serve && serveMatches(serve)) {
     cdp = await deadline(chromium.connectOverCDP(serve.cdp), 10_000, 'connecting to the render server');

@@ -73,8 +73,8 @@ function resolveImport(from: string, spec: string): string | null {
   throw new Error(`${path.relative(REPO, from)}: cannot resolve import '${spec}'`);
 }
 
-/** The scene file and every project file it imports, directly or through others. */
-function closure(file: string): string[] {
+/** The scene file and every project file it imports, directly or through others (absolute paths, sorted). */
+export function closure(file: string): string[] {
   const seen = new Set<string>([file]);
   const stack = [file];
   while (stack.length) {

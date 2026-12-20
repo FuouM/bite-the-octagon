@@ -31,6 +31,60 @@ export interface ParityResult {
   masks: Parity.Mask[];
   sheet: string;
   json: string;
+  /** The rows of the ticks (also in `json`). */
+  rows: Parity.TickDiff[];
+}
+
+/** The masks of a movie in `video/swf/<movie>.parity.json` (`{ "masks": [[x, y, w, h], ...] }`, stage px): parts that pve does not draw as Flash Player does on purpose. */
+export function parityMasks(p: Project, movie: string): Parity.Mask[] {
+  const file = path.join(p.dir, 'video/swf', `${movie}.parity.json`);
+  if (!existsSync(file)) return [];
+  const j = JSON.parse(readFileSync(file, 'utf8')) as { masks?: unknown };
+  const ok = Array.isArray(j.masks) && j.masks.every((m) => Array.isArray(m) && m.length === 4 && m.every((v) => typeof v === 'number' && Number.isFinite(v)));
+  if (!ok) throw new CliError({ rule: 'swf', file: path.relative(p.dir, file), message: 'masks must be a list of [x, y, w, h] in stage px' });
+  return j.masks as Parity.Mask[];
+}
+
+/** The change of a parity run against an earlier record of the same movie and renderer, over the ticks that both have. */
+export interface ParityDelta {
+  against: string;
+  ticks: number;
+  /** Ticks whose mean or share of wrong pixels changed. */
+  changed: number;
+  /** Ticks that got worse (mean or wrong share up), and that got better. */
+  worse: number[];
+  better: number[];
+  /** Ticks over the share now and not before, and the reverse. */
+  newWrong: number[];
+  fixed: number[];
+  /** Mean of the tick means, now minus before. */
+  meanDelta: number;
+}
+
+/** The rows of a parity record (a .jsonl of an earlier run). Read it before a run that can write the same file. */
+export function readParity(file: string): Parity.TickDiff[] {
+  if (!existsSync(file)) throw new CliError({ rule: 'swf', message: `--against: no file ${file}` });
+  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Parity.TickDiff);
+}
+
+/** Compares the rows of a run with the rows `before` of the record `file`. */
+export function parityDelta(rows: Parity.TickDiff[], before: Parity.TickDiff[], file: string, share: number): ParityDelta {
+  const old = new Map(before.filter((r) => !r.missing).map((r) => [r.tick, r]));
+  const both = rows.filter((r) => !r.missing && old.has(r.tick));
+  const d: ParityDelta = { against: file, ticks: both.length, changed: 0, worse: [], better: [], newWrong: [], fixed: [], meanDelta: 0 };
+  let sumNew = 0, sumOld = 0;
+  for (const r of both) {
+    const b = old.get(r.tick)!;
+    sumNew += r.mean;
+    sumOld += b.mean;
+    if (r.mean !== b.mean || r.bad !== b.bad) d.changed++;
+    if (r.mean > b.mean + 1e-9 || r.bad > b.bad + 1e-12) d.worse.push(r.tick);
+    else if (r.mean < b.mean - 1e-9 || r.bad < b.bad - 1e-12) d.better.push(r.tick);
+    if (r.bad > share && b.bad <= share) d.newWrong.push(r.tick);
+    if (r.bad <= share && b.bad > share) d.fixed.push(r.tick);
+  }
+  d.meanDelta = both.length ? (sumNew - sumOld) / both.length : 0;
+  return d;
 }
 
 /**
@@ -90,12 +144,13 @@ export async function swfParity(p: Project, movie: string, o: {
       const png = await page.evaluate(async ([url, k]) => ((await import(/* @vite-ignore */ url)) as Mod).frame(k), [MODULE, t] as const);
       writeFileSync(path.join(out, `${movie}-${o.renderer}-${t}.png`), Buffer.from(png.slice(png.indexOf(',') + 1), 'base64'));
     }
-    const jsonFile = path.join(out, `${movie}-${o.renderer}.jsonl`);
+    // a run of chosen ticks writes its own file: it never replaces the record of a whole run (a baseline, a sweep)
+    const jsonFile = path.join(out, `${movie}-${o.renderer}${o.ticks ? '.ticks' : ''}.jsonl`);
     writeFileSync(jsonFile, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
     await page.evaluate(async (url) => ((await import(/* @vite-ignore */ url)) as Mod).close(), MODULE);
     return {
       movie, renderer: o.renderer, ticks: seen.length, missing: rows.length - seen.length, wrong: wrongRows.map((r) => r.tick),
-      mean: seen.reduce((n, r) => n + r.mean, 0) / Math.max(1, seen.length), worst, masks: o.masks, sheet: shown.length ? sheetFile : '', json: jsonFile,
+      mean: seen.reduce((n, r) => n + r.mean, 0) / Math.max(1, seen.length), worst, masks: o.masks, sheet: shown.length ? sheetFile : '', json: jsonFile, rows,
     };
   });
 }

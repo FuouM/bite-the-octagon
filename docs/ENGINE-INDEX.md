@@ -28,8 +28,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:69
-- const `NON_EFFECT_MODULES = ['audio', 'domcss', 'domread', 'figure/ink', 'figure/part', 'figure/…` bench/registry.ts:77 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:66
+- const `NON_EFFECT_MODULES = ['audio', 'domcss', 'domread', 'figure/ink', 'figure/part', 'figure/…` bench/registry.ts:74 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -948,20 +948,20 @@ Pipelined readback of the engine's finished frame as packed RGB (rgb24) through 
 
 rig: the board and the checks of a 2D figure rig for `pve rig`. A project module describes its figure in a `RigFigure` (named poses, number settings, a draw function and a probe that names the joints) and exports `rigBoard(make)` as its de…
 
-- const `RIG_LIMITS: RigLimits` rig.ts:164
-- const `RIG_GLOBAL = '__pveRig'` rig.ts:175 — The global the board writes its API to (packages/cli/src/main.ts, `rig`).
-- const `RIG_CAPTURE = '__pveRigCapture'` rig.ts:177 — The global where `rigCapture` collects the figures that the scenes draw, while the CLI records.
-- fn `rigCapture(c: CanvasRenderingContext2D, t: number, x: number, y: number, scale: number, pose: unknown, at?: (u: number) => unknown, ground?: number)` rig.ts:192 — Report a figure that a scene draws on `c` with its feet at (x, y), `scale` px per unit, at song time t (call …
-- fn `debugColor(tag: RigTag, mode: RigDebug): [number, number, number]` rig.ts:221 — The debug colour (sheet bytes 0..1) of a piece by its tag in a mode.
-- fn `rigDebug(): RigDebug | null` rig.ts:231 — The debug mode of the board draw now (none outside it): a GPU painter tints its pieces with `debugColor`.
-- fn `rigDebugDraw(c: CanvasRenderingContext2D, mode: RigDebug, fn: () => void): Map<string, string>` rig.ts:269 — Draw `fn` (a figure) on `c` with the debug colours of `mode`: each pixel that a `rigPart` draws takes the col…
-- fn `rigPart(c: CanvasRenderingContext2D, name: string, fn: () => void, tag?: Omit<RigTag, 'part'>)` rig.ts:290 — Draw a named part of a figure.
-- fn `rigStepStart(): number` rig.ts:312 — The start of a step that `pve rig cost` times (a solve of a part, a build on the GPU): the time now while it …
-- fn `rigStepEnd(name: string, t0: number)` rig.ts:317 — Add the time since `t0` (`rigStepStart`) to step `name` of `pve rig cost`.
-- fn `poseIssues(pr: RigProbe, t: number, lim: RigLimits = RIG_LIMITS): RigIssue[]` rig.ts:327 — The faults of one pose.
-- fn `motionIssues(seq: { t: number; pr: RigProbe; place?: (j: RigV3) => RigV3; ground?: number; cut?: boolean }[], lim: RigLimits = RIG_LIMITS): { issues:…` rig.ts:395 — The faults of a sequence of poses of one figure (sorted by t).
-- fn `rigBoard<P>(make: (ctx: SceneCtx) => RigFigure<P> | Promise<RigFigure<P>>): SceneClass` rig.ts:555 — The board scene of a figure.
-- types: `RigV3` :27, `RigProbe` :31, `RigParam` :59, `RigValue` :62, `RigFigure` :64, `RigRenderer` :90, `RigRegress` :98, `RigDebug` :109, `RigTag` :113, `RigIssueKind` :119, `RigIssue` :122, `RigTile` :127, `RigSpec` :135, `RigLimits` :138, `RigSwitch` :168, `RigCaptured` :182, `RigApi` :517
+- const `RIG_LIMITS: RigLimits` rig.ts:177
+- const `RIG_GLOBAL = '__pveRig'` rig.ts:188 — The global the board writes its API to (packages/cli/src/main.ts, `rig`).
+- const `RIG_CAPTURE = '__pveRigCapture'` rig.ts:190 — The global where `rigCapture` collects the figures that the scenes draw, while the CLI records.
+- fn `rigCapture(c: CanvasRenderingContext2D, t: number, x: number, y: number, scale: number, pose: unknown, at?: (u: number) => unknown, ground?: number)` rig.ts:205 — Report a figure that a scene draws on `c` with its feet at (x, y), `scale` px per unit, at song time t (call …
+- fn `debugColor(tag: RigTag, mode: RigDebug): [number, number, number]` rig.ts:234 — The debug colour (sheet bytes 0..1) of a piece by its tag in a mode.
+- fn `rigDebug(): RigDebug | null` rig.ts:244 — The debug mode of the board draw now (none outside it): a GPU painter tints its pieces with `debugColor`.
+- fn `rigDebugDraw(c: CanvasRenderingContext2D, mode: RigDebug, fn: () => void): Map<string, string>` rig.ts:282 — Draw `fn` (a figure) on `c` with the debug colours of `mode`: each pixel that a `rigPart` draws takes the col…
+- fn `rigPart(c: CanvasRenderingContext2D, name: string, fn: () => void, tag?: Omit<RigTag, 'part'>)` rig.ts:303 — Draw a named part of a figure.
+- fn `rigStepStart(): number` rig.ts:325 — The start of a step that `pve rig cost` times (a solve of a part, a build on the GPU): the time now while it …
+- fn `rigStepEnd(name: string, t0: number)` rig.ts:330 — Add the time since `t0` (`rigStepStart`) to step `name` of `pve rig cost`.
+- fn `poseIssues(pr: RigProbe, t: number, lim: RigLimits = RIG_LIMITS): RigIssue[]` rig.ts:340 — The faults of one pose.
+- fn `motionIssues(seq: { t: number; pr: RigProbe; place?: (j: RigV3) => RigV3; ground?: number; cut?: boolean }[], lim: RigLimits = RIG_LIMITS): { issues:…` rig.ts:419 — The faults of a sequence of poses of one figure (sorted by t).
+- fn `rigBoard<P>(make: (ctx: SceneCtx) => RigFigure<P> | Promise<RigFigure<P>>): SceneClass` rig.ts:579 — The board scene of a figure.
+- types: `RigV3` :27, `RigProbe` :31, `RigParam` :64, `RigValue` :67, `RigFigure` :69, `RigRenderer` :101, `RigRegress` :109, `RigDebug` :120, `RigTag` :124, `RigIssueKind` :130, `RigIssue` :133, `RigTile` :138, `RigSpec` :146, `RigLimits` :149, `RigSwitch` :181, `RigCaptured` :195, `RigApi` :541
 
 ## @pve/engine/scale
 

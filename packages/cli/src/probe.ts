@@ -7,7 +7,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from 'playwright-core';
 import type { CamRecord, Mark, Metric } from '@pve/engine/marks';
-import { deadline, FRAME_MS, type PveWindow } from './browser';
+import { consoleTime, deadline, FRAME_MS, type PveWindow } from './browser';
 import { isGhostSyllable } from '@pve/core';
 import type { View } from './project';
 import type { StillOptions } from './render';
@@ -20,6 +20,7 @@ const FW = 1920, FH = 1080;
 export async function marksAt(page: Page, times: number[], o: Omit<StillOptions, 'scale'>): Promise<Mark[][]> {
   const out: Mark[][] = [];
   for (const t of times) {
+    consoleTime(t);
     out.push(await deadline(page.evaluate(async ({ t, samples, shutter, fps }) => {
       const P = (window as unknown as PveWindow).__pve!;
       await P.still(t, samples, shutter, fps);
@@ -176,6 +177,7 @@ export async function framesAt(page: Page, times: number[], o: Omit<StillOptions
   await page.evaluate((on) => (window as unknown as PveWindow).__pve!.recordCams(on), cams);
   const out: FrameRecord[] = [];
   for (const t of times) {
+    consoleTime(t);
     out.push(await deadline(page.evaluate(async ({ t, samples, shutter, fps }) => {
       const P = (window as unknown as PveWindow).__pve!;
       await P.still(t, samples, shutter, fps);
