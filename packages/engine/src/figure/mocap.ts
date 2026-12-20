@@ -160,8 +160,11 @@ export interface MocapRig<P> {
 
 const getPath = (o: unknown, path: string): unknown => path.split('.').reduce<unknown>((v, k) => (v == null ? undefined : (v as Record<string, unknown>)[k]), o);
 
+const POLLUTION_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+
 function setPath(o: Record<string, unknown>, path: string, v: unknown) {
   const ks = path.split('.');
+  if (ks.some((k) => POLLUTION_KEYS.has(k))) return;
   let cur: Record<string, unknown> = o;
   for (let i = 0; i < ks.length - 1; i++) {
     const k = ks[i]!;
