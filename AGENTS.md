@@ -11,10 +11,11 @@ The engine guide and drawing APIs are in [`docs/ENGINE.md`](docs/ENGINE.md). The
 
 ## Scope
 
-- pve does no audio analysis. Timing comes from a Lyric-Sync song folder. Never write song files (`user_input/`, `generated/`, `lyricsync/`) from pve code.
+- pve does no audio analysis. Timing comes from a Lyric-Sync song folder. Never write song files (`user_input/`, `generated/`, `lyricsync/`) from pve code. One exception: `pve swf init` writes the first song folder of a Flash movie (the sound of the SWF, a fixed beat grid, no lyrics). After that, Lyric-Sync owns it.
 - `projects/pdoom_original/` keeps the original pdoom timing. Change its formats only, never its times.
 - The engine has no project names. Project-only code lives in `projects/<id>/video/`.
 - Do not add speculative engine features without a benchmark measurement that asks for them.
+- The Flash parser, player and renderers are the package swfkit, https://github.com/FuouM/swfkit (MIT OR Apache-2.0, docs in its `docs/`). pve takes it from GitHub at one commit (`"swfkit": "github:FuouM/swfkit#<sha>"` in `app`, `packages/cli` and `packages/engine`). A change to swfkit goes into the swfkit repository first. When it is on GitHub, set the new commit in the three `package.json` files and run `bun install`. Never edit `node_modules/swfkit`. swfkit imports nothing from pve (its `test/boundary.test.ts`). Code that does not need pve goes into swfkit: the importer, the sound mix, the oracle capture and the probe (`swfkit/node/*`), the parity page (`swfkit/parity`) and the benchmarks of its modules (`swfkit/bench/*`, wrapped in pve by `packages/engine/src/swf/kit.bench.ts`). pve keeps the project side: the `pve swf` commands, project paths, `swf init`, shots, eject, symbols, the `swf` scene, `SwfShot` and the movie page. The pve CLI drives the browser runs of swfkit (parity, the GPU benchmarks).
 
 ## Sources
 
@@ -62,7 +63,7 @@ Each message turn re-reads the full conversation context from prompt cache (ofte
 
 ## Setup
 
-`@pve/core` reads song folders through the `lyricsync` package of the sibling repository `../Lyric-Sync`. The link is `link:lyricsync`. Do these steps once on each machine, in this order:
+`@pve/core` reads song folders through the `lyricsync` package of the sibling repository `../Lyric-Sync`. The link is `link:lyricsync`. The Flash code is the package swfkit from GitHub: `bun install` gets it. Do these steps once on each machine, in this order:
 
 1. In `../Lyric-Sync`: `bun install`.
 2. In `../Lyric-Sync/packages/lyricsync`: `bun link`.
@@ -86,6 +87,7 @@ Each message turn re-reads the full conversation context from prompt cache (ofte
 | `bun run pve dupes -p <id>` | List project code that probably repeats an engine export: functions, classes, values and GLSL functions of `video/**/*.ts` with the same or a close body or name. One line per finding with the project `file:line`, the engine export and its `file:line`, the score and the reason. `--json`, `--min <score>`, `--top n`, `--all`. A `// dupe-ok <reason>` comment on or above the symbol, or an entry in `video/dupes.ignore`, leaves it out. `pve check` warns when it finds one. |
 | `bun run pve at -p <id> "<where>"` | Locate a bar, frame, time, lyric or range as JSON lines. See `docs/LYRICMAP.md`. |
 | `bun run pve aup <file.aup> -p <id>` | Read an AviUtl project and write `video/assets/timeline.json` (sprites, sheet grids, texts, sections). `--skip <files>` leaves out image files. See `docs/AVIUTL.md`. |
+| `bun run pve swf init\|info\|import\|audio\|probe\|symbols\|shots\|eject\|oracle\|parity` | Read a Flash movie as data (no ActionScript runs, the engine never reads the SWF). `init <file.swf> --bpm n` makes `projects/<id>/` with the sound as the song, the movie folder `video/assets/swf/<id>/` and one clip of the engine scene `swf`. `info` prints a JSON summary (frames to play, frame scripts). `probe <times>` prints the display list as JSON lines, without a browser. `symbols` renders symbol sheets for `video/swf/<movie>.names.json`. `shots --write` splits the clip at its cuts. `eject <clip>` writes an editable scene file of keyframe tracks over the symbol library. `oracle <file.swf> --browser <Palemoon.exe> --plugins <dir>` writes the frames as Adobe Flash Player draws them (the NPAPI Flash plugin in Pale Moon, outside pve) to `out/swf-oracle/<name>/` for the movie page. `parity <movie>` compares the pve frames with them tick by tick: JSON lines and a sheet of the worst ticks (`--ticks`, `--crop`, `--zoom`). See `docs/SWF.md`. |
 | `bun run pve assets pack\|fetch -p <id>` | `pack` writes `video/assets.json` (SHA-256 of each file of `video/assets/`) and prints the `gh release upload` command. `fetch` downloads the missing files from the release `<id>-assets` and checks them. See `docs/AVIUTL.md`. |
 | `bun run pve still -p <id> <times>` | Render stills at times or ranges (`--step s`, `--transition <id>`, `--sheet <out.png>`, `--cols n`, `--crop x,y,w,h`, `--precision float`, `--figures`). `--sheet` compiles the stills into a labeled contact sheet grid in one step. `--crop` makes each tile one part of the frame (1920x1080 px), zoomed in whole pixels: use it to check UI details. `--precision float` renders with 32-bit HDR targets: use it when you compare stills by pixel (see "Precision" in `docs/ENGINE.md`). `--figures` renders the figures alone, clean, on a transparent ground (`still_<time>.figures.png`; sheet tiles over a grey checker): use it to tell a change on a figure from a change on the scene (see "The figure pass" in `docs/ENGINE.md`). Never write image crop scripts. |
 | `bun run pve look -p <id> [clips\|cuts\|range]` | Render contact sheet boards with timestamps and bar numbers. |
@@ -129,6 +131,7 @@ Each message turn re-reads the full conversation context from prompt cache (ofte
 | Command | Does |
 |---|---|
 | `cd app && bunx --bun vite` | Serve live preview at `http://localhost:5173/?project=<id>` (`&t=40` starts at 40 s). |
+| `cd app && bunx --bun vite`, then `/swf.html` | The movie page: every converted Flash movie of every project, each played alone with its sound (GPU or Canvas2D renderer). View shows the Flash Player frames of `pve swf oracle` in place of the pve frame or next to it. See `docs/SWF.md`. |
 | `bun run site:data -- <project>` | Write static player data to `projects/<id>/site/` (`--keep-audio` keeps existing MP3). See `docs/SITE.md`. |
 | `bun run site:build` | Build the static web player into `out/site/`. Fails if the data snapshot is stale. |
 | `bun run site:preview` | Serve `out/site/` at `http://localhost:4173`. |

@@ -54,16 +54,21 @@ import { bench as storyboard } from '../storyboard.bench';
 import { bench as stroke } from '../stroke.bench';
 import { bench as textlayer } from '../textlayer.bench';
 import { bench as textmode } from '../textmode.bench';
+import { bench as swfKit } from '../swf/kit.bench';
+import { bench as swfScene } from '../swf/scene.bench';
+import { bench as swfShot } from '../swf/shot.bench';
 import { bench as tiles } from '../tiles.bench';
 import { bench as track } from '../track.bench';
 import { bench as type } from '../type.bench';
 import { bench as ui } from '../ui.bench';
 import type { EffectBench } from './types';
 
-export const BENCH: readonly EffectBench[] = [...post, ...engine, ...tiles, ...readback, ...lines, ...gl, ...stroke, ...type, ...glslCommon, ...hud, ...storyboard, ...jpeg, ...physics, ...lit, ...litview, ...textlayer, ...track, ...ui, ...frost, ...blendcam, ...mosh, ...textmode, ...chunks, ...crt, ...dom, ...dompaint, ...puppet, ...drape, ...cloth, ...clothpaint, ...depthsort, ...figureStyle, ...figurePaint2d, ...figureGpu, ...figureBake, ...figureShow, ...figureBody, ...figureVolumes, ...figureGait, ...figureCharacter, ...figureLayer, ...figureMannequin, ...figureGarment, ...figureHand, ...figureFootwear, ...figureTop, ...figureSleeve, ...figureLegwear, ...figureHair, ...figureDrill, ...figureHead, ...figureFace, ...draw2d, ...chrome2d, ...lyricline, ...figureStride, ...figureHexapod, ...figureStairs];
+export const BENCH: readonly EffectBench[] = [...post, ...engine, ...tiles, ...readback, ...lines, ...gl, ...stroke, ...type, ...glslCommon, ...hud, ...storyboard, ...jpeg, ...physics, ...lit, ...litview, ...textlayer, ...track, ...ui, ...frost, ...blendcam, ...mosh, ...textmode, ...chunks, ...crt, ...dom, ...dompaint, ...puppet, ...drape, ...cloth, ...clothpaint, ...depthsort, ...figureStyle, ...figurePaint2d, ...figureGpu, ...figureBake, ...figureShow, ...figureBody, ...figureVolumes, ...figureGait, ...figureCharacter, ...figureLayer, ...figureMannequin, ...figureGarment, ...figureHand, ...figureFootwear, ...figureTop, ...figureSleeve, ...figureLegwear, ...figureHair, ...figureDrill, ...figureHead, ...figureFace, ...draw2d, ...chrome2d, ...lyricline, ...figureStride, ...figureHexapod, ...figureStairs, ...swfKit, ...swfScene, ...swfShot];
 
 /** Engine modules that do no GPU or draw work in a frame of a video: they need no bench file. `props` and `rig` draw
  *  only the boards of `pve props` and `pve rig` (`rigCapture` and `rigPart` are a branch each in a video frame).
  *  `figure/ink` holds the ink context of a figure draw (no drawing of its own), `figure/proportions` the type of the
- *  numbers of a body (no code), `figure/part` the part contract (types only). */
-export const NON_EFFECT_MODULES = ['audio', 'domcss', 'domread', 'figure/ink', 'figure/part', 'figure/proportions', 'lyrics', 'marks', 'memo', 'options', 'palette', 'props', 'rig', 'scale', 'scene', 'skew', 'util'] as const;
+ *  numbers of a body (no code), `figure/part` the part contract (types only). `swf/symbols` draws only the board of
+ *  `pve swf symbols`. The Flash player and its renderers are in the package swfkit: its benches (swfkit/bench) run
+ *  here through `swf/kit.bench`. */
+export const NON_EFFECT_MODULES = ['audio', 'domcss', 'domread', 'figure/ink', 'figure/part', 'figure/proportions', 'lyrics', 'marks', 'memo', 'options', 'palette', 'props', 'rig', 'scale', 'scene', 'skew', 'swf/symbols', 'util'] as const;

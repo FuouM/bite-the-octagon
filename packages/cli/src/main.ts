@@ -11,6 +11,14 @@ import { chromeId } from './chrome';
 import { addBoard, BOARD_T0, renderBoard } from './board';
 import { checkProject } from './check';
 import { importAup } from './aup';
+import { importMovie, readSwfNames, swfCli, swfInit } from './swf';
+import { swfAudio } from 'swfkit/node/audio';
+import { load, swfInfo, VIDEO_CRF } from 'swfkit/node/import';
+import { swfProbe } from './swf-probe';
+import { swfShots } from './swf-shots';
+import { swfEject } from './swf-eject';
+import { swfOracle } from './swf-oracle';
+import { swfParity } from './swf-parity';
 import { fetchAssets, MANIFEST_FILE, packAssets, readManifest } from './assets';
 import { initProject } from './init';
 import { at } from './locate';
@@ -166,6 +174,15 @@ function cropRect(s: string): [number, number, number, number] {
   return [x!, y!, w!, h!];
 }
 
+/** The --mask option of swf parity: boxes x,y,w,h in stage px, with `;` between two boxes. */
+function maskRects(s: string): [number, number, number, number][] {
+  return s.split(';').map((box) => {
+    const [x, y, w, h, ...rest] = box.split(',').map((v) => (v.trim() === '' ? NaN : Number(v)));
+    if (rest.length || [x, y, w, h].some((v) => !Number.isFinite(v)) || !(w! > 0) || !(h! > 0)) throw new UsageError('parity: --mask takes x,y,w,h in stage px, with ; between two boxes');
+    return [x!, y!, w!, h!];
+  });
+}
+
 /** Prints the log of a waited job and returns its exit code. A job that still runs: the last `tail` lines, EXIT.running. */
 function reportJob(r: WaitResult, tail: number): number {
   const secs = ((Date.now() - r.job.start) / 1000).toFixed(1);
@@ -274,6 +291,150 @@ const COMMANDS: Record<string, Command> = {
         texts: t.texts.length, groups: t.groups.length, buffers: t.buffers.length, audio: t.audio.length, skipped: t.skipped,
       }));
       return EXIT.ok;
+    },
+  },
+  swf: {
+    args: 'init <file.swf> | info <file.swf> | import <file.swf> | audio <file.swf> <out.wav> | probe <time|a..b>... | symbols | shots | eject <clip> | oracle <file.swf> | parity <movie>',
+    summary: 'read a Flash movie as data: no ActionScript runs and the engine never sees the SWF. init: make projects/<id>/ from the movie: a song folder (the sound stream as the mix, a fixed beat grid at --bpm, no lyrics), the movie folder and one clip that plays it (scene swf, at the movie frame rate). Run Lyric-Sync beatsync on the mix after it for tracked beats and audio features. info: print a JSON summary (stage, fps, frames, characters, sound, the frames to play, the frame scripts read statically). import: write the movie folder video/assets/swf/<name>/ (movie.json, PNG bitmaps, stream.mp3) for the engine player (@pve/engine/swf). audio: write the streamed sound so that it starts at frame --from (default: the first frame to play). probe: the display list of the swf clip at song times as JSON lines, without a browser: depth path (root/12/3), character, kind, name, symbol name, box on the 1920x1080 frame, mask, alpha, filters, fill colours, the text of static text (--depth n opens sprites n levels deep, --step s for ranges). symbols: a contact sheet of the symbols (40 a page, --kinds, --page, --tick) to name them in video/swf/<movie>.names.json. shots: the shots of the one swf clip (cuts where most objects change); --write makes one clip per shot. eject <clip>: write video/scenes/<clip>.ts, a scene that rebuilds the clip from the symbol library with keyframe tracks (plain code to edit), and point the clip at it. oracle <file.swf>: play the movie with the NPAPI Flash plugin in Pale Moon (--browser/PVE_FLASH_BROWSER, --plugins/PVE_FLASH_PLUGINS, outside pve) and write the stage of each tick --from..--to (every --step ticks; every frame still plays) as out/swf-oracle/<name>/<tick>.png with oracle.json; the movie page (swf.html) shows them next to the pve frame. parity <movie>: compare the pve frames with the oracle frames tick by tick (out/swf-parity/: JSON lines and a sheet of the worst ticks; use the --step of the capture). See docs/SWF.md',
+    options: {
+      ...PROJECT_OPT,
+      id: sOpt('init: the project id (default: the file name in lower case)'),
+      bpm: sOpt('init: the tempo of the fixed beat grid (default 120)'),
+      'first-downbeat': sOpt('init: seconds of bar 1 (default 0)'),
+      name: sOpt('import, oracle: the movie folder name (default: the file name in lower case)'),
+      from: sOpt('audio, init: the 0-based root frame where the video and the audio start (default: the first frame to play). oracle, parity: the first tick (default 0)'),
+      depth: sOpt('probe: how many levels of sprites to open (default: all)'),
+      step: sOpt('probe: seconds between the times of a range (default 1). oracle: ticks between captured ticks (default 1; every frame still plays). parity: ticks between compared ticks (default 1)'),
+      movie: sOpt('symbols: the movie folder (default: the movie of the first swf clip)'),
+      kinds: sOpt('symbols: the kinds to show, a list of sprite,shape,morph,text (default all four)'),
+      page: sOpt('symbols: the page, 0-based (default 0; 40 tiles a page)'),
+      tick: sOpt("symbols: the tick of each sprite's own timeline (default 0)"),
+      sheet: sOpt('symbols: PNG file (default <project>/out/swf/<movie>-symbols-<page>.png)'),
+      share: sOpt('shots: a frame is a cut when less than this part of the objects stays (default 0.4). parity: a tick is wrong when more than this part of its pixels differ (default 0.002)'),
+      'min-frames': sOpt('shots: the shortest shot in frames (default 8)'),
+      write: bOpt('shots: replace the one swf clip of video.json with one clip per shot'),
+      force: bOpt('eject: write over an existing scene file'),
+      'video-crf': sOpt('init, import: VP9 quality of embedded video (default 36; lower: better and larger)'),
+      to: sOpt('init: the last root frame to play (0-based; with --from it replaces the detected play range). oracle, parity: the last tick (default: the last frame to play)'),
+      renderer: sOpt('parity: gpu (default) or 2d'),
+      worst: sOpt('parity: ticks on the sheet of the worst ticks (default 8)'),
+      ticks: sOpt('parity: a comma list of ticks to compare and show on the sheet (replaces --from/--to/--step)'),
+      crop: sOpt('parity: x,y,w,h in stage px: the sheet shows only this part'),
+      zoom: sOpt('parity: whole-number zoom of the sheet tiles (default 1)'),
+      mask: sOpt('parity: x,y,w,h in stage px: the comparison leaves out this box, and the sheet marks it. Put ; between two boxes (in quotes)'),
+      browser: sOpt('oracle: the browser program with NPAPI plugins (Pale Moon: Palemoon.exe; default: env PVE_FLASH_BROWSER)'),
+      plugins: sOpt('oracle: the folder of the Flash plugin NPSWF64_*.dll (default: env PVE_FLASH_PLUGINS)'),
+      quality: sOpt('oracle: the quality of Flash Player: low, medium, high or best (default high, as the pve renderers draw)'),
+      frames: sOpt('init: the frames of the video (default: to - from + 1; more holds the root on --to while its clips play)'),
+      ...SAMPLE_OPT,
+    },
+    async run(a) {
+      const [sub, file, out] = a.positionals;
+      if (sub === 'init' && file && a.positionals.length === 2) {
+        const range = { ...(a.values.from !== undefined ? { from: num(a, 'from', 0) } : {}), ...(a.values.to !== undefined ? { to: num(a, 'to', 0) } : {}), ...(a.values.frames !== undefined ? { frames: num(a, 'frames', 1) } : {}) };
+        const r = await swfCli(() => swfInit(file, PROJECTS, { id: a.values.id as string | undefined, bpm: num(a, 'bpm', 120), firstDownbeat: num(a, 'first-downbeat', 0), crf: num(a, 'video-crf', VIDEO_CRF), range }));
+        console.log(JSON.stringify({
+          project: `projects/${r.id}`, frames: [r.from, r.to], seconds: r.seconds, bitmaps: r.movie.bitmaps, videos: r.movie.videos,
+          ...(r.video ? { video: 'the movie shows embedded video: those parts are pixels, not editable art' } : {}),
+          sound: { streams: r.audio.streams, events: r.audio.events }, warnings: [...r.movie.doc.warnings, ...r.audio.warnings],
+          next: `bun run pve still -p ${r.id} 1 10 30 --sheet projects/${r.id}/out/first.png`,
+        }));
+        return EXIT.ok;
+      }
+      if (sub === 'probe' && a.positionals.length >= 2) {
+        const p = await openProject(projectOf(a));
+        const times = expandTimes(p, a.positionals.slice(1), num(a, 'step', 1), 600);
+        for (const row of swfProbe(p, times, a.values.depth === undefined ? Infinity : num(a, 'depth', 1))) console.log(JSON.stringify(row));
+        return EXIT.ok;
+      }
+      if (sub === 'symbols' && a.positionals.length === 1) {
+        const p = await openProject(projectOf(a));
+        const movie = str(a, 'movie', String(p.resolved.clips.find((c) => c.scene === 'swf')?.params?.movie ?? ''));
+        if (!movie) throw new UsageError('symbols: the project has no swf clip; pass --movie');
+        const page = num(a, 'page', 0);
+        const params = { movie, page, tick: num(a, 'tick', 0), kinds: str(a, 'kinds', 'sprite,shape,morph,text'), names: readSwfNames(p.dir, movie) };
+        const o = { ...sampling(a, '1'), fps: p.resolved.fps };
+        const file = path.resolve(str(a, 'sheet', path.join(p.dir, 'out/swf', `${movie}-symbols-${page}.png`)));
+        mkdirSync(path.dirname(file), { recursive: true });
+        const info = await withPage(servedId(p), { scale: o.scale, only: 'none' }, async (page) => {
+          // an engine module: Vite serves it under /@fs/ (the repository is in its fs.allow), as it serves @pve/engine
+          await addBoard(page, `/@fs/${encodeURI(ROOT.replaceAll('\\', '/'))}/packages/engine/src/swf/symbols.ts`, `swf-symbols-${movie}`, BOARD_T0, 1, params);
+          await stills(page, [{ t: BOARD_T0 + 0.5, file }], o);
+          return page.evaluate(() => Reflect.get(globalThis, '__pveSwfSymbols') as { total: number; page: number; shown: number[] });
+        });
+        console.log(JSON.stringify({ sheet: path.relative(ROOT, file).replaceAll('\\', '/'), page: info.page, pages: Math.ceil(info.total / 40), symbols: info.total, shown: info.shown }));
+        return EXIT.ok;
+      }
+      if (sub === 'shots' && a.positionals.length === 1) {
+        const p = await openProject(projectOf(a));
+        const shots = swfShots(p, { share: num(a, 'share', 0.4), minFrames: num(a, 'min-frames', 8), write: a.values.write === true });
+        for (const s of shots) console.log(JSON.stringify(s));
+        if (a.values.write === true) console.log(`wrote video/video.json: ${shots.length} clips`);
+        return EXIT.ok;
+      }
+      if (sub === 'eject' && file && a.positionals.length === 2) {
+        const p = await openProject(projectOf(a));
+        const r = swfEject(p, file, a.values.force === true);
+        console.log(JSON.stringify({ scene: path.relative(ROOT, r.file).replaceAll('\\', '/'), layers: r.layers, frames: r.frames, clip: file, ...(r.video ? { video: 'a layer is embedded video: pixels, its picture cannot change' } : {}) }));
+        return EXIT.ok;
+      }
+      if (sub === 'info' && file && a.positionals.length === 2) {
+        console.log(JSON.stringify(await swfCli(() => swfInfo(file)), null, 1));
+        return EXIT.ok;
+      }
+      if (sub === 'import' && file && a.positionals.length === 2) {
+        const ref = findProject(projectOf(a), undefined, undefined, SONG_FILE);
+        const name = str(a, 'name', path.basename(file, path.extname(file)).toLowerCase().replace(/[^a-z0-9_-]+/g, '_'));
+        const r = await swfCli(() => importMovie(ref, file, name, num(a, 'video-crf', VIDEO_CRF)));
+        console.log(JSON.stringify({
+          out: path.relative(ROOT, r.dir).replaceAll('\\', '/'), stage: [r.doc.stage.width / 20, r.doc.stage.height / 20], fps: r.doc.fps,
+          frames: r.doc.root.frames.length, characters: Object.keys(r.doc.characters).length, bitmaps: r.bitmaps, videos: r.videos, bytes: r.bytes,
+          stream: !!r.doc.stream, sound: r.sound, ...(r.doc.video ? { video: true } : {}), warnings: r.doc.warnings,
+        }));
+        return EXIT.ok;
+      }
+      if (sub === 'audio' && file && out && a.positionals.length === 3) {
+        const from = a.values.from === undefined ? undefined : num(a, 'from', 0);
+        const r = await swfCli(() => swfAudio(load(file).movie, out, from));
+        console.log(JSON.stringify({ out: path.relative(ROOT, r.out).replaceAll('\\', '/'), fromFrame: r.from, frames: r.frames, streams: r.streams, events: r.events, warnings: r.warnings }));
+        return EXIT.ok;
+      }
+      if (sub === 'oracle' && file && a.positionals.length === 2) {
+        const ref = findProject(projectOf(a), undefined, undefined, SONG_FILE);
+        const name = str(a, 'name', path.basename(file, path.extname(file)).toLowerCase().replace(/[^a-z0-9_-]+/g, '_'));
+        const browser = str(a, 'browser', process.env.PVE_FLASH_BROWSER ?? '');
+        const plugins = str(a, 'plugins', process.env.PVE_FLASH_PLUGINS ?? '');
+        if (!browser || !plugins) throw new UsageError('oracle: name the browser with --browser or PVE_FLASH_BROWSER and the Flash plugin folder with --plugins or PVE_FLASH_PLUGINS');
+        const r = await swfCli(() => swfOracle(ref, file, name, {
+          browser, plugins, ...(a.values.from !== undefined ? { from: num(a, 'from', 0) } : {}), ...(a.values.to !== undefined ? { to: num(a, 'to', 0) } : {}),
+          ...(a.values.step !== undefined ? { step: num(a, 'step', 1) } : {}), ...(a.values.quality !== undefined ? { quality: str(a, 'quality', 'high') } : {}),
+        }));
+        console.log(JSON.stringify({
+          out: path.relative(ROOT, r.dir).replaceAll('\\', '/'), ticks: [r.record.from, r.record.to], frames: r.record.frames.length,
+          missing: r.missing.length ? r.missing : undefined, late: r.late,
+          next: 'cd app && bunx --bun vite, then open /swf.html and pick View: Side by side',
+        }));
+        return r.missing.length ? EXIT.error : EXIT.ok;
+      }
+      if (sub === 'parity' && file && a.positionals.length === 2) {
+        const p = await openProject(projectOf(a));
+        const renderer = str(a, 'renderer', 'gpu');
+        if (renderer !== 'gpu' && renderer !== '2d') throw new UsageError('parity: --renderer is gpu or 2d');
+        const r = await swfParity(p, file, {
+          renderer, step: num(a, 'step', 1), share: num(a, 'share', 0.002), worst: num(a, 'worst', 8),
+          ...(a.values.from !== undefined ? { from: num(a, 'from', 0) } : {}), ...(a.values.to !== undefined ? { to: num(a, 'to', 0) } : {}),
+          ...(a.values.ticks !== undefined ? { ticks: str(a, 'ticks', '').split(',').map(Number) } : {}),
+          ...(a.values.crop !== undefined ? { crop: str(a, 'crop', '').split(',').map(Number) as [number, number, number, number] } : {}),
+          zoom: num(a, 'zoom', 1), masks: a.values.mask !== undefined ? maskRects(str(a, 'mask', '')) : [],
+        });
+        const rel = (f: string) => path.relative(ROOT, f).replaceAll('\\', '/');
+        console.log(JSON.stringify({
+          movie: r.movie, renderer: r.renderer, ticks: r.ticks, missing: r.missing, wrong: r.wrong.length, mean: +r.mean.toFixed(3),
+          worst: r.worst.map((w) => ({ tick: w.tick, bad: +(w.bad * 100).toFixed(2), box: w.box })), ...(r.masks.length ? { masks: r.masks } : {}), sheet: r.sheet ? rel(r.sheet) : undefined, json: rel(r.json),
+        }));
+        return r.wrong.length ? EXIT.error : EXIT.ok;
+      }
+      throw new UsageError('swf takes init <file.swf>, info <file.swf>, import <file.swf>, audio <file.swf> <out>, probe <times>, symbols, shots, eject <clip>, oracle <file.swf> or parity <movie>');
     },
   },
   assets: {

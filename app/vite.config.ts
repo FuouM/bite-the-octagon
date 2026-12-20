@@ -8,6 +8,7 @@ import { notesApi } from './scripts/api-notes';
 import { perfApi } from './scripts/api-perf';
 import { chatApi } from './scripts/api-chat';
 import { renderApi } from './scripts/api-render';
+import { swfApi } from './scripts/api-swf';
 import { projectInputs } from './scripts/inputs';
 import { inputsHash, sceneVersions } from './scripts/versions';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
@@ -106,6 +107,7 @@ function projects(): Plugin {
         if (await notesApi(req, res, url)) return;
         if (await chatApi(req, res, url)) return;
         if (await perfApi(req, res, url)) return;
+        if (await swfApi(req, res, url)) return;
         if (await renderRoute(req, res, url)) return;
         const m = /^\/api\/project(?:\/([^/?#]*))?(?:[?#].*)?$/.exec(url);
         if (!m) return next();
@@ -153,6 +155,11 @@ export default defineConfig({
   // PVE_VITE_CACHE: the private dependency cache of a headless command's server (packages/cli/src/browser.ts ensureServer)
   cacheDir: process.env.PVE_VITE_CACHE,
   plugins: [projects(), soulwindow(SW_OPTIONS)],
+  // swfkit has three as a peer: one three for the page, not its own copy.
+  resolve: { dedupe: ['three'] },
+  // swfkit ships its TypeScript sources: the page compiles them as its own files, the pre-bundle of dependencies
+  // reads only JavaScript
+  optimizeDeps: { exclude: ['swfkit'] },
   // PVE_NO_HMR=1: no live reload (export renders must not reload mid-run when a file changes)
   server: {
     port: 5173,

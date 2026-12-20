@@ -28,8 +28,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:63
-- const `NON_EFFECT_MODULES = ['audio', 'domcss', 'domread', 'figure/ink', 'figure/part', 'figure/…` bench/registry.ts:69 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:69
+- const `NON_EFFECT_MODULES = ['audio', 'domcss', 'domread', 'figure/ink', 'figure/part', 'figure/…` bench/registry.ts:77 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -203,7 +203,7 @@ Canvas2D drawing helpers with no story content: paths, edged boxes, a graph grid
 The engine: owns the renderer, loads scenes for the timeline, renders any song time deterministically (with preroll for stateful scenes), composites transitions, HUD, post.
 
 - class `class Engine` engine.ts:84
-  - renderer, ctx, audio, lyrics, hud, post, comp, loaded, mixRT, sumRT, newRT, avgRT, tiles, lastSamples, lastErrors, lastShaded, finalRT, readback, blit, xfade, accum, generation, lastPost, errors, hudOff, overlayLoader, overlayScene, timeline, init(), paceLoads(), ensureClip(), renderClip(), reload(), reloadOverlay(), duration, frameFor(), render(), composite(), readPixels(), readPixelsAsync(), RGB_BYTES, readStart(), readFinish(), dispose()
+  - renderer, ctx, audio, lyrics, hud, post, comp, loaded, mixRT, sumRT, newRT, avgRT, tiles, lastSamples, lastErrors, lastShaded, finalRT, readback, blit, xfade, accum, generation, lastPost, errors, hudOff, overlayLoader, overlayScene, timeline, init(), paceLoads(), ensureClip(), renderClip(), reload(), reloadOverlay(), duration, frameFor(), prepare(), render(), composite(), readPixels(), readPixelsAsync(), RGB_BYTES, readStart(), readFinish(), dispose()
 - types: `TimelineEntry` :19, `EngineProject` :43, `InitProgress` :60, `AdaptiveSampling` :68
 
 ## @pve/engine/figure/bake
@@ -406,24 +406,24 @@ The hand of a figure: one skeleton, a solve on the body, a Canvas2D painter, a G
 
 - fn `sampleFingerChain(pts: readonly [V3, V3, V3, V3], r: readonly [number, number, number, number], t: number): { p: V3; rad: number }` figure/hand.ts:95 — A point of a smooth C1 rounded spline through the 4 finger joints `[p0, p1, p2, p3]` at t (0..1), and its rad…
 - fn `fingerJoints(def: HandDef, i: number, pose: HandPose, curlIn?: number): [V3, V3, V3, V3]` figure/hand.ts:121 — The 4 joints `[base, PIP, DIP, tip]` of finger `i` of `def` with curl `curl` (default: the pose's own) and it…
-- fn `ballCount(def: HandDef)` figure/hand.ts:177 — The spheres of a hand of `def`: the palm, then each finger (thumb first).
-- fn `handBalls(def: HandDef, pose: HandPose, s: -1 | 1, out: Float64Array = new Float64Array(ballCount(def) * 4)): Float64Array` figure/hand.ts:199 — The spheres that fill a hand of `pose` on side `s` (hand space; x, y, z, r each, `ballCount` of them).
-- fn `placeBalls(F: Xf, k: number, loc: Float64Array, out: Float64Array, from = 0, to = loc.length / 4)` figure/hand.ts:208 — Spheres `from..to` of `loc` (hand space) through frame F at scale k into `out` (figure space).
-- fn `wristTurn(pose: HandPose, side: number): number[]` figure/hand.ts:223 — The wrist turn of a pose as a matrix (row-major): the turn `poseHand` gives the hand's wrist group (three.js …
-- fn `bendAxis(S: V3, E: V3, W: V3): V3` figure/hand.ts:254 — The bend axis of an arm S-E-W (`ArmIn.bend`): the normal of its plane, (W - S) × (E - S).
-- fn `solveHandRig(def: HandDef, a: ArmIn, vols: readonly Vol[]): HandOut` figure/hand.ts:323 — Put a hand of `def` on the body or keep it off.
-- fn `handArm(s: -1 | 1, p: HandParams): HandArm` figure/hand.ts:474 — The `arm` hook of `figure/body`: the hand fields of a pose for side s.
-- fn `handContact(b: Bones, p: FigurePose, l: Limb, s: -1 | 1, inward: V3, vols: readonly Vol[], C: HandContacts): { touch?: HandTouch }` figure/hand.ts:505 — The contact of an arm (`solveHandRig`): a hand held to the head (`handsTo`) lies on its contact (`ears`, `fac…
-- fn `settleHands<P extends FigurePose & HandParams>(h: HandsSpec<P>)` figure/hand.ts:546 — The `hands` hook of `figure/body`: each hand on the body (`solveHandRig`, `handContact`).
-- fn `paintHand2d(c: CanvasRenderingContext2D, k: Ink, def: HandDef, s: -1 | 1, E: V3, W: V3, frontHint: V3, kind: HandShape, wrist = 0)` figure/hand.ts:578 — The flat hand of `def` at wrist `W` (forearm `E -> W`), side `s`, shape `kind`, wrist flex `wrist`: one outli…
-- fn `makeHand(def: HandDef, side: -1 | 1, poseIn: HandPreset | HandPose = 'open', scale = def.scale, frame?: Xf, flipCull = false): THREE.Group` figure/hand.ts:876 — One hand of `def` (`side` -1 the model's right, +1 its left) as cel-shaded meshes with an ink hull, in wrist …
-- fn `poseHand(root: THREE.Group, side: -1 | 1, pose: HandPose, scale: number, frame: Xf, ink?: number)` figure/hand.ts:920 — Place a hand of `makeHand` again without a new build: its wrist turn (`pose.pitch`, `roll`, `yaw`), its scale…
-- fn `handKey(s: number, h: HandPose)` figure/hand.ts:937 — A hand's shape on side s, rounded to steps of 0.05 (a blend of shapes takes few builds): the key of its build.
-- class `class HandMeshes` figure/hand.ts:945 — The GPU hands of one figure instance on the figure layer: each shape (`handKey`) built once (`makeHand`, its …
+- fn `ballCount(def: HandDef)` figure/hand.ts:179 — The spheres of a hand of `def`: the palm, then each finger (thumb first).
+- fn `handBalls(def: HandDef, pose: HandPose, s: -1 | 1, out: Float64Array = new Float64Array(ballCount(def) * 4)): Float64Array` figure/hand.ts:201 — The spheres that fill a hand of `pose` on side `s` (hand space; x, y, z, r each, `ballCount` of them).
+- fn `placeBalls(F: Xf, k: number, loc: Float64Array, out: Float64Array, from = 0, to = loc.length / 4)` figure/hand.ts:210 — Spheres `from..to` of `loc` (hand space) through frame F at scale k into `out` (figure space).
+- fn `wristTurn(pose: HandPose, side: number): number[]` figure/hand.ts:225 — The wrist turn of a pose as a matrix (row-major): the turn `poseHand` gives the hand's wrist group (three.js …
+- fn `bendAxis(S: V3, E: V3, W: V3): V3` figure/hand.ts:256 — The bend axis of an arm S-E-W (`ArmIn.bend`): the normal of its plane, (W - S) × (E - S).
+- fn `solveHandRig(def: HandDef, a: ArmIn, vols: readonly Vol[]): HandOut` figure/hand.ts:325 — Put a hand of `def` on the body or keep it off.
+- fn `handArm(s: -1 | 1, p: HandParams): HandArm` figure/hand.ts:476 — The `arm` hook of `figure/body`: the hand fields of a pose for side s.
+- fn `handContact(b: Bones, p: FigurePose, l: Limb, s: -1 | 1, inward: V3, vols: readonly Vol[], C: HandContacts): { touch?: HandTouch }` figure/hand.ts:507 — The contact of an arm (`solveHandRig`): a hand held to the head (`handsTo`) lies on its contact (`ears`, `fac…
+- fn `settleHands<P extends FigurePose & HandParams>(h: HandsSpec<P>)` figure/hand.ts:548 — The `hands` hook of `figure/body`: each hand on the body (`solveHandRig`, `handContact`).
+- fn `paintHand2d(c: CanvasRenderingContext2D, k: Ink, def: HandDef, s: -1 | 1, E: V3, W: V3, frontHint: V3, kind: HandShape, wrist = 0)` figure/hand.ts:580 — The flat hand of `def` at wrist `W` (forearm `E -> W`), side `s`, shape `kind`, wrist flex `wrist`: one outli…
+- fn `makeHand(def: HandDef, side: -1 | 1, poseIn: HandPreset | HandPose = 'open', scale = def.scale, frame?: Xf, flipCull = false): THREE.Group` figure/hand.ts:917 — One hand of `def` (`side` -1 the model's right, +1 its left) as cel-shaded meshes with an ink hull, in wrist …
+- fn `poseHand(root: THREE.Group, side: -1 | 1, pose: HandPose, scale: number, frame: Xf, ink?: number)` figure/hand.ts:961 — Place a hand of `makeHand` again without a new build: its wrist turn (`pose.pitch`, `roll`, `yaw`), its scale…
+- fn `handKey(s: number, h: HandPose)` figure/hand.ts:978 — A hand's shape on side s, rounded to steps of 0.05 (a blend of shapes takes few builds): the key of its build.
+- class `class HandMeshes` figure/hand.ts:986 — The GPU hands of one figure instance on the figure layer: each shape (`handKey`) built once (`makeHand`, its …
   - hide(), place()
-- fn `handPart<P extends FigurePose & HandParams>(def: HandDef, o: HandPartOpts<P> = {}): Part<P, HandState[]>` figure/hand.ts:1010 — The hands of `def` as a part (`figure/part`), on the arms of the rig.
-- fn `plainHand(scale: number, look: HandLook, fore: readonly (readonly [number, number])[], line = 1.55): HandDef` figure/hand.ts:1066 — The mannequin's hand (and any figure's that has none of its own): the engine's palm with five plain fingers, …
-- types: `FingerDef` :48, `HandLook` :60, `HandDef` :70, `HandTouch` :240, `ArmIn` :247, `HandOut` :261, `HandShape` :456, `HandParams` :459, `HandArm` :471, `HandContact` :481, `HipContact` :490, `HandContacts` :497, `HandsSpec` :524, `HandState` :986, `HandPartOpts` :997
+- fn `handPart<P extends FigurePose & HandParams>(def: HandDef, o: HandPartOpts<P> = {}): Part<P, HandState[]>` figure/hand.ts:1051 — The hands of `def` as a part (`figure/part`), on the arms of the rig.
+- fn `plainHand(scale: number, look: HandLook, fore: readonly (readonly [number, number])[], line = 1.55): HandDef` figure/hand.ts:1107 — The mannequin's hand (and any figure's that has none of its own): the engine's palm with five plain fingers, …
+- types: `FingerDef` :48, `HandLook` :60, `HandDef` :70, `HandTouch` :242, `ArmIn` :249, `HandOut` :263, `HandShape` :458, `HandParams` :461, `HandArm` :473, `HandContact` :483, `HipContact` :492, `HandContacts` :499, `HandsSpec` :526, `HandState` :1027, `HandPartOpts` :1038
 
 ## @pve/engine/figure/head
 
@@ -581,11 +581,11 @@ The sleeves of a figure's top: a definition (`SleeveDef`: the sizes of the sleev
 - fn `sleeveFrag(d: SleeveShader): string` figure/sleeve.ts:387 — The sleeve's cel shader: both sides in one (`uRight` 1 the right side).
 - fn `sleeveMat(d: SleeveShader, s: -1 | 1): THREE.ShaderMaterial` figure/sleeve.ts:458 — The sleeve material of side s.
 - fn `buildSleeveGeos(def: SleeveDef, s: -1 | 1, S: V3, E: V3, W: V3, chestFwd: V3 = [0, 0, 1]): SleeveGeos` figure/sleeve.ts:525 — The geometry of a sleeve of side s (chest space): the tube welded to the armhole on the bodice (`outer`), the…
-- fn `makeSleeve(def: SleeveDef, s: -1 | 1, S: V3, E: V3, W: V3, chestFwd: V3 = [0, 0, 1]): THREE.Group` figure/sleeve.ts:740 — One cel-shaded sleeve of side s (chest space): the tube, the inside of the cuff, the wrist.
-- fn `sleevePiece(def: SleeveDef, s: -1 | 1, style: FigureStyle, hull: readonly [THREE.ShaderMaterial, THREE.ShaderMaterial]): THREE.Group` figure/sleeve.ts:755 — A sleeve of `def` for a figure layer: `makeSleeve` at the definition's rest arm, each mesh in the sheet mater…
-- fn `sleeveGeos(def: SleeveDef, g: THREE.Group, s: -1 | 1, S: V3, E: V3, W: V3)` figure/sleeve.ts:771 — Put the sleeve of S, E, W (chest space) into the meshes of a `sleevePiece` (the grids keep their size, so onl…
-- fn `sleevePart<P extends FigurePose>(def: SleeveDef, top: TopDef, o: SleevePartOpts<P> = {}): Part<P, SleeveState[]>` figure/sleeve.ts:808 — The sleeves of `def` as a part (`figure/part`) of a body with a trunk (`Proportions.trunk`), on the top `top`…
-- types: `SleeveInk` :35, `SleeveSide` :38, `SleeveFlat` :59, `SleeveShader` :104, `SleeveCrest` :123, `SleeveGpu` :129, `SleeveDef` :150, `SleeveGeos` :513, `SleeveState` :789, `SleevePartOpts` :795
+- fn `makeSleeve(def: SleeveDef, s: -1 | 1, S: V3, E: V3, W: V3, chestFwd: V3 = [0, 0, 1]): THREE.Group` figure/sleeve.ts:752 — One cel-shaded sleeve of side s (chest space): the tube, the inside of the cuff, the wrist.
+- fn `sleevePiece(def: SleeveDef, s: -1 | 1, style: FigureStyle, hull: readonly [THREE.ShaderMaterial, THREE.ShaderMaterial]): THREE.Group` figure/sleeve.ts:767 — A sleeve of `def` for a figure layer: `makeSleeve` at the definition's rest arm, each mesh in the sheet mater…
+- fn `sleeveGeos(def: SleeveDef, g: THREE.Group, s: -1 | 1, S: V3, E: V3, W: V3)` figure/sleeve.ts:783 — Put the sleeve of S, E, W (chest space) into the meshes of a `sleevePiece` (the grids keep their size, so onl…
+- fn `sleevePart<P extends FigurePose>(def: SleeveDef, top: TopDef, o: SleevePartOpts<P> = {}): Part<P, SleeveState[]>` figure/sleeve.ts:820 — The sleeves of `def` as a part (`figure/part`) of a body with a trunk (`Proportions.trunk`), on the top `top`…
+- types: `SleeveInk` :35, `SleeveSide` :38, `SleeveFlat` :59, `SleeveShader` :104, `SleeveCrest` :123, `SleeveGpu` :129, `SleeveDef` :150, `SleeveGeos` :513, `SleeveState` :801, `SleevePartOpts` :807
 
 ## @pve/engine/figure/stairs
 
@@ -866,9 +866,9 @@ Global post-processing: bloom + halation, chromatic aberration, tone shoulder, f
 
 - const `SHOULDER_GLSL = '…'` post.ts:7 — The tone shoulder (linear HDR -> 0..1 linear), shared with the engine's sampling error estimate.
   - GLSL: `vec3 shoulder(vec3 x)` :8
-- const `DEFAULT_POST: PostParams` post.ts:40
-- const `NO_FILM_POST: Partial<PostParams>` post.ts:61 — Post overrides with no film effects: every post effect that would soften or tint the pixels is off.
-- class `class Post` post.ts:65
+- const `DEFAULT_POST: PostParams` post.ts:42
+- const `NO_FILM_POST: Partial<PostParams>` post.ts:64 — Post overrides with no film effects: every post effect that would soften or tint the pixels is off.
+- class `class Post` post.ts:68
   - prefilter, down, up, final, mips, ups, render(), dispose()
 - types: `PostParams` :16
 
@@ -975,10 +975,10 @@ Scene API. A scene owns a time window of the song and renders HDR linear colour 
 
 - fn `perRenderer<T>(make: (ctx: SceneCtx) => Promise<T>): (ctx: SceneCtx) => Promise<T>` scene.ts:54 — A page singleton: the returned getter makes its value once per renderer with `make` and gives every clip of t…
 - class `class Scene` scene.ts:103
-  - stateful, prerollMax, handlesTransition, tileMasked, init(), reset(), render(), dispose()
-- class `class Overlay` scene.ts:146 — The project overlay (video.json `overlay`): 2D drawing over every clip, in the HUD layer that the post chain …
+  - stateful, prerollMax, handlesTransition, tileMasked, init(), reset(), prepare(), render(), dispose()
+- class `class Overlay` scene.ts:153 — The project overlay (video.json `overlay`): 2D drawing over every clip, in the HUD layer that the post chain …
   - init(), draw()
-- types: `SceneCtx` :10, `Frame` :66, `PostOverrides` :101, `SceneClass` :133, `OverlayState` :135, `OverlayClass` :156
+- types: `SceneCtx` :10, `Frame` :66, `PostOverrides` :101, `SceneClass` :140, `OverlayState` :142, `OverlayClass` :163
 
 ## @pve/engine/skew
 
@@ -1008,6 +1008,32 @@ Single-stroke (engraving/plotter) fonts: EMS/Hershey SVG fonts rendered as polyl
 - fn `polylineArcLength(p: [number, number][]): number` stroke.ts:404 — Total arc length of a polyline.
 - fn `smoothBuffer(arr: Float32Array, passes = 3): void` stroke.ts:414 — In-place 3-point smoothing filter across a buffer (passes iterations): arr[i] = (arr[i - 1] + 2 * arr[i] + ar…
 - types: `StrokeFontName` :17, `StrokeText` :226
+
+## @pve/engine/swf/scene
+
+A scene that plays a converted Flash movie (video/assets/swf/<movie>/ from `pve swf import`). The clip start shows root frame `from`, and the root moves one frame per movie frame of clip time until `to`. The clip that `pve swf init` writes…
+
+- fn `cssRgba(css: string): Rgba` swf/scene.ts:20 — A CSS colour as sRGB bytes.
+- class `class SwfScene extends Scene` swf/scene.ts:25
+  - init(), prepare(), render(), dispose()
+
+## @pve/engine/swf/shot
+
+The base of an ejected shot (`pve swf eject`): a scene that rebuilds a part of a Flash movie from the symbol library with keyframe tracks, one layer per object. It is plain scene code: edit the keys, add or drop layers, or override `layers…
+
+- fn `sampleNumber(keys: Keys<number>, f: number): number` swf/shot.ts:47 — A number track at frame `f`.
+- fn `samplePlace(keys: Keys<Place>, f: number): Place` swf/shot.ts:56 — A place track at frame `f` (each field blends; a missing field is its default).
+- fn `sampleHeld<T>(keys: Keys<T>, f: number): T` swf/shot.ts:66 — A held track at frame `f`: the value of the key at or before it.
+- class `class SwfShot extends Scene` swf/shot.ts:70
+  - movie, frames, layers, names, stage, init(), frameOf(), layersAt(), drawOver(), prepare(), render(), dispose()
+- types: `Keys` :15, `ShotLayer` :17
+
+## @pve/engine/swf/symbols
+
+The board of `pve swf symbols`: a page of a movie's symbols, one tile each, fitted to the tile and labelled with the id, the kind and the name (AS3 class or the project's names file). An agent reads it to name the symbols. Params: `movie` …
+
+- class `class SwfSymbols extends Scene` swf/symbols.ts:12
+  - init(), render(), dispose()
 
 ## @pve/engine/textlayer
 

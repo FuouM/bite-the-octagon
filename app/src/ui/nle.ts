@@ -497,6 +497,11 @@ export class NleStudio {
       if (!this.renderDialog.isWebCodecsRendering() && (this.playing || this.t !== this.drawnT || this.engine.generation !== this.drawnGen)) {
         this.perfGraph.beginFrame();
         const t0 = performance.now();
+        // async scene work (decoded video frames): playback does not wait; a paused frame draws again once it is ready
+        const want = this.t;
+        void this.engine.prepare(want, 1 / 60).then(() => {
+          if (!this.playing && this.t === want && this.preparedT !== want) { this.preparedT = want; this.drawnGen = -1; }
+        });
         this.engine.render(this.t, 1 / 60);
         renderMs = performance.now() - t0;
         rendered = true;
@@ -548,6 +553,8 @@ export class NleStudio {
   /** The time and the engine generation of the frame on the canvas (see startTick). */
   private drawnT = -1;
   private drawnGen = -1;
+  /** The paused time whose async scene work (Engine.prepare) already drew its frame again. */
+  private preparedT = -1;
   private reloadTimer = 0;
   private pumping = false;
   /** Resolves in the next tick that has time left after its frame (see frameBudget). */

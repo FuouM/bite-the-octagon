@@ -950,6 +950,7 @@ export class RenderDialog {
           if (this.cancelRequested) break;
 
           const t = n / fps;
+          await engine.prepare(t, 1 / fps);
           engine.render(t, 1 / fps, true, samples, 0.5);
           let frameSource: CanvasImageSource = canvas;
           if (offscreenCanvas && offscreenCtx) {

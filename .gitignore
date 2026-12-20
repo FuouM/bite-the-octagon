@@ -28,6 +28,8 @@ projects/sardine/user_input/**/*.aup
 projects/sardine/generated/renders/
 # sardine: the video assets (sprites, timeline.json) are release assets listed in video/assets.json (pve assets), not in git
 projects/sardine/video/assets/
+# Flash movies: the movie folder is derived from the SWF (pve swf import writes it again), not in git
+projects/*/video/assets/swf/
 
 # notes & post-mortems
 .lessons/

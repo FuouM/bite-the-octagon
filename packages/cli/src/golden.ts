@@ -17,7 +17,7 @@ async function grab(page: Page, t: number): Promise<Image> {
   // RGBA, bottom-up rows, base64 (8 MB per frame through the protocol)
   const b64 = await page.evaluate(async (t) => {
     const p = (window as unknown as PveWindow).__pve!;
-    p.still(t, 1, 0.5);
+    await p.still(t, 1, 0.5);
     const px = await p.engine.readPixelsAsync();
     let s = '';
     for (let i = 0; i < px.length; i += 0x8000) s += String.fromCharCode(...px.subarray(i, i + 0x8000));

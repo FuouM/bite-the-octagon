@@ -154,8 +154,12 @@ function setupExport() {
     width: PW,
     height: PH,
     timeline: TIMELINE.map(({ id, start, end }) => ({ id, start, end })),
-    /** Render a single frame at t (seeks as needed), with the shutter of a frame at `fps` as in stream(). */
-    still(t: number, samples: number | AdaptiveSampling = 1, shutter = 0.5, fps = 60) { return engine.render(t, 1 / fps, true, samples, shutter); },
+    /** Render a single frame at t (seeks as needed), with the shutter of a frame at `fps` as in stream(). Awaits the
+     *  async work of the scenes first (Engine.prepare: decoded video frames). */
+    async still(t: number, samples: number | AdaptiveSampling = 1, shutter = 0.5, fps = 60) {
+      await engine.prepare(t, 1 / fps);
+      return engine.render(t, 1 / fps, true, samples, shutter);
+    },
     /** The named objects of the last rendered frame (scenes call `mark`), boxes in 1920x1080 px. */
     marks() { return [...marks()]; },
     /** The metrics (scenes call `metric`) and, when `recordCams(true)`, the cameras of the last rendered frame. */
@@ -191,7 +195,7 @@ function setupExport() {
       const dt = 1 / opts.fps;
       const n0 = Math.round(opts.from * opts.fps), n1 = Math.round(opts.to * opts.fps);
       const S = opts.samples ?? 1, SH = opts.shutter ?? 0.5;
-      if (n0 > 0 && lastStreamed !== n0 - 1) engine.render((n0 - 1) * dt, dt, false, typeof S === 'number' ? S : 1, SH);
+      if (n0 > 0 && lastStreamed !== n0 - 1) { await engine.prepare((n0 - 1) * dt, dt); engine.render((n0 - 1) * dt, dt, false, typeof S === 'number' ? S : 1, SH); }
       const gl = engine.renderer.getContext() as WebGL2RenderingContext;
       const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
       if (ext) gl.getParameter(ext.GPU_DISJOINT_EXT);
@@ -243,6 +247,7 @@ function setupExport() {
           const w0 = performance.now();
           const q = ext ? gl.createQuery() : null;
           if (ext && q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
+          await engine.prepare(n * dt, dt);
           const k = engine.render(n * dt, dt, true, S, SH);
           if (ext && q) { gl.endQuery(ext.TIME_ELAPSED_EXT); queries.push({ i: frames.length, q }); }
           const vf = new VideoFrame(canvas, { timestamp: Math.round(n * (1_000_000 / opts.fps)) });
@@ -262,6 +267,7 @@ function setupExport() {
           const w0 = performance.now();
           const q = ext ? gl.createQuery() : null;
           if (ext && q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
+          await engine.prepare(n * dt, dt);
           const k = engine.render(n * dt, dt, false, S, SH);
           if (ext && q) { gl.endQuery(ext.TIME_ELAPSED_EXT); queries.push({ i: frames.length, q }); }
           engine.readStart(n % PBO_SLOTS);

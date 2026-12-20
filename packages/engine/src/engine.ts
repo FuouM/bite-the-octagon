@@ -376,6 +376,18 @@ export class Engine {
     return cap;
   }
 
+  /** Awaits `prepare` of the scenes on screen around song time `t` (one frame `dt` each side). Call it before a render
+   *  that must be exact (stills, exports); live playback calls it without waiting. */
+  async prepare(t: number, dt = 1 / 60): Promise<void> {
+    const jobs: Promise<void>[] = [];
+    for (const e of this.timeline) {
+      if (t + dt < e.start || t - dt >= e.end) continue;
+      const s = this.loaded.get(e.id)?.scene;
+      if (s?.prepare) jobs.push(s.prepare(Math.max(0, t - dt - e.start), Math.min(e.end - e.start, t + dt - e.start)));
+    }
+    await Promise.all(jobs);
+  }
+
   /**
    * Render song time t. `dt` is the nominal frame step (1/fps). A non-sequential t counts as a
    * seek: stateful scenes are reset and fast-forwarded.

@@ -124,6 +124,13 @@ export abstract class Scene {
   /** Reset internal state (called on seeks for stateful scenes). */
   reset(): void {}
 
+  /**
+   * Optional async work that the frames at local times lt0..lt1 need before render(): decoded video frames. Stills and
+   * exports await it (Engine.prepare); live playback does not wait, so render() then shows the newest data that is
+   * ready.
+   */
+  prepare?(lt0: number, lt1: number): Promise<void>;
+
   /** Render into `out` (HalfFloat, linear HDR). Must fully overwrite/clear it. Return post-processing overrides. */
   abstract render(f: Frame, out: THREE.WebGLRenderTarget): PostOverrides | void;
 

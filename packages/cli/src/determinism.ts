@@ -45,7 +45,7 @@ async function check(pages: Pages, o: DeterminismOptions, hdr: Hdr): Promise<Dif
     const p = (window as unknown as PveWindow).__pve!;
     const hashes: string[] = [];
     for (const t of order) {
-      p.still(t, 1, 0.5);
+      await p.still(t, 1, 0.5);
       const px = await p.engine.readPixelsAsync();
       hashes.push(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', px)), (b) => b.toString(16).padStart(2, '0')).join(''));
     }
@@ -65,12 +65,12 @@ async function check(pages: Pages, o: DeterminismOptions, hdr: Hdr): Promise<Dif
         const p = (window as unknown as PveWindow).__pve!;
         const ref = new Map<number, Uint8Array>();
         for (const t of suspects) {
-          p.still(t, 1, 0.5);
+          await p.still(t, 1, 0.5);
           ref.set(t, new Uint8Array(await p.engine.readPixelsAsync()).slice());
         }
         const out: { t: number; maxDiff: number; count: number }[] = [];
         for (const t of shuffled) {
-          p.still(t, 1, 0.5);
+          await p.still(t, 1, 0.5);
           const a = ref.get(t);
           if (!a) continue;
           const b = new Uint8Array(await p.engine.readPixelsAsync());
