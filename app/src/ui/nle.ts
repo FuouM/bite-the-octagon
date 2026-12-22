@@ -560,6 +560,7 @@ export class NleStudio {
         const t0 = performance.now();
         // async scene work (decoded video frames): playback does not wait; a paused frame draws again once it is ready
         const want = this.t;
+        if (this.playing || want !== this.drawnT) this.preparedT = -1;
         void this.engine.prepare(want, 1 / 60)?.then(() => {
           if (!this.playing && this.t === want && this.preparedT !== want) { this.preparedT = want; this.drawnGen = -1; }
         });
