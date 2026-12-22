@@ -24,6 +24,10 @@ export interface TimelineData {
   dirtyClips: Set<string>;
   reloadedClips: Map<string, number>; // clipId -> timestamp reloaded
   renderProgress?: Map<string, { percent: number; status: 'pending' | 'rendering' | 'done' }>;
+  /** Clips that use the asset selected in the Library pane: a stripe at their foot. */
+  assetClips?: ReadonlySet<string>;
+  /** The selected clip (the Library pane filters by it): an outline. */
+  selectedClip?: string;
 }
 
 export interface TimelineCallbacks {
@@ -50,7 +54,7 @@ const TL_KEYS = [
   'playhead', 'snap', 'snapText', 'edgeHover', 'hotspot', 'overviewBg', 'overviewBorder',
   'tick', 'barNum', 'loop', 'loopFill', 'loopRibbon', 'loopDim', 'overviewLoop', 'overviewView', 'overviewClip',
   'clipEdge', 'clipLabel', 'clipLabelStrong', 'clipLabelInk', 'clipBrief', 'clipLoop', 'clipLoopHead',
-  'reloaded', 'reloadedEdge', 'renderFill', 'done', 'doneEdge', 'dirty', 'dirtyEdge',
+  'reloaded', 'reloadedEdge', 'renderFill', 'done', 'doneEdge', 'dirty', 'dirtyEdge', 'assetUse',
   'over', 'overHatch', 'overEdge', 'overText', 'section', 'sectionEdge', 'sectionText',
   'lyric', 'lyricEdge', 'lyricText', 'lyricActive', 'lyricActiveEdge', 'lyricActiveText', 'waveBase',
 ] as const;
@@ -458,6 +462,16 @@ export class NleTimeline {
       c.strokeStyle = borderCol;
       c.lineWidth = 1;
       c.strokeRect(x0 + 0.5, y0 + 1.5, cw - 1, th - 3);
+      if (this.data.assetClips?.has(clip.id)) {
+        c.fillStyle = C.assetUse;
+        c.fillRect(x0 + 1.5, y0 + th - 7.5, cw - 3, 5);
+      }
+      if (this.data.selectedClip === clip.id) {
+        c.strokeStyle = C.clipSelected;
+        c.lineWidth = 2;
+        c.strokeRect(x0 + 1.5, y0 + 2.5, cw - 3, th - 5);
+        c.lineWidth = 1;
+      }
 
       // Clip 13px header bar
       c.fillStyle = headCol;

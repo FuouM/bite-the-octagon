@@ -3,6 +3,7 @@
 // Zero blur, zero ambient glow shadows, zero scale transforms.
 
 import { Engine, type TimelineEntry } from '@pve/engine/engine';
+import type { SceneVersion } from '@pve/core';
 import type { ProjectInputs } from '../inputs';
 import { NleTimeline } from './timeline';
 import { NleTransport } from './transport';
@@ -11,7 +12,8 @@ import { StudioAudioEngine } from './audio';
 import { Volume } from './volume';
 import { NotesEditor } from './notes';
 import { ChatPanel } from './chat';
-import { updateSceneTimestamp } from '../project';
+import { LibraryPane } from './library';
+import { entryVersion, updateSceneTimestamp } from '../project';
 import { RenderDialog } from './render-dialog';
 import { Metronome } from './metronome';
 import { PerfGraph } from './perf-graph';
@@ -30,6 +32,7 @@ export class NleStudio {
   private badges: AgentChangeDetector;
   private notesEditor: NotesEditor;
   private chat: ChatPanel;
+  private library: LibraryPane;
   private t = 0;
   private renderDialog: RenderDialog;
   private metronome: Metronome;
@@ -136,6 +139,7 @@ export class NleStudio {
         onClipSelect: (clip, engageLoop) => {
           if (engageLoop) this.loop.loopClip(clip);
           else this.seek(clip.start);
+          this.selectClip(clip);
         },
         onClipDoubleClick: (clip) => {
           this.loop.loopClip(clip);
@@ -172,6 +176,16 @@ export class NleStudio {
       },
     });
     this.chat = new ChatPanel(project.id);
+    this.library = new LibraryPane(project.id, {
+      entries: this.timelineEntries,
+      selectClip: (clip) => {
+        this.seek(clip.start);
+        this.selectClip(clip);
+      },
+      markClips: (clips) => this.timeline.updateData({ assetClips: clips }),
+      // the map object of the engine: a scene that asks for a new id finds it without a new page
+      addAssets: (map) => Object.assign(this.engine.assets.map, map),
+    });
     this.renderDialog = new RenderDialog({
       projectId: project.id,
       getLoopRange: () => this.loop.range,
@@ -223,6 +237,12 @@ export class NleStudio {
 
   private toggleLoop() {
     this.loop.toggle(this.t, this.timelineEntries);
+  }
+
+  /** The selected clip: an outline on the timeline, and the 'Used by clip' filter of the Library pane. */
+  private selectClip(clip: TimelineEntry) {
+    this.timeline.updateData({ selectedClip: clip.id });
+    this.library.setClip(clip.id);
   }
 
   private toggleFollow() {
@@ -339,6 +359,11 @@ export class NleStudio {
         this.renderDialog.toggle();
         return;
       }
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === 'f') {
+        ev.preventDefault();
+        this.library.focusSearch();
+        return;
+      }
       if (document.fullscreenElement) {
         if (ev.key === 'PageUp') {
           ev.preventDefault();
@@ -435,6 +460,12 @@ export class NleStudio {
       } else if ((ev.key === 'c' || ev.key === 'C') && !ev.ctrlKey && !ev.metaKey) {
         ev.preventDefault();
         this.chat.toggle();
+      } else if ((ev.key === 'a' || ev.key === 'A') && !ev.ctrlKey && !ev.metaKey) {
+        ev.preventDefault();
+        this.library.toggle();
+      } else if (ev.key === 'F2' && this.library.isOpen) {
+        ev.preventDefault();
+        this.library.renameSelected();
       }
     });
 
@@ -447,6 +478,7 @@ export class NleStudio {
     document.getElementById('menu-notes')?.addEventListener('click', () => this.notesEditor.toggle());
     document.getElementById('menu-graph')?.addEventListener('click', () => this.perfGraph.toggle());
     document.getElementById('menu-chat')?.addEventListener('click', () => this.chat.toggle());
+    document.getElementById('menu-library')?.addEventListener('click', () => this.library.toggle());
     document.getElementById('menu-fullscreen')?.addEventListener('click', () => {
       this.toggleFullscreen();
     });
@@ -523,12 +555,13 @@ export class NleStudio {
       // engine and the canvas: a preview render between its frames would seek the scenes to the playhead and back.
       let renderMs = 0;
       let rendered = false;
-      if (!this.renderDialog.isWebCodecsRendering() && (this.playing || this.t !== this.drawnT || this.engine.generation !== this.drawnGen)) {
+      if (!this.renderDialog.isWebCodecsRendering() && (this.playing || this.t !== this.drawnT || this.engine.generation !== this.drawnGen) && this.engine.liveReady(this.t, 1 / 60)) {
         this.perfGraph.beginFrame();
         const t0 = performance.now();
         // async scene work (decoded video frames): playback does not wait; a paused frame draws again once it is ready
         const want = this.t;
-        void this.engine.prepare(want, 1 / 60).then(() => {
+        if (this.playing || want !== this.drawnT) this.preparedT = -1;
+        void this.engine.prepare(want, 1 / 60)?.then(() => {
           if (!this.playing && this.t === want && this.preparedT !== want) { this.preparedT = want; this.drawnGen = -1; }
         });
         this.engine.render(this.t, 1 / 60);
@@ -593,15 +626,15 @@ export class NleStudio {
 
   private attachHmr() {
     if (!import.meta.hot) return;
-    import.meta.hot.on('pve:scene-reload', (data: { projectId: string; scenes: string[]; versions: Record<string, string>; timestamp: number }) => {
+    import.meta.hot.on('pve:scene-reload', (data: { projectId: string; scenes: string[]; versions: Record<string, SceneVersion>; timestamp: number }) => {
       if (data.projectId !== this.project.id) return;
       for (const s of data.scenes) updateSceneTimestamp(s, data.timestamp);
       for (const e of this.timelineEntries) {
         if (!e.scene || !data.scenes.includes(e.scene)) continue;
         // the new code version: a memo of the old code is not used (no version: the clip computes)
-        const v = data.versions[e.scene];
-        if (v === undefined) delete e.version;
-        else e.version = v;
+        delete e.version;
+        delete e.assets;
+        Object.assign(e, entryVersion(e.id, data.versions[e.scene]));
         this.stale.add(e);
       }
       if (this.engine.overlayScene && data.scenes.includes(this.engine.overlayScene)) this.overlayStale = true;

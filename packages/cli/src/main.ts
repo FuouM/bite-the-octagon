@@ -3,6 +3,7 @@
 // Every command except init works on one project: --project <id|path>, else PVE_PROJECT, else the folder
 // (or the nearest folder above it) that has video/video.json.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { runBench } from './bench';
@@ -20,6 +21,10 @@ import { swfEject } from './swf-eject';
 import { swfOracle } from './swf-oracle';
 import { parityDelta, parityMasks, readParity, swfParity } from './swf-parity';
 import { fetchAssets, MANIFEST_FILE, packAssets, readManifest } from './assets';
+import { addAssets, adoptAssets, assetUsage, deriveAsset, findAssets, isUsed, loadLibrary, rebakeAsset, refreshAssets, relinkAssets, removeAsset, renameAsset, setAsset, tagAsset, type AssetUsage, type SetFields } from './library';
+import { cacheAssets, CHEAP_ITEMS, pruneCache, type CacheProgress } from './assetcache';
+import { makeIntra } from './intra';
+import { idFromName, type Asset, type AssetUse } from '@pve/core/library';
 import { initProject } from './init';
 import { at } from './locate';
 import { CliError, EXIT, fmtBarBeat, fmtCounts, fmtProblem, fmtTime, table, UsageError } from './out';
@@ -64,6 +69,8 @@ import { verifyExport } from './verify-export';
 import type { Subtitles } from '../../../app/src/subtitles';
 import { formatDiff, formatIssues, parseSet, parseSpec, parseSweep, rigCaptured, rigCheck, rigCost, rigFilm, rigList, rigMatrix, rigNumbers, rigRegress, rigTiles, specLabel } from './rig';
 import type { RigApi, RigDebug, RigSpec, RigTile, RigValue } from '@pve/engine/rig';
+import { bakeRecord, BODY_MODEL, DETECTOR, FACE_MODEL, MOCAP_RIGS, POSE_MODEL, footagePng, readTrack, trackBake, trackCheck, trackPeople, trackSheet, type SheetItem } from './track';
+import { fetchModel, MODELS, MODELS_DIR } from '@pve/mocap/models';
 import type { Page } from 'playwright-core';
 
 interface Args {
@@ -372,6 +379,7 @@ async function runCheck(ref: ProjectRef, json: boolean, compact: boolean): Promi
     else print(report);
   } else {
     for (const p of r.problems) console.log(fmtProblem(p));
+    if (r.assets) console.log(`assets: ${r.assets.assets} in video/library.json, ${r.assets.used} used${r.assets.unused.length ? `, unused: ${r.assets.unused.join(', ')}` : ''} (pve assets usage)`);
     const clips = r.project ? `${r.project.resolved.clips.length} clips, ` : '';
     console.log(`${errors ? 'FAIL' : 'ok'}  ${ref.id}: ${clips}${r.sceneFiles} scene files, ${fmtCounts(r.problems)} (${ms} ms)`);
   }
@@ -555,7 +563,7 @@ const COMMANDS: Record<string, Command> = {
       }
       if (sub === 'import' && file && a.positionals.length === 2) {
         const ref = findProject(projectOf(a), undefined, undefined, SONG_FILE);
-        const name = str(a, 'name', path.basename(file, path.extname(file)).toLowerCase().replace(/[^a-z0-9_-]+/g, '_'));
+        const name = str(a, 'name', idFromName(path.basename(file)));
         const r = await swfCli(() => importMovie(ref, file, name, num(a, 'video-crf', VIDEO_CRF)));
         console.log(JSON.stringify({
           out: path.relative(ROOT, r.dir).replaceAll('\\', '/'), stage: [r.doc.stage.width / 20, r.doc.stage.height / 20], fps: r.doc.fps,
@@ -572,7 +580,7 @@ const COMMANDS: Record<string, Command> = {
       }
       if (sub === 'oracle' && file && a.positionals.length === 2) {
         const ref = findProject(projectOf(a), undefined, undefined, SONG_FILE);
-        const name = str(a, 'name', path.basename(file, path.extname(file)).toLowerCase().replace(/[^a-z0-9_-]+/g, '_'));
+        const name = str(a, 'name', idFromName(path.basename(file)));
         const browser = str(a, 'browser', process.env.PVE_FLASH_BROWSER ?? '');
         const plugins = str(a, 'plugins', process.env.PVE_FLASH_PLUGINS ?? '');
         if (!browser || !plugins) throw new UsageError('oracle: name the browser with --browser or PVE_FLASH_BROWSER and the Flash plugin folder with --plugins or PVE_FLASH_PLUGINS');
@@ -623,13 +631,248 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   assets: {
-    args: 'pack | fetch',
-    summary: 'the files of video/assets/ are assets of the GitHub release <id>-assets, not git files. video/assets.json lists them (path, SHA-256, size). pack: write the manifest from the local folder and print the gh release upload command (not run). fetch: download the missing or changed files with gh and check each SHA-256. pve check also compares the local files with the manifest',
-    options: PROJECT_OPT,
+    args: 'adopt | add <path...> | list [query] | find <query> | info <id> | usage [id] | tag <id> <+tag|-tag...> | set <id> | mv <id> <new-id> | rm <id> | refresh [id...] | cache [id...] | intra <id...> | relink | derive <id> -- <command...> | rebake <id> | pack | fetch',
+    summary: 'the asset library video/library.json: each file of video/assets/ that a scene reads has a stable id (ctx.asset(id)), a kind, its SHA-256, marks and rights. adopt: register the files that have no asset (--set folders become one set asset each). add: copy files or folders in as <id>.<ext> and register them (a file with the SHA-256 of an asset gets that asset\'s tags). list/find: search (words; kind: tag: bin: flag: use:ok|nc private:yes used:yes|no dur:>10 w:>=1920 fps:60 size: rating:; - excludes). info: one asset and its use. usage: where each asset is used (code strings, scenes, clips). tag, set: marks and rights. mv: a new id, in the library, the file name, the code and the clip params. rm: take an asset out (a used one needs --force). refresh: hash and probe again after a meant change. intra: encode footage to an all-intra H.264 pack in out/cache/assets/ (frame-exact footage in scenes, engine footageLayer). pack/fetch: the flat files of video/assets/ are assets of the GitHub release <id>-assets (video/assets.json): pack writes the manifest and prints the gh release upload command (not run) and refuses private assets, fetch downloads missing or changed files and checks each SHA-256 (both skip linked assets). cache: make the missing or outdated preview files in out/cache/assets/<sha>/ (probe.json, poster.webp, strip.webp, proxy.mp4 for footage above 1080p, with variable frame rate or a codec Chrome cannot play), one at a time; --prune removes the folders of content no asset has. add and adopt make the probe and poster at once. add --link registers a file where it is (the path goes into out/cache/links.json, never git). relink --search <folders>: find the moved files of linked assets by size, then SHA-256. derive <id> --from <ids> --tool <t> --version <v> -- <command...>: record how an asset was made. rebake <id>: run that command again (in the repository root) and take the new SHA-256s',
+    options: {
+      ...PROJECT_OPT, ...JSON_OPT,
+      set: sOpt('adopt: folders of video/assets/ that become one set asset each (comma-separated)'),
+      id: sOpt('add: the id of the one new asset (default: from the file name)'),
+      bin: sOpt('add, set: the bin path (Footage/Dance); set --bin "" takes it out of its bin'),
+      tag: sOpt('add: tags (comma-separated)'),
+      private: sOpt('add, set: yes marks the asset private (never a release asset), no unmarks it'),
+      use: sOpt('add, set: commercial-ok, non-commercial or unknown'),
+      name: sOpt('set: display name ("" removes it)'),
+      notes: sOpt('set: note ("" removes it)'),
+      rating: sOpt('set: 0 to 5'),
+      flag: sOpt('set: pick, reject or none'),
+      source: sOpt('set: where the asset came from (URL, shop, person)'),
+      author: sOpt('set: who made it'),
+      licence: sOpt('set: its licence (OFL-1.1, CC-BY-4.0, ...)'),
+      people: sOpt('set: yes when it shows real people, no otherwise'),
+      force: bOpt('rm: also when the asset is used. intra: make the pack again when it is current'),
+      delete: bOpt('rm: also delete the file or folder'),
+      link: bOpt('add: register the files where they are, with no copy (the path goes into out/cache/links.json); needed for a file over 2 GiB'),
+      search: sOpt('relink: folders to search below for the files of linked assets whose path is missing (comma-separated)'),
+      prune: bOpt('cache: also remove the cache folders of content that no asset has'),
+      from: sOpt('derive: the ids of the source assets (comma-separated)'),
+      tool: sOpt('derive: the tool that made the asset (pve track, sabitori, ...)'),
+      version: sOpt('derive: the version of the tool or recipe'),
+      'progress-json': bOpt('cache, rebake: print PROGRESS: <json> lines for a UI'),
+    },
     async run(a) {
-      const sub = a.positionals[0];
-      if (a.positionals.length !== 1 || (sub !== 'pack' && sub !== 'fetch')) throw new UsageError('assets takes pack or fetch');
+      const [sub, ...rest] = a.positionals;
       const ref = findProject(projectOf(a), undefined, undefined, SONG_FILE);
+      const json = a.values.json === true;
+      const yesNo = (key: string): boolean | undefined => {
+        const v = a.values[key];
+        if (v === undefined) return undefined;
+        if (v !== 'yes' && v !== 'no') throw new UsageError(`--${key} takes yes or no`);
+        return v === 'yes';
+      };
+      const useOf = (): AssetUse | undefined => {
+        const v = a.values.use;
+        if (v === undefined) return undefined;
+        if (v !== 'commercial-ok' && v !== 'non-commercial' && v !== 'unknown') throw new UsageError('--use takes commercial-ok, non-commercial or unknown');
+        return v;
+      };
+      const size = (n: number) => (n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
+      const media = (x: Asset) => {
+        const m = x.media;
+        if (!m) return '';
+        return [
+          m.duration !== undefined ? fmtTime(m.duration) : '',
+          m.width ? `${m.width}x${m.height}` : '',
+          m.fps ? `${Math.round((m.fps[0] / m.fps[1]) * 100) / 100}fps${m.vfr ? ' vfr' : ''}` : '',
+          m.audio ? `${m.audio.rate / 1000}kHz/${m.audio.channels}` : '',
+        ].filter(Boolean).join(' ');
+      };
+      const useText = (u: AssetUsage | undefined) => (u?.engine ? 'engine' : u?.clips.length ? u.clips.join(',') : u?.refs.length ? u.refs.map((r) => r.file.split('/').pop()).filter((f, i, l) => l.indexOf(f) === i).join(',') : '-');
+      const rows = (list: Asset[], byId: Map<string, AssetUsage>) => {
+        if (json) return print(list.map((x) => ({ ...x, usage: byId.get(x.id) })));
+        console.log(table(list.map((x) => [x.id, x.kind, size(x.size), media(x), x.rights?.private ? 'private' : x.rights?.use === 'non-commercial' ? 'nc' : '', (x.tags ?? []).join(','), useText(byId.get(x.id))]), ['id', 'kind', 'size', 'media', 'rights', 'tags', 'used by']));
+        console.log(`${list.length} asset${list.length === 1 ? '' : 's'}`);
+      };
+      const one = (what: string) => {
+        if (rest.length !== 1) throw new UsageError(`assets ${sub} takes ${what}`);
+        return rest[0]!;
+      };
+      const show = (x: unknown) => (json ? print(x) : console.log(JSON.stringify(x)));
+      const progressJson = a.values['progress-json'] === true;
+      const progressLine = (p: CacheProgress | Record<string, unknown>) => process.stdout.write(`\nPROGRESS: ${JSON.stringify(p)}\n`);
+      /** The probe and poster of new assets: cheap, so add and adopt make them at once. */
+      const cacheCheap = async (ids: string[]) => {
+        const r = await cacheAssets(ref, { ids, only: CHEAP_ITEMS });
+        if (!json && r.made.length) console.log(`cache: ${r.made.length} preview file${r.made.length === 1 ? '' : 's'} made`);
+        for (const f of r.failed) console.log(`cache failed ${f.id} ${f.item}: ${f.error}`);
+      };
+      switch (sub) {
+        case 'adopt': {
+          const sets = str(a, 'set', '').split(',').map((s) => s.trim()).filter(Boolean);
+          const added = adoptAssets(ref, sets);
+          if (json) print(added);
+          else for (const x of added) console.log(`adopted ${x.id.padEnd(28)} ${x.kind.padEnd(7)} ${x.file}`);
+          console.log(`${added.length} asset${added.length === 1 ? '' : 's'} added to video/library.json`);
+          if (added.length) await cacheCheap(added.map((x) => x.id));
+          return EXIT.ok;
+        }
+        case 'add': {
+          if (!rest.length) throw new UsageError('assets add takes one or more files or folders');
+          const priv = yesNo('private');
+          const r = addAssets(ref, rest, {
+            ...(typeof a.values.id === 'string' ? { id: a.values.id } : {}),
+            ...(typeof a.values.bin === 'string' ? { bin: a.values.bin } : {}),
+            tags: str(a, 'tag', '').split(',').map((s) => s.trim()).filter(Boolean),
+            ...(priv ? { private: true } : {}),
+            ...(useOf() ? { use: useOf()! } : {}),
+            ...(a.values.link === true ? { link: true } : {}),
+          });
+          if (json) print(r);
+          else {
+            for (const x of r.added) console.log(`added ${x.id} (${x.kind}, ${size(x.size)}${x.media ? `, ${media(x)}` : ''}) ${x.linked ? `linked to ${rest.find((p) => path.basename(p) === x.original) ?? x.original}` : `as video/assets/${x.file}`}`);
+            for (const d of r.duplicates) console.log(`same content as ${d.id}: ${d.path} (not copied)`);
+          }
+          if (r.added.length) await cacheCheap(r.added.map((x) => x.id));
+          return EXIT.ok;
+        }
+        case 'cache': {
+          const r = await cacheAssets(ref, { ids: rest, ...(progressJson ? { onProgress: progressLine } : {}) });
+          const pruned = a.values.prune === true ? pruneCache(ref) : [];
+          if (json) print({ ...r, pruned });
+          else {
+            console.log(`cache: ${r.made.length} file${r.made.length === 1 ? '' : 's'} made, ${r.failed.length} failed${pruned.length ? `, ${pruned.length} folder${pruned.length === 1 ? '' : 's'} pruned` : ''} (${path.relative(process.cwd(), path.join(ref.dir, 'out/cache/assets'))})`);
+            for (const f of r.failed) console.log(`failed ${f.id} ${f.item}: ${f.error}`);
+            if (r.unlinked.length) console.log(`linked with no file here: ${r.unlinked.join(', ')} (pve assets relink --search <folder>)`);
+          }
+          return r.failed.length ? EXIT.error : EXIT.ok;
+        }
+        case 'relink': {
+          const dirs = str(a, 'search', '').split(',').map((s) => s.trim()).filter(Boolean);
+          if (!dirs.length || rest.length) throw new UsageError('assets relink takes --search <folder>[,<folder>]');
+          const r = relinkAssets(ref, dirs);
+          if (json) print(r);
+          else {
+            for (const x of r.relinked) console.log(`relinked ${x.id} to ${x.path}`);
+            for (const id of r.missing) console.log(`not found: ${id}`);
+            if (!r.relinked.length && !r.missing.length) console.log('every linked asset has its file');
+          }
+          return r.missing.length ? EXIT.error : EXIT.ok;
+        }
+        case 'derive': {
+          const [id, ...command] = rest;
+          if (!id || !command.length) throw new UsageError('assets derive takes <id> --from <ids> --tool <name> --version <v> -- <command...>');
+          const from = str(a, 'from', '').split(',').map((s) => s.trim()).filter(Boolean);
+          const tool = str(a, 'tool', ''), version = str(a, 'version', '');
+          if (!from.length || !tool || !version) throw new UsageError('assets derive needs --from, --tool and --version');
+          show(deriveAsset(ref, id, { from, tool, version, command }));
+          return EXIT.ok;
+        }
+        case 'rebake': {
+          const id = one('<id>');
+          if (progressJson) progressLine({ status: 'running', id });
+          try {
+            const x = await rebakeAsset(ref, id, (line) => (progressJson ? progressLine({ status: 'running', id, line }) : console.log(line)));
+            if (progressJson) progressLine({ status: 'complete', id, sha256: x.sha256 });
+            else console.log(`rebaked ${id}: SHA-256 ${x.sha256.slice(0, 12)}, ${size(x.size)}`);
+          } catch (e) {
+            if (progressJson) progressLine({ status: 'error', id, error: (e as Error).message });
+            throw e;
+          }
+          return EXIT.ok;
+        }
+        case 'list':
+        case 'find': {
+          if (sub === 'find' && !rest.length) throw new UsageError('assets find takes a query');
+          const r = findAssets(ref, rest.join(' '));
+          rows(r.hits, r.usage.byId);
+          return EXIT.ok;
+        }
+        case 'info': {
+          const id = one('<id>');
+          const lib = loadLibrary(ref);
+          const x = lib.assets.find((y) => y.id === id);
+          if (!x) throw new CliError({ rule: 'library', message: `no asset '${id}'`, fix: 'pve assets list' });
+          const bin = x.bin ? lib.bins.find((b) => b.id === x.bin)?.path : undefined;
+          print({ ...x, ...(bin ? { bin } : {}), usage: assetUsage(ref, lib).byId.get(id) });
+          return EXIT.ok;
+        }
+        case 'usage': {
+          if (rest.length > 1) throw new UsageError('assets usage takes at most one id');
+          const lib = loadLibrary(ref);
+          const u = assetUsage(ref, lib);
+          const ids = rest.length ? rest : lib.assets.map((x) => x.id);
+          if (json) {
+            print({ assets: Object.fromEntries(ids.map((id) => [id, u.byId.get(id)])), unknown: u.unknown });
+            return EXIT.ok;
+          }
+          for (const id of ids) {
+            const v = u.byId.get(id);
+            if (!v) throw new CliError({ rule: 'library', message: `no asset '${id}'` });
+            const where = v.refs.map((r) => (r.line ? `${r.file}:${r.line}` : r.file));
+            console.log(`${id}: ${v.engine ? 'engine (every scene)' : isUsed(v) ? `scenes ${v.scenes.join(', ') || '-'}; clips ${v.clips.join(', ') || '-'}` : 'unused'}${where.length ? `\n  ${where.join('\n  ')}` : ''}`);
+          }
+          for (const k of u.unknown) console.log(`unknown id '${k.id}' at ${k.file}:${k.line}`);
+          return u.unknown.length ? EXIT.error : EXIT.ok;
+        }
+        case 'tag': {
+          if (rest.length < 2) throw new UsageError('assets tag takes <id> and one or more +tag or -tag');
+          show(tagAsset(ref, rest[0]!, rest.slice(1)));
+          return EXIT.ok;
+        }
+        case 'set': {
+          const id = one('<id> and options');
+          const f: SetFields = {};
+          for (const k of ['name', 'notes', 'bin', 'source', 'author', 'licence'] as const) if (typeof a.values[k] === 'string') f[k] = a.values[k] as string;
+          if (a.values.rating !== undefined) f.rating = num(a, 'rating', 0);
+          if (a.values.flag !== undefined) {
+            const v = a.values.flag;
+            if (v !== 'pick' && v !== 'reject' && v !== 'none') throw new UsageError('--flag takes pick, reject or none');
+            f.flag = v;
+          }
+          const use = useOf();
+          if (use) f.use = use;
+          const priv = yesNo('private'), people = yesNo('people');
+          if (priv !== undefined) f.private = priv;
+          if (people !== undefined) f.people = people;
+          if (!Object.keys(f).length) throw new UsageError('assets set takes at least one of --name --notes --bin --rating --flag --use --private --source --author --licence --people');
+          show(setAsset(ref, id, f));
+          return EXIT.ok;
+        }
+        case 'mv': {
+          if (rest.length !== 2) throw new UsageError('assets mv takes <id> <new-id>');
+          const r = renameAsset(ref, rest[0]!, rest[1]!);
+          if (json) print(r);
+          else console.log(`renamed ${rest[0]} to ${rest[1]}: ${r.code.length} code file${r.code.length === 1 ? '' : 's'}${r.code.length ? ` (${r.code.join(', ')})` : ''}, ${r.params} params value${r.params === 1 ? '' : 's'}${r.file ? `, file video/assets/${r.file}` : ''}`);
+          return EXIT.ok;
+        }
+        case 'rm': {
+          const x = removeAsset(ref, one('<id>'), { force: a.values.force === true, deleteFile: a.values.delete === true });
+          console.log(`removed ${x.id} from video/library.json${x.linked ? ' and its link (the linked file stays where it is)' : a.values.delete ? ` and deleted video/assets/${x.file}` : ` (video/assets/${x.file} stays)`}`);
+          return EXIT.ok;
+        }
+        case 'refresh': {
+          const changed = refreshAssets(ref, rest);
+          if (json) print({ changed });
+          else console.log(changed.length ? `new SHA-256: ${changed.join(', ')}` : 'no asset changed');
+          return EXIT.ok;
+        }
+        case 'intra': {
+          // the intra pack of footage (engine footage.ts): an all-intra H.264 stream and its index in the asset's cache folder
+          if (!rest.length) throw new UsageError('assets intra takes one or more footage ids');
+          const lib = loadLibrary(ref);
+          const missing = rest.find((id) => !lib.assets.some((x) => x.id === id));
+          if (missing) throw new CliError({ rule: 'library', message: `no asset '${missing}'`, fix: 'pve assets list' });
+          const made = rest.map((id) => makeIntra(ref, lib.assets.find((x) => x.id === id)!, { force: a.values.force === true }));
+          if (json) print(made);
+          else for (const r of made) console.log(`${r.id}: ${r.made ? 'made' : 'current'} ${r.frames} frames ${r.width}x${r.height} at ${r.fps[0]}/${r.fps[1]} fps, ${size(r.bytes)} in ${r.folder}`);
+          return EXIT.ok;
+        }
+        case 'pack':
+        case 'fetch':
+          if (rest.length) throw new UsageError(`assets ${sub} takes no arguments`);
+          break;
+        default:
+          throw new UsageError('assets takes adopt, add, list, find, info, usage, tag, set, mv, rm, refresh, cache, intra, relink, derive, rebake, pack or fetch');
+      }
       if (sub === 'pack') {
         const r = packAssets(ref);
         const bytes = r.manifest.assets.reduce((n, x) => n + x.size, 0);
@@ -639,6 +882,132 @@ const COMMANDS: Record<string, Command> = {
       } else {
         const r = await fetchAssets(ref);
         console.log(JSON.stringify({ release: readManifest(ref).release, present: r.present, fetched: r.fetched.length }));
+      }
+      return EXIT.ok;
+    },
+  },
+  track: {
+    args: '<footage-id> --name <name> | people <footage-id> [--at s] | sheet <name> <times...> | check <name>',
+    summary: 'motion capture from footage (docs/ENGINE.md "Tracks"). <footage-id>: bake the footage asset into the track <name>: decode (ffmpeg), find and follow one person (YOLOX), 133 whole-body points (RTMW) on the GPU (DirectML), fill gaps, smooth, foot contacts, the face, and the pose of each rig (teto, mannequin). Writes video/assets/track/<name>.json and the channels video/assets/<name>.*.f32/f64/u8, registered as derived assets of the footage. Stop the render server first (the models need the GPU memory); run long clips as a job. people: the people of a frame, numbered as --person counts them. sheet: the footage frame with its points next to the video frame at each song time. check: gaps, low-score ranges, front-back flips, contacts',
+    options: {
+      ...PROJECT_OPT, ...JSON_OPT, ...SAMPLE_OPT,
+      name: sOpt('the name of the track (its header asset id)'),
+      from: sOpt('footage second where the bake starts (default 0)'),
+      to: sOpt('footage second where it ends (default: the end)'),
+      person: sOpt('largest (default: the largest person of the first frame with people) or n: the n-th person from the left'),
+      offset: sOpt('song second where the first tracked frame plays (default 0)'),
+      pose: sOpt(`pose model: ${MODELS.filter((m) => m.role === 'pose').map((m) => m.id).join(' or ')} (default ${POSE_MODEL})`),
+      body: sOpt(`3D body: 2d (the 2D points alone) or ${MODELS.filter((m) => m.role === 'body3d').map((m) => `${m.id} (${m.use})`).join(' or ')} (default ${BODY_MODEL})`),
+      face: sOpt(`the face: points (the 68 face points of the pose model) or ${MODELS.filter((m) => m.role === 'face-landmarks').map((m) => m.id).join(' or ')} (blendshapes; default ${FACE_MODEL})`),
+      cpu: bOpt('run the models on the CPU'),
+      rigs: sOpt(`rigs to retarget to (default ${Object.keys(MOCAP_RIGS).join(',')})`),
+      threshold: sOpt('score under which a point is missing (default 0.3)'),
+      gap: sOpt('longest gap (s) that is interpolated; longer gaps hold (default 0.25)'),
+      smooth: sOpt('sigma (s) of the two-sided smoothing of the points (default 0.04)'),
+      'progress-json': bOpt('print PROGRESS: <json> lines (frame, footage time, fps) for a UI'),
+      'no-record': bOpt('do not append the bake time to bench/results.jsonl'),
+      out: sOpt('sheet: PNG file (default <project>/out/track/<name>-sheet.png)'),
+      cols: sOpt('sheet: tiles a row (default 2)'),
+      crop: sOpt('sheet: x,y,w,h of the video frame in 1920x1080 px (default the whole frame)'),
+      step: sOpt('sheet: seconds between the times of a range (default 0.5)'),
+      at: sOpt('people: the footage second of the frame (default 0; give --from of the bake: --person counts there)'),
+    },
+    async run(a) {
+      const [sub, ...rest] = a.positionals;
+      if (!sub) throw new UsageError('track takes a footage asset id, sheet or check');
+      if (sub === 'check') {
+        if (rest.length !== 1) throw new UsageError('track check takes <name>');
+        const ref = findProject(projectOf(a));
+        const r = trackCheck(readTrack(ref, rest[0]!), rest[0]!);
+        if (a.values.json) { print(r); return EXIT.ok; }
+        const span = (x: { from: number; to: number }) => `${x.from.toFixed(2)}-${x.to.toFixed(2)}`;
+        console.log(`track ${r.name}: ${r.frames} frames, ${r.seconds.toFixed(2)} s of footage; body score median ${r.score.median.toFixed(2)}, p10 ${r.score.p10.toFixed(2)}`);
+        console.log(`gaps (body not seen): ${r.gaps.length ? r.gaps.map(span).join(' ') : 'none'}`);
+        for (const [k, v] of Object.entries(r.low)) console.log(`low ${k}: ${v.length} range${v.length === 1 ? '' : 's'}, ${v.reduce((s, x) => s + x.to - x.from, 0).toFixed(2)} s: ${v.slice(0, 8).map(span).join(' ')}${v.length > 8 ? ' ...' : ''}`);
+        console.log(`flips (shoulders swap sides): ${r.flips.length ? r.flips.map((f) => f.t.toFixed(2)).join(' ') : 'none'}`);
+        console.log(`planted: right ${(r.planted[0] * 100).toFixed(0)} %, left ${(r.planted[1] * 100).toFixed(0)} % of the frames`);
+        return EXIT.ok;
+      }
+      if (sub === 'people') {
+        if (rest.length !== 1) throw new UsageError('track people takes <footage-id>');
+        const ref = findProject(projectOf(a));
+        const r = await trackPeople(ref, rest[0]!, num(a, 'at', 0));
+        if (a.values.json) { print(r); return EXIT.ok; }
+        console.log(`footage ${r.t.toFixed(2)} s, ${r.size[0]}x${r.size[1]}: ${r.boxes.length} people, left to right (--person n):`);
+        r.boxes.forEach((b, i) => console.log(`  ${i + 1}  box ${b.slice(0, 4).map((v) => v.toFixed(0)).join(',')}  score ${b[4].toFixed(2)}  ${((b[2] - b[0]) * (b[3] - b[1]) / (r.size[0] * r.size[1]) * 100).toFixed(1)} % of the frame`));
+        return EXIT.ok;
+      }
+      if (sub === 'sheet') {
+        if (rest.length < 2) throw new UsageError('track sheet takes <name> and one or more song times');
+        const p = await openProject(projectOf(a));
+        const trk = readTrack(p, rest[0]!);
+        const times = expandTimes(p, rest.slice(1), num(a, 'step', 0.5), 48);
+        const o = { ...sampling(a, '1'), fps: p.resolved.fps };
+        const src = path.join(p.dir, 'video/assets', trk.header.source.file), H = 480;
+        const items: SheetItem[] = times.map((t) => {
+          const ft = trk.footageTime(t), [w, h] = trk.header.source.size, c = trk.contact(t);
+          return { t, w, h, png: footagePng(src, ft, H).toString('base64'), points: Array.from(trk.points(ft)), label: `${frameLabel(p, t)}  footage ${ft.toFixed(2)} s${c[0] ? '  R planted' : ''}${c[1] ? '  L planted' : ''}` };
+        });
+        const out = path.resolve(str(a, 'out', path.join(p.dir, 'out/track', `${rest[0]}-sheet.png`)));
+        const crop = typeof a.values.crop === 'string' ? cropRect(a.values.crop) : [0, 0, 1920, 1080] as [number, number, number, number];
+        await withPage(servedId(p), { scale: o.scale, only: onlyOf(p, times), warm: true }, (page) => trackSheet(page, items, num(a, 'cols', 2), out, o, crop, trk.header.clean.threshold));
+        console.log(`${path.relative(process.cwd(), out)}  (${items.length} tiles)`);
+        return EXIT.ok;
+      }
+      if (rest.length) throw new UsageError('track <footage-id> takes no more arguments');
+      const ref = findProject(projectOf(a), undefined, undefined, SONG_FILE);
+      const name = a.values.name;
+      if (typeof name !== 'string') throw new UsageError('track <footage-id> needs --name <name>');
+      const personArg = str(a, 'person', 'largest');
+      const person = personArg === 'largest' ? 'largest' as const : Number(personArg);
+      if (person !== 'largest' && !(Number.isInteger(person) && person >= 1)) throw new UsageError('--person takes largest or a whole number from 1');
+      const pose = str(a, 'pose', POSE_MODEL);
+      if (!MODELS.some((m) => m.id === pose && m.role === 'pose')) throw new UsageError(`--pose takes ${MODELS.filter((m) => m.role === 'pose').map((m) => m.id).join(' or ')}`);
+      const body = str(a, 'body', BODY_MODEL);
+      if (body !== '2d' && !MODELS.some((m) => m.id === body && m.role === 'body3d')) throw new UsageError(`--body takes 2d or ${MODELS.filter((m) => m.role === 'body3d').map((m) => m.id).join(' or ')}`);
+      const face = str(a, 'face', FACE_MODEL);
+      if (face !== 'points' && !MODELS.some((m) => m.id === face && m.role === 'face-landmarks')) throw new UsageError(`--face takes points or ${MODELS.filter((m) => m.role === 'face-landmarks').map((m) => m.id).join(' or ')}`);
+      const device = a.values.cpu ? 'cpu' as const : 'gpu' as const;
+      const progress = a.values['progress-json'] === true;
+      const t0 = performance.now();
+      const r = await trackBake(ref, sub, {
+        name, from: num(a, 'from', 0), to: num(a, 'to', Infinity), person, offset: num(a, 'offset', 0), pose, device, ...(body !== '2d' ? { body3d: body } : {}), ...(face !== 'points' ? { face } : {}),
+        threshold: num(a, 'threshold', 0.3), gap: num(a, 'gap', 0.25), smooth: num(a, 'smooth', 0.04),
+        rigs: str(a, 'rigs', Object.keys(MOCAP_RIGS).join(',')).split(',').map((s) => s.trim()).filter(Boolean),
+        command: ['pve', 'track', ...process.argv.slice(3)],
+        onProgress: (q) => {
+          if (progress) process.stdout.write(`\nPROGRESS: ${JSON.stringify({ ...q, done: q.frame, line: `footage ${q.t.toFixed(2)} s, ${q.fps.toFixed(1)} frames a second` })}\n`);
+          else if (q.frame % 150 === 0) console.log(`frame ${q.frame}  footage ${q.t.toFixed(2)} s  ${q.fps.toFixed(1)} fps`);
+        },
+      });
+      const b = r.baked, n = b.time.length;
+      console.log(`track ${name}: ${n} frames of ${sub} (${b.time[0]!.toFixed(2)}-${b.time[n - 1]!.toFixed(2)} s, ${b.info.w}x${b.info.h}), person ${b.personId}; found by box ${b.found.box}, by memory ${b.found.memory}, lost ${b.found.lost}`);
+      console.log(`models: ${DETECTOR} + ${pose}${body !== '2d' ? ` + ${body}` : ''}${face !== 'points' ? ` + ${face}` : ''} on ${device}: ${((b.inferS * 1000) / n).toFixed(1)} ms a frame on average, median ${[...b.frameMs].sort((x, y) => x - y)[n >> 1]!.toFixed(1)} ms (decode and models), clean-up and retarget ${((b.cleanS * 1000) / n).toFixed(2)} ms a frame, total ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+      console.log(`wrote video/assets/${r.files.join(', video/assets/')} (use: ${r.header.use})`);
+      if (!a.values['no-record']) {
+        const bakeId = [pose, ...(body !== '2d' ? [body] : []), ...(face !== 'points' ? [face] : [])].join('+');
+        appendRecords([bakeRecord(ref, b, bakeId, device)]);
+        console.log(`bench record track.bake.${bakeId} appended to bench/results.jsonl`);
+      }
+      if (progress) process.stdout.write(`\nPROGRESS: ${JSON.stringify({ status: 'complete', header: `video/assets/track/${name}.json` })}\n`);
+      return EXIT.ok;
+    },
+  },
+  models: {
+    args: 'list | fetch [id...]',
+    summary: `the ONNX models of pve track (packages/mocap/models.json: source, SHA-256, size, licence, the date the licence was checked). fetch: download the models (all, or the ids) from their source into ${path.relative(ROOT, MODELS_DIR).replaceAll('\\', '/')}/ and check them`,
+    options: { ...JSON_OPT },
+    async run(a) {
+      const [sub, ...ids] = a.positionals;
+      if (sub === 'list') {
+        if (a.values.json) { print(MODELS); return EXIT.ok; }
+        console.log(table(MODELS.map((m) => [m.id, m.role, m.input ? `${m.input[0]}x${m.input[1]}` : '-', `${(m.fileSize / 2 ** 20).toFixed(0)} MB`, m.licence, m.checked, existsSync(path.join(MODELS_DIR, m.file)) ? 'fetched' : '-']), ['id', 'role', 'input', 'size', 'licence', 'checked', 'here']));
+        return EXIT.ok;
+      }
+      if (sub !== 'fetch') throw new UsageError('models takes list or fetch');
+      for (const id of ids.length ? ids : MODELS.map((m) => m.id)) {
+        const got = await fetchModel(id, (l) => console.log(l));
+        if (!got) console.log(`${id}: present and checked`);
       }
       return EXIT.ok;
     },
@@ -2426,6 +2795,8 @@ function commandHelp(name: string, cmd: Command): string {
 
 async function main(argv: string[]): Promise<number> {
   const [name, ...rest] = argv;
+  // An asset job of the studio: below-normal priority, inherited by the processes it starts (ffmpeg).
+  if (process.env.PVE_LOW_PRIORITY) os.setPriority(0, os.constants.priority.PRIORITY_BELOW_NORMAL);
   if (!name || name === '--help' || name === '-h') {
     console.log(usage());
     return name ? EXIT.ok : EXIT.usage;

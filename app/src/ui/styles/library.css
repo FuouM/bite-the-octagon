@@ -1,0 +1,270 @@
+/* The Library pane (ui/library.ts): left of the Program Monitor. SoulWindow gives the parts (.ds-item, .daw-tabs,
+ * .daw-splitter, .daw-chip, .daw-menu-pop, .ds-drop-active); these rules place them. */
+@layer app {
+  .nle-lib-pane {
+    flex: 0 0 520px;
+    min-width: 320px;
+    border-left: none;
+  }
+  .nle-lib-resizer { flex: none; }
+  .nle-lib-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    flex: none;
+    border-bottom: 1px solid var(--sys-border-dark);
+  }
+  .nle-lib-bar-tools { background: var(--sys-menu-bg); }
+  .nle-lib-bar-tools .win-button[aria-pressed="true"] {
+    background: var(--sys-highlight-bg);
+    color: var(--sys-highlight-text);
+  }
+  .nle-lib-search { flex: 1 1 auto; min-width: 0; font-family: var(--sw-font-mono); }
+  .nle-lib-search.is-invalid { border-color: var(--sw-err); }
+  .nle-lib-sort { max-width: 120px; }
+  .nle-lib-grow { flex: 1 1 auto; }
+
+  .nle-lib-main { display: flex; flex: 1 1 auto; min-height: 0; }
+  .nle-lib-right { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
+
+  /* bins and smart collections */
+  .nle-lib-bins {
+    flex: 0 0 132px;
+    min-width: 0;
+    overflow: auto;
+    padding: 4px 0;
+    background: var(--sys-window-bg);
+    font-size: var(--font-sm);
+  }
+  .nle-lib-node-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 6px;
+    padding: 2px 6px;
+    color: var(--sys-text-muted);
+    font: 700 var(--font-xs) var(--sw-font-mono);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .nle-lib-node {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: var(--sw-control-h);
+    padding-inline-end: 6px;
+    cursor: pointer;
+  }
+  .nle-lib-node:hover { background: var(--sys-hover-bg); }
+  .nle-lib-node[aria-selected="true"] { background: var(--sys-highlight-bg); color: var(--sys-highlight-text); }
+  .nle-lib-node-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nle-lib-node-count { color: inherit; opacity: 0.7; font: var(--font-xs) var(--sw-font-mono); }
+  .nle-lib-node-del { display: none; }
+  .nle-lib-node:hover .nle-lib-node-del { display: inline-flex; }
+
+  /* the virtual list: rows and tiles sit at absolute places over a spacer of the full height */
+  .nle-lib-view {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 60px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    background: var(--sys-window-bg);
+    contain: strict;
+  }
+  .nle-lib-view:focus-visible { outline: 1px solid var(--sys-border-focus); outline-offset: -1px; }
+  .nle-lib-spacer { width: 1px; }
+  .nle-lib-spacer[data-empty]::after {
+    content: attr(data-empty);
+    position: absolute;
+    inset: 12px;
+    color: var(--sys-text-muted);
+    font-size: var(--font-sm);
+  }
+  .nle-lib-row,
+  .nle-lib-tile {
+    position: absolute;
+    top: 0;
+    left: 0;
+    margin: 0;
+    overflow: hidden;
+  }
+  .nle-lib-row {
+    right: 0;
+    align-items: center;
+    height: 38px;
+    margin: 1px 2px;
+    padding: 0 6px;
+    border-color: transparent;
+    background: transparent;
+  }
+  .nle-lib-row:hover, .nle-lib-tile:hover { background: var(--sys-hover-bg); }
+  .nle-lib-row.selected, .nle-lib-tile.selected { border-color: var(--sys-border-focus); background: var(--sys-bg-active); }
+  .nle-lib-row-fill { flex: 1 1 auto; min-width: 0; }
+  .nle-lib-row-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .nle-lib-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+    font-size: var(--font-sm);
+  }
+  .nle-lib-row-meta {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--sys-text-muted);
+    font: var(--font-xs) var(--sw-font-mono);
+  }
+  .nle-lib-chips { display: inline-flex; gap: 3px; flex: none; }
+  .nle-lib-chips .daw-chip { height: 14px; padding: 0 4px; }
+
+  .nle-lib-thumb, .nle-lib-poster {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    overflow: hidden;
+    background: var(--sys-control-bg);
+    border: 1px solid var(--sys-border-medium);
+  }
+  .nle-lib-thumb { width: 48px; height: 27px; }
+  .nle-lib-thumb img, .nle-lib-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .has-poster > .nle-lib-kind { visibility: hidden; }
+  .nle-lib-kind {
+    color: var(--sys-text-muted);
+    font: 700 var(--font-xs) var(--sw-font-mono);
+    letter-spacing: 0.06em;
+  }
+  .nle-lib-poster .nle-lib-kind { font-size: var(--font-md); }
+
+  .nle-lib-tile {
+    flex-direction: column;
+    gap: 2px;
+    margin: 3px;
+    padding: 3px;
+  }
+  .nle-lib-poster { width: 100%; aspect-ratio: 16 / 9; background-size: 2000% 100%; background-repeat: no-repeat; }
+  /* hover scrub: one frame of strip.webp (20 frames side by side); ui/library.ts sets --strip and the position */
+  .nle-lib-poster.is-scrub { background-image: var(--strip); }
+  .nle-lib-poster.is-scrub :is(img, .nle-lib-kind) { visibility: hidden; }
+  .nle-lib-poster .nle-lib-chips { position: absolute; top: 2px; right: 2px; }
+  .nle-lib-tile-label { display: flex; flex-direction: column; min-width: 0; width: 100%; }
+
+  /* inspector */
+  .nle-lib-inspector { flex: 0 0 220px; height: auto; min-height: 0; }
+  .nle-lib-inspector .daw-tabs { padding-top: 3px; }
+  .nle-lib-inspector-body { padding: 6px 8px; font-size: var(--font-sm); }
+  .nle-lib-empty, .nle-lib-note { margin: 4px 0; color: var(--sys-text-muted); font-size: var(--font-sm); }
+  .nle-lib-preview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    max-height: 140px;
+    margin-bottom: 6px;
+    overflow: hidden;
+    background: var(--sys-control-bg);
+    border: 1px solid var(--sys-border-medium);
+  }
+  .nle-lib-preview :is(img, video) { max-width: 100%; max-height: 140px; object-fit: contain; }
+  .nle-lib-preview audio { width: 100%; }
+  .nle-lib-font { padding: 8px; font-size: 28px; line-height: 1.2; white-space: nowrap; overflow: hidden; }
+  .nle-lib-font.is-error { color: var(--sw-err); font-size: var(--font-sm); }
+  .nle-lib-fields {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 3px 8px;
+    align-items: center;
+    margin: 0;
+  }
+  .nle-lib-fields dt { color: var(--sys-text-muted); font-size: var(--font-xs); text-transform: uppercase; letter-spacing: 0.04em; }
+  .nle-lib-fields dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+  .nle-lib-input { width: 100%; min-width: 0; }
+  .nle-lib-id { display: flex; align-items: center; gap: 6px; }
+  .nle-lib-id code { font: var(--font-sm) var(--sw-font-mono); }
+  .nle-lib-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+  .nle-lib-tag { gap: 2px; }
+  .nle-lib-tag-x {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: var(--font-xs);
+    cursor: pointer;
+  }
+  .nle-lib-tag-input { width: 80px; }
+  .nle-lib-stars { display: inline-flex; }
+  .nle-lib-star {
+    padding: 0 1px;
+    border: 0;
+    background: transparent;
+    color: var(--sys-border-medium);
+    font-size: var(--font-md);
+    cursor: pointer;
+  }
+  .nle-lib-star.is-on { color: var(--sw-warn); }
+  .nle-lib-notes { width: 100%; resize: vertical; }
+  .nle-lib-check { display: inline-flex; align-items: center; gap: 6px; }
+  .nle-lib-subhead { margin: 6px 0 3px; color: var(--sys-text-muted); font: 700 var(--font-xs) var(--sw-font-mono); text-transform: uppercase; }
+  .nle-lib-use { flex-direction: column; gap: 0; margin-bottom: 2px; padding: 3px 6px; }
+  .nle-lib-ref { font: var(--font-xs) var(--sw-font-mono); overflow-wrap: anywhere; }
+
+  .nle-lib-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px; }
+  .nle-lib-relink { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 6px; }
+  .nle-lib-lineage .nle-lib-fields { margin: 6px 0; }
+  .nle-lib-tree { display: flex; flex-direction: column; }
+  .nle-lib-tree-node { display: flex; align-items: center; gap: 4px; min-height: 18px; }
+  .nle-lib-tree-mark { color: var(--sys-text-muted); font-family: var(--sw-font-mono); }
+  .nle-lib-link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--sys-link);
+    font: 600 var(--font-sm) var(--sw-font-mono);
+    cursor: pointer;
+  }
+  .nle-lib-link:hover { color: var(--sys-link-hover); text-decoration: underline; }
+  .nle-lib-code { font: var(--font-xs) var(--sw-font-mono); overflow-wrap: anywhere; user-select: text; }
+
+  .nle-lib-foot-info { flex: none; }
+  .nle-lib-job-bar { flex: 0 0 60px; }
+  .nle-lib-foot-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nle-lib-foot-status[data-tone="err"] { color: var(--sw-err); }
+
+  .nle-lib-modal { width: 420px; }
+  .nle-lib-modal-text { margin: 4px 0; white-space: pre-wrap; }
+  .nle-lib-modal-field { display: flex; flex-direction: column; gap: 4px; }
+
+  /* the Track dialog: the frame with the people as buttons over it, then the options of the bake */
+  .nle-trk-modal { width: 560px; }
+  .nle-trk { display: flex; flex-direction: column; gap: 8px; }
+  .nle-trk-stage { position: relative; align-self: center; max-height: 320px; background: var(--sys-control-bg); }
+  .nle-trk-frame { display: block; max-height: 320px; max-width: 100%; }
+  .nle-trk-boxes { position: absolute; inset: 0; }
+  .nle-trk-box {
+    position: absolute;
+    border: 2px solid var(--sys-border-focus);
+    background: transparent;
+    color: var(--sys-highlight-text);
+    font: 600 var(--font-xs) var(--sw-font-mono);
+    text-align: left;
+    vertical-align: top;
+    padding: 0;
+    cursor: pointer;
+  }
+  .nle-trk-box:hover { background: var(--sys-hover-bg); }
+  .nle-trk-box--on { border-color: var(--sys-highlight-bg); background: var(--sys-highlight-bg); opacity: 0.85; }
+  .nle-trk-who { display: flex; align-items: center; gap: 8px; }
+  .nle-trk-largest--on { border-color: var(--sys-highlight-bg); background: var(--sys-highlight-bg); color: var(--sys-highlight-text); }
+  .nle-trk-hint { color: var(--sys-text-muted); font: var(--font-xs) var(--sw-font-mono); }
+  .nle-trk-row { display: flex; gap: 8px; }
+  .nle-trk-row > * { flex: 1; min-width: 0; }
+  .nle-trk-rigs { display: flex; gap: 12px; }
+
+  /* the context menu: a SoulWindow menu pop-up at the pointer */
+  .nle-lib-menu { position: fixed; top: 0; left: 0; min-width: 180px; z-index: var(--z-dropdown); }
+}

@@ -2,6 +2,7 @@
 // - `loadFonts`: the pixel fonts of the lyrics and of the game chrome.
 // - `loadLanes`: the other voices, `ko` (the tuna) and `ca` (the double of the lead), lines in the same shape as the lead lane.
 // - `lineAt`, `writtenOf`, `HOLD`: the line that shows at a time, and its written form.
+import type { AssetUrl } from '@pve/engine/assets';
 import { Lyrics, type Line, type LineWritten, type LyricsInputLine } from '@pve/engine/lyrics';
 import { PixelFont } from '@pve/engine/type';
 import lanesFile from '../lanes.json';
@@ -18,11 +19,12 @@ export interface Fonts {
   kanaS: PixelFont;
 }
 
-export async function loadFonts(assets: string): Promise<Fonts> {
+/** The pixel fonts. `asset`: SceneCtx.asset. */
+export async function loadFonts(asset: AssetUrl): Promise<Fonts> {
   const [kana, latin, kanaS] = await Promise.all([
-    PixelFont.load('DotGothic16', `${assets}DotGothic16-Regular.ttf`, 16, 'あイワシAbg'),
-    PixelFont.load('Silkscreen', `${assets}Silkscreen-Regular.ttf`, 8, 'ABGabg'),
-    PixelFont.load('DotGothic16', `${assets}DotGothic16-Regular.ttf`, 10, 'あイワシAbg'),
+    PixelFont.load('DotGothic16', asset('dot-gothic16-regular'), 16, 'あイワシAbg'),
+    PixelFont.load('Silkscreen', asset('silkscreen-regular'), 8, 'ABGabg'),
+    PixelFont.load('DotGothic16', asset('dot-gothic16-regular'), 10, 'あイワシAbg'),
   ]);
   return { kana, latin, kanaS };
 }

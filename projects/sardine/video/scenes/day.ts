@@ -139,7 +139,7 @@ export default class Day extends Scene {
 
   override async init() {
     enableShadows(this.ctx.renderer);
-    this.fonts = await loadFonts(this.ctx.assets);
+    this.fonts = await loadFonts(this.ctx.asset);
     await this.ctx.ensureClip('chorus_1b');
     this.lines = this.ctx.lyrics.lines.slice(5, 9);
     this.u = this.lines.map((l) => l.written!.units.map((x) => x.start));
@@ -159,7 +159,7 @@ export default class Day extends Scene {
       pos: CAM2_POS, target: [0.9, -6.65, -9.45], fov: 78, near: 0.05, far: 400,
       notches: [{ at: this.u[2]![0]! + 0.6, pos: CAM2_POS, target: [-0.5, 0.05, -1.825], fov: 34 }],
     });
-    const midi = (await (await fetch(`${this.ctx.assets}midi.json`)).json()) as { notes: { track: number; start: number; pitch: number }[] };
+    const midi = (await (await fetch(this.ctx.asset('midi'))).json()) as { notes: { track: number; start: number; pitch: number }[] };
     const inClip = (n: { start: number }) => n.start >= T0 - 1 && n.start < 42.7;
     this.kicks = midi.notes.filter((n) => n.track === 19 && inClip(n)).map((n) => n.start).sort((a, b) => a - b);
     this.buildRoom();

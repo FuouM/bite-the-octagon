@@ -148,14 +148,14 @@ export default class Chorus3 extends Scene {
 
   override async init() {
     enableShadows(this.ctx.renderer);
-    this.fonts = await loadFonts(this.ctx.assets);
+    this.fonts = await loadFonts(this.ctx.asset);
     const lanes = loadLanes();
     const all = this.ctx.lyrics.lines;
     this.lead = all.filter((l) => l.i >= 30 && l.i <= 37);
     if (this.lead.length !== 8) throw new Error(`chorus3: expected the lead lines 30-37, found ${this.lead.length}`);
     this.ko = lanes.ko.lines.slice(8, 16);
     if (this.ko.length !== 8) throw new Error('chorus3: the ko lane needs lines 8-15');
-    const midi = (await (await fetch(`${this.ctx.assets}midi.json`)).json()) as { notes: { track: number; start: number; pitch: number }[] };
+    const midi = (await (await fetch(this.ctx.asset('midi'))).json()) as { notes: { track: number; start: number; pitch: number }[] };
     const inside = (n: { start: number }) => n.start >= T0 - 1e-3 && n.start < T_OUTRO - 1e-3;
     const times = (track: number) => [...new Set(midi.notes.filter((n) => n.track === track && inside(n)).map((n) => Math.round(n.start * 1000)))].sort((a, b) => a - b).map((ms) => ms / 1000);
 

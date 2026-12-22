@@ -6,6 +6,7 @@
 // Resolution is the engine's output SCALE, which it reads once from the page URL: a change reloads the page
 // at the same song time. A video is a project: the palette is baked into the engine modules, so a change of video
 // loads the page again with ?project=.
+import { Assets, type AssetUrl } from '@pve/engine/assets';
 import { Engine, type AdaptiveSampling } from '@pve/engine/engine';
 import type { PlayerOption, SubtitleStyle } from '@pve/engine/options';
 import { PW, PH, SCALE } from '@pve/engine/gl';
@@ -150,13 +151,14 @@ async function main() {
   const playerMod = playerModule ? await playerModule() : null;
   const options = playerMod ? playerMod.options : [];
   const subStyle = playerMod?.subtitles;
-  const assetsUrl = `${DATA}${id}/assets/`;
+  const assets = new Assets(`${DATA}${id}/assets/`, (await fetchInputs()).library);
+  const asset: AssetUrl = (a, file) => assets.url(a, file);
   const chosen = new Map<string, string>();
   for (const o of options) {
     const saved = store.get(`${id}.${o.id}`);
     const v = o.values.some((x) => x.id === saved) ? saved! : o.default;
     chosen.set(o.id, v);
-    if (v !== o.default) await o.apply(v, assetsUrl);
+    if (v !== o.default) await o.apply(v, asset);
   }
 
   await Promise.all([engine.init(undefined, (p) => loader?.engine(p)), audio.ready]);
@@ -307,7 +309,7 @@ async function main() {
       sel.disabled = true;
       sel.blur();
       try {
-        const scenes = new Set(await o.apply(sel.value, assetsUrl));
+        const scenes = new Set(await o.apply(sel.value, asset));
         for (const e of engine.timeline) if (e.scene && scenes.has(e.scene)) await engine.reload(e.id);
         chosen.set(o.id, sel.value);
         store.set(`${id}.${o.id}`, sel.value);
@@ -377,7 +379,7 @@ async function main() {
     // sizes are pixels of a 360 px high frame: 1 px = 100/360 cqh of the picture
     const px = (n: number) => `${(n * 100) / 360}cqh`;
     for (const f of subStyle.fonts) {
-      void new FontFace(f.family, `url(${assetsUrl}${f.file})`).load().then((face) => document.fonts.add(face), (e: unknown) => console.error(e));
+      void new FontFace(f.family, `url(${assets.url(f.asset)})`).load().then((face) => document.fonts.add(face), (e: unknown) => console.error(e));
     }
     subsEl.classList.add('styled');
     const vars: Record<string, string> = {
@@ -501,7 +503,7 @@ async function main() {
         dirty = true;
       }
     }
-    if (audio.playing || dirty || t !== lastDrawn) {
+    if ((audio.playing || dirty || t !== lastDrawn) && (blur ? engine.liveReady(t, frameDt, blur, 0.5) : engine.liveReady(t))) {
       const t0 = performance.now();
       if (blur) engine.render(t, frameDt, true, blur, 0.5);
       else engine.render(t, 1 / 60);

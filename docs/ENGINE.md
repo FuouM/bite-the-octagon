@@ -56,7 +56,7 @@ Rules:
 - **Deterministic**: output must be a pure function of `f.t` (and seeded randomness: `mulberry32(seed)`, `hash(...)`). Never use `Math.random()`, `Date.now()` or `performance.now()` for visuals. The export averages many sub-frames per frame in any order (see "Motion blur and sampling"). If you need simulation state (particles, feedback buffers), set `stateful = true`, reset in `reset()`, and integrate with `f.dt`. The engine fast-forwards after seeks. Such a scene can only be exported with a fixed `--samples`.
 - `render()` must fully overwrite `out` (a HalfFloat linear-HDR target). Colours are **linear**. Values > ~0.85 bloom. Use palette constants (`C_INK`, `C_BONE`, `C_SIGNAL` in GLSL, `LIN.signal` in TS for GL, and `rgba('signal', a)` for Canvas2D).
 - `prepare(lt0, lt1)` (optional, async): work that the frames at local times lt0..lt1 need before `render()`, such as decoded video frames (`swfkit/video`). Stills, exports and the determinism check await it (`Engine.prepare`). Live playback does not wait, so `render()` must draw the newest data that is ready.
-- `ctx.params` holds the timeline entry parameters (one module can serve several entries). `ctx.start/ctx.end` holds its window. `ctx.assets` holds the URL of the project `video/assets/` folder (with a trailing slash) for textures and data files. `f.lt`/`f.p` tracks local time and progress.
+- `ctx.params` holds the timeline entry parameters (one module can serve several entries). `ctx.start/ctx.end` holds its window. `ctx.asset(id)` gives the URL of an asset of the project library (see "Assets"), for textures and data files. `ctx.assetInfo(id)` gives its kind, path and media facts. `f.lt`/`f.p` tracks local time and progress.
 - Transitions: by default the engine crossfades overlapping entries. For custom transitions set `handlesTransition = true` and composite `f.under` (the previous scene's frame) yourself using `f.tin` (0→1 over the overlap). Most cuts should be hard cuts on downbeats (no overlap) — that's the default when windows touch.
 - Post overrides you can return: `exposure, bloom, bloomThreshold, bloomKnee, bloomRadius, halation, ca, grain, vignette, hud (HUD opacity), frame (crop marks), paper, fade, flash, shake:[x,y], zoom, invert, tone (0..1 tone shoulder, 0 = source colours stay exact), overlay` (values for the project overlay, see below). Defaults in `packages/engine/src/post.ts`.
 - Performance: the median scene cost at preview scale must stay under 16.7 ms (60 fps live preview). `bun run pve bench <clip>` measures it on the GPU and prints it against this budget. Canvas2D layers cost a texture upload each (`layer2d.upload` in `bench/results.jsonl`). Do not use more than 2–3 per scene. Precompute in `init()`.
@@ -552,6 +552,102 @@ A step where the whole figure switches gives no `jump` and no `slide`. Two kinds
 
 `pve rig check --range` counts these steps on a summary line. With `--json`, `switches` lists them (`clip`, `n`, `t`, `why`: `cut` or `pose`). `pve rig film` writes `(pose switch)` or `(cut switch)` on the tile. A jump on a deliberate snap of one limb is still a fault: read the time and decide.
 
+## Assets
+
+`video/library.json` is the asset registry of a project. Each file that a scene, the engine or the player reads has one line: a stable id, a kind (`footage`, `image`, `audio`, `font`, `model`, `data`, `text`, `code`, `set`), the path under `video/assets/`, its SHA-256 and size, marks (tags, rating, flag, bin, notes), rights (`use`, `private`, source, author, licence) and media facts from ffprobe. A set is one asset for a folder of files of one family (a glyph per file).
+
+- A scene asks for a URL by id: `this.ctx.asset('midi')`, or `this.ctx.asset('kanjivg', '06f22.svg')` for a file inside a set. It never builds a path.
+- Write each whole id as a string literal in the code of the scene or of a module it imports. A table of ids is fine (`const FONT_IDS = { sans: 'noto-sans-jp-wght' }`). An id built at run time (`'plate-' + n`) is not: use a set for a family of files.
+- The studio memo (`ctx.memo`) and the render segments hash only the assets whose ids the code of the scene names, so an import of a new file reloads no other clip. In the studio, `ctx.asset` refuses an id that the code does not name.
+- `palette.json` and `fonts/` are read by the engine for every scene. They need no id.
+- A player option (`video/player.ts`) gets the same `asset` function. A subtitle font names an asset id.
+- `pve assets adopt` registers the files that have no asset (`--set <folder>` for a set). `add` copies files in as `<id>.<ext>`. `list` and `find` search (`kind:font tag:dance dur:>10 -flag:reject`). `usage` lists the code lines, scenes and clips of each asset. `mv` changes an id in the library, the file name, the code and the clip params. `rm`, `tag`, `set` and `refresh` do the rest.
+- `pve check` reports a missing file, a file that differs from its SHA-256 (`pve assets refresh <id>` after a change you meant), an id that the library does not have, a file without an asset, and a derived asset whose source changed. Its last line counts the used and the unused assets.
+- An asset with `partOf` is a part of another asset that reads it by its file, such as a channel binary of a track header. A part is used when its asset is used, and the version of a scene that names the asset also hashes its parts.
+- A clip can name an asset in its params (`"params": { "footage": "teto-dance" }`). The scene then asks for `ctx.asset(this.ctx.params.footage)`. The memo key and the render segments of that clip hash the asset, and `pve assets mv` renames the value.
+- `pve assets pack` refuses a private asset: the release of the repository is public. The static site build takes only the files of assets that are neither private nor linked (and `palette.json`, `fonts/`).
+- The files of `video/assets/` are read byte for byte: `.gitattributes` turns off line-ending conversion for them.
+- The studio shows the library in the Library pane (key `A`, left of the Program Monitor). It has bins, smart collections (Unused, Missing, Non-commercial, Recently added, and the saved searches of `smart`), the search of `pve assets find`, a list view and a tile view, and an inspector with the tabs Info, Usage, Lineage and Rights. A click on a clip in the Usage tab moves the playhead to the clip and selects it. The clips that use the selected asset get a stripe on the CLIPS track. `Used by clip` shows only the assets of the selected clip. Drop files on the pane to import them. A new file gets its probe and poster at once. A file with the SHA-256 of an asset makes no new file: that asset gets the bin. `Ctrl+F` goes to the search box. `F2` edits the display name. The right-click menu copies `ctx.asset('id')`.
+- The pane writes `library.json` through the routes of `app/scripts/api-assets.ts`. Each write sends the SHA-256 of the text that the pane read. When an agent changed the file since, the route refuses the write (HTTP 409) and the pane reads the file again. A change to marks only updates the pane. A change to the file, kind or media of an asset that the page knows loads the page again.
+- The Lineage tab shows the sources of a derived asset as a tree, its tool, command and models, and the use that the sources allow. A source that changed since the asset was made gets the mark CHANGED, and the asset gets STALE.
+- The pane starts asset jobs: Make previews (`pve assets cache`), Make intra pack (`pve assets intra`), Rebake (`pve assets rebake`) and Relink (`pve assets relink --search`). One job runs at a time, at below-normal priority, and the others wait in line. A render and a job both need the GPU, so the render goes first. No job starts while a render runs. A render that starts pauses the job that runs, with all its processes, and the job continues when the render ends. The status line of the pane shows the progress. When a job ends, the pane shows the new posters.
+
+### Preview cache
+
+- `pve assets cache [id...]` makes the preview files of the assets in `out/cache/assets/<sha[0:2]>/<sha>/`. Git ignores them. The SHA-256 of the content is the key, so a rename or a move keeps them.
+- Footage gets `probe.json` (ffprobe), `poster.webp` (one frame at 10% of the length, 320 px wide) and `strip.webp` (20 frames at 160 px wide in one row). An image gets `probe.json` and `poster.webp`. Audio gets `probe.json`.
+- Footage gets `proxy.mp4` only when it is above 1080p, has a variable frame rate, or has a codec that Chrome cannot play (Chrome plays H.264, VP8, VP9 and AV1). The proxy is H.264 at 540 px on the short side or less, with a keyframe every 12 frames. NVENC encodes it when a test encode works and the frame is at least 145x49 px. Else x264 encodes it.
+- `recipe.json` in the folder holds the recipe version of each file. When a recipe changes, its number goes up in `RECIPES` (`packages/cli/src/assetcache.ts`), and the next `pve assets cache` makes the file again.
+- The command runs one job at a time at low priority. `--prune` removes the folders of content that no asset has. `--progress-json` prints `PROGRESS:` lines for a UI.
+- `pve assets add` and `adopt` make the probe and the poster of the new assets at once.
+
+### Linked assets
+
+- `pve assets add <file> --link` registers a file where it is, with no copy. The library keeps the id, the SHA-256, the size and the original name, and `linked: true`. The path on this machine goes into `out/cache/links.json` only, never into git.
+- `add` refuses a file over 2 GiB without `--link`: a release asset can be 2 GiB at most.
+- `ctx.asset(id)` of a linked asset gives the dev-server URL `/api/project/<id>/assets/linked/<asset>`. The route reads the file with byte ranges. The static site leaves linked assets out.
+- `pve assets relink --search <folder>[,<folder>]` finds the files of the linked assets whose path is missing. It searches below each folder, takes the files of the same size, and then the file of the same SHA-256. A file of the same name and other content is never taken.
+- `pve check` reports a linked asset with no file (fix: `relink`) and a linked file of another size. It does not hash a linked file: `pve assets refresh <id>` does.
+- `pack` and `fetch` skip linked assets.
+
+### Derived assets
+
+- `pve assets derive <id> --from <ids> --tool <name> --version <v> -- <command...>` records how an asset was made: the sources and their SHA-256 now, the tool, the version, the command and the date.
+- `pve check` warns when a source changed since (`asset-stale`). `pve assets rebake <id>` runs the command in the repository root, then takes the new SHA-256 of the asset and of its sources.
+- The use of a derived asset is at most the most restrictive use of its sources and of the licences of its models. The order, from the most restrictive: `unknown`, `non-commercial`, `commercial-ok`. A source with no rights is `unknown`. A model licence with an `nc` part or "non-commercial" is `non-commercial`. A known open licence (MIT, Apache-2.0, CC-BY-4.0, ...) is `commercial-ok`. Any other licence is `unknown`. `pve check` warns when the asset claims a less restrictive use (`asset-licence`).
+- The dev server starts cache and rebake jobs at `POST /api/project/<id>/assets/jobs/cache` (`{ ids?, prune? }`) and `.../jobs/rebake` (`{ id }`). It sends each progress line as the event `pve:asset-job`. `GET .../assets/jobs` gives the job that runs now, and `POST .../jobs/cancel` stops it.
+
+### Footage
+
+A scene shows a footage asset frame-exact by song time with `footageLayer` (`@pve/engine/footage`). The same song time always gives the same frame and the same pixels, in stills, in exports and in any render order.
+
+1. Run `pve assets intra <id> -p <project>`. It encodes the footage with ffmpeg to an all-intra H.264 stream (every frame is a key frame with its own SPS and PPS, 8-bit 4:2:0, BT.709, at most 1920 px wide, at the exact frame rate of the asset). It writes `intra.h264` and its index `intra.json` (codec, size, fps, the byte range and the time of each frame) to the cache folder of the asset, `out/cache/assets/<sha[0:2]>/<sha>/`. Git ignores that folder. `--force` makes the pack again.
+2. In `init`, ask for a layer. In `render`, ask for the texture of the frame time.
+
+```ts
+import type * as THREE from 'three';
+import { footageLayer, type FootageLayer } from '@pve/engine/footage';
+import { Scene, type Frame } from '@pve/engine/scene';
+
+export default class Footage extends Scene {
+  private layer!: FootageLayer;
+  async init() {
+    // footage time = (song time - offset) * speed
+    this.layer = await footageLayer(this.ctx, 'teto-dance', { offset: this.ctx.start, speed: 1 });
+  }
+  render(f: Frame, out: THREE.WebGLRenderTarget) {
+    this.ctx.comp.draw(this.ctx.renderer, this.layer.texture(f.t), out, { mode: 'replace', premult: false });
+  }
+}
+```
+
+- The frame at song time `t` is `floor((t - offset) * speed * fps + 1e-6)`, clamped to the first and the last frame. The default offset is the start of the clip.
+- `layer.texture(t)` is a linear RGB texture of the footage size. The layer holds one frame at a time: a second call for another frame draws over the first texture. Make two layers to show two frames at once.
+- The page decodes a frame with WebCodecs (the software decoder) from its own bytes. H.264 decoding is exact, and a shader converts the planes to RGB. A decode is asynchronous, so the engine decodes before the frame: every caller of `Engine.render` first awaits `Engine.prepare(t)` (the CLI, the exports and the benchmarks do). A live loop (the studio, the player) calls `Engine.liveReady(t)` and renders when it returns true. A scene registers its own asynchronous step with `ctx.beforeFrame(hook)`.
+- Without a current pack, `footageLayer` throws an error that names `pve assets intra <id>`.
+- Do not show footage in a stateful scene: its preroll renders frames that `Engine.prepare` did not decode.
+- The static site carries no intra packs: they are large, and footage can show private people. `site-data.ts` fails when a clip uses a footage asset.
+- The dev server sends the files of a cache folder at `/api/project/<id>/assets/cache/<sha>/<file>` (byte ranges, immutable).
+
+## Tracks (`figure/mocap`, `pve track`)
+
+A track is the motion of a performer in footage, baked for a figure. The bake runs once. A scene only reads the baked numbers, so a frame stays a pure function of its time.
+
+- `pve models fetch` downloads the ONNX models into `out/cache/models/` and checks their SHA-256. `packages/mocap/models.json` lists each model with its source, SHA-256, size, licence and the date of the licence check. `pve models list` shows them.
+- `pve track <footage-id> -p <id> --name <name>` bakes a footage asset. It decodes the footage with ffmpeg (each frame keeps its real time, also with a variable frame rate), finds the people (YOLOX-tiny), follows one person (`--person largest` or the n-th from the left), and finds 133 whole-body points (RTMW-l 384x288, `--pose rtmw-m-256x192` is faster and less exact). The models run on the GPU through DirectML (`--cpu`: on the CPU). Stop the render server before a bake: the models need the GPU memory.
+- The 3D body: `--body` (default `instanthmr-medium-commercial-fit2`) runs InstantHMR on the person's box of each frame: the network and its kinematic fit on two crops, then the MHR body graph, give 70 3D points in metres (camera space, an uncalibrated camera of 1.05 image diagonals). About 25 ms a frame more on the GPU. Gaps are interpolated, and the points are smoothed as the 2D points. The bake then takes the direction of each bone, the turn of the hips and of the shoulders, and the turn and the pitch of each foot (heel to toe; the pitch against its median in the clip, so a camera that looks down tilts no foot) from the 3D body. Without it, the retarget guesses whether a bone points toward or away from the camera, and the guess flips. `--body instanthmr-medium-fit2` is more exact, but its weights are for non-commercial use: the track then has `use: non-commercial`. `--body 2d` uses the 2D points alone.
+- The clean-up: a point under `--threshold` is missing. A gap up to `--gap` s is interpolated. A longer gap holds the last point. Where fewer than half of the limb points (shoulders to ankles) are seen, the person is lost: the pose of each rig holds `GAP_FADE.hold` (0.25 s), then fades to the rig's base pose (`MocapRig.base`, default every field 0) over `GAP_FADE.fade` (0.5 s), and back before the person is seen again (`fadeGaps`). A two-sided Gaussian (`--smooth` s) smooths the points. A foot is planted when it moves slowly near the lowest foot of the 3 s around it.
+- The planted feet: the bake holds each planted foot of each rig still (`plantTrack`, through `MocapRig.plant` and `Body.plant`). A run of planted frames holds the ankle joint at the mean place of its frames, on the floor, with the turn of the foot (`footYawR`, `footYawL`) held while the hips turn. A foot that moves more than `PLANT.tol` (0.05 performer heights) across the picture, or turns more than `PLANT.turn` (0.15 turn units), starts a new hold. The foot moves from one hold to the next, and into and out of a run, over `PLANT.ease` (0.12 s). The bake smooths the root (sigma 0.25 s), and the holds are against it: a scene that moves the figure by `trk.root(t)` shows the planted feet still. The depth of a foot holds too, because 2D footage does not show it and the retarget guess flips.
+- The face: eye openness, brow lift and tilt, and the mouth (`open`, `wide`, `round`, `smile`), each measured against the performer's own range over the clip (the 5th and 95th percentiles). `--face` (default `mp-face-landmarks`) takes them from the 52 blendshapes of the MediaPipe Face Landmarker (Apache-2.0): a 256 px crop of the face, turned so the eyes are level and placed from the 68 face points, gives 478 face mesh points, and 146 of them give the blendshapes (`blendshapeMeasure`: the eyes are 1 - blink, the brows inner up against down, the mouth jaw open, stretch against pucker, pucker or funnel, smile against frown). The presence of the face is the face score. About 12 ms a frame more. `--face points` measures the 68 face points of the pose model instead (ratios of point distances). On a small face (100 px across in the tap clip) the two agree little: the 68 points are coarse there. Neither gives gaze.
+- The retarget: `retarget2d(body, record, height)` gives the body fields of a pose for any figure body. It uses the limb directions in the picture, how short each limb looks against its longest length in the clip (a limb that points at the camera looks short), the turn from the widths of the shoulders and the hips, and the side of the turn from the nose. A record with a 3D body (`MocapRecord.dir3`, `footTurnR`, `footTurnL`) gives the bone directions and the turns instead, and the feet get their turn (`footYawR`, `footYawL`). Where the picture cannot tell front from back, an arm goes in front of the chest, a thigh goes forward, and a shin bends back from its thigh. The lower foot stands on the floor unless the performer is off it. `mocapParts(record)` gives the face and the hands (`open` or `fist` from the finger curl). The rigs are `TETO_MOCAP` (`@pve/characters/teto/mocap`) and `MANNEQUIN_MOCAP` (`figure/mannequin`). `--rigs teto,mannequin` chooses them.
+- The files: the header `video/assets/track/<name>.json` and the channels `video/assets/<name>.time.f64` (footage seconds), `.kp2d.f32` (133 points: x, y source px, score), `.kp3d.f32` (with `--body`: 70 MHR points, x, y, z in metres, camera space, z away from the camera), `.root.f32` (x, y in performer heights from the first frame, the size in px), `.contact.u8` (right, left planted), `.face.f32` and `.pose.<rig>.f32` (the fields of the rig, listed in the header). The header holds the SHA-256 of each channel. `pve track` registers each file as a derived asset of the footage: the library keeps the footage's SHA-256, the command, the settings and the models with their licences, so `pve check` reports a track whose footage changed. The `use` of a track is the most restrictive of the footage and the models.
+- The sync is manual: `--offset s` is the song time of the first tracked frame. The footage plays at speed 1.
+- In a scene: `const trk = await loadMocap(this.ctx, 'tap', ['teto'])` in `init`, then `trk.pose<CastPose>('teto', t, { hold: 24 })` gives the pose at song time t. Numbers interpolate linearly between two frames, a choice (a hand, a viseme) switches at the half. `hold` samples on a grid of that many frames a second. `trk.root(t)`, `trk.face(t)` and `trk.contact(t)` give the other channels. The scene decides whether the figure travels. `blendMouth(lip, face, w)` mixes the tracked mouth with the lip-sync mouth: the viseme stays the lip-sync one while a syllable is sung. Write the header id as a string literal: the code version of the scene hashes the header, and the header holds the SHA-256 of each channel.
+- `pve track people <footage-id> --at s` lists the people of the frame at footage second s, numbered left to right as `--person` counts them (give the `--from` of the bake). `--json` also gives the frame as a PNG and the models and rigs that a bake can choose.
+- In the studio: select a footage asset in the Library pane (`A`) and click `Track…`. The dialog shows the frame at the start of the range with its people as boxes: click a box to pick that person, or `Largest`. It takes the name, the range, the song offset, the 3D body, the face and the rigs. `Track` puts the bake in the line of the asset jobs (a render pauses it), and the pane's status line shows its frames. A bake of the studio adds no benchmark record.
+- `pve track check <name>` lists the gaps, the low-score ranges of each part, the front-back flips (the shoulders swap sides too fast) and the share of planted frames. `pve track sheet <name> <times...>` draws the footage frame with its points next to the video frame at each song time (`--crop` picks the figure). Then run `pve rig check --range` on the clip that plays the track.
+- The benchmark is `figure.mocap` (the sampler). A bake appends `track.bake.<pose model>+<body model>+<face model>` (without the parts of `--body 2d` and `--face points`; ms a frame) to `bench/results.jsonl` (`--no-record` does not).
+
 ## Flash movies (`@pve/engine/swf/*`)
 
 `pve swf` converts a SWF into a movie folder (`video/assets/swf/<name>/`). The engine never reads a SWF file. `swf/play` (`SwfPlayer`) gives the display list at a frame. `swf/gpu` (`SwfGpuRenderer`) draws it on the GPU (fills triangulated once and batched into runs, stencil-then-cover for crossing contours, masks as stencil counts, filters as fullscreen passes), between `begin(bg)` and `end(out)`. `swf/draw` (`SwfRenderer`) draws it with Canvas2D: it is the reference that the GPU renderer must match. `swf/video` decodes embedded video (VP9 WebM) with WebCodecs in the scene's `prepare`. `swf/scene` (`SwfScene`) is a scene that plays a movie folder (clip params `movie`, `from`, `to`, `background`, `renderer`: `"gpu"` or `"2d"`). A project scene file extends it: `export default class Movie extends SwfScene {}`. It returns post `tone: 0` (no tone shoulder) and no film effects, so the movie keeps its colours. To edit a movie as code: `swf/library` (`SwfLibrary`) draws any symbol alone, on any tick of its own timeline, and lets code change the art (`shape`, `warp`, `recolor`, `copy`, `define`); `swf/shot` (`SwfShot`) is the base of the scenes that `pve swf eject` writes (keyframe tracks per layer, `layersAt(k)` to override). See `docs/SWF.md`.
@@ -564,9 +660,9 @@ A step where the whole figure switches gives no `jump` and no `slide`. Two kinds
 import { DomUi, pixelCamera, type Surface } from '@pve/engine/dom';
 
 async init() {
-  const base = new URL(`${this.ctx.assets}ui/`, location.href).href;
-  const html = await fetch(`${base}desk.html`).then((r) => r.text());
-  this.ui = await DomUi.create({ html, styles: [`${base}xp.css`], css: ['body{margin:0}'], width: 640, height: 360 });
+  // `ui` is a set asset: the folder video/assets/ui/ (pve assets adopt --set ui)
+  const html = await fetch(this.ctx.asset('ui', 'desk.html')).then((r) => r.text());
+  this.ui = await DomUi.create({ html, styles: [new URL(this.ctx.asset('ui', 'xp.css'), location.href).href], css: ['body{margin:0}'], width: 640, height: 360 });
   this.dialog = this.ui.surface('#dialog', { res: 3 });   // 3 canvas px per CSS px
   this.stage.add(this.dialog.object);
 }

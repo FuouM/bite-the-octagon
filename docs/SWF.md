@@ -17,15 +17,17 @@ A SWF file is untrusted input.
 1. `bun run pve swf info <file.swf>` prints a JSON summary: stage, frame rate, frames, characters, the sound stream, the sprites with streamed sound, the embedded video, the frames to play (`play`), the labels and the frame scripts.
 2. `bun run pve swf init <file.swf> --bpm <n>` makes `projects/<id>/`:
    - the song folder: the sound of the movie as `user_input/<id>.wav` (see "Sound"), a fixed beat grid at `--bpm` from `--first-downbeat` (default 0), one section `Movie`, no lyrics;
-   - the movie folder `video/assets/swf/<id>/`;
+   - the movie folder `video/assets/swf/<name>/`, a set of the asset library with the id `<name>`. The name is `<id>` with `-` for each `_`;
    - `video/video.json` with one clip `movie` that plays the movie (scene `swf`, at the frame rate of the movie).
    `--from`, `--to` and `--frames` replace the frames to play that pve finds (see "The frames to play").
 3. Optional: run Lyric-Sync on the mix for tracked beats (`beatsync`) and audio features (`beatsync features`). Lyric-Sync can also add lyrics later.
 4. `bun run pve still -p <id> <times> --sheet <out.png>` shows the movie.
 
-`bun run pve swf import <file.swf> -p <id> [--name n]` writes the movie folder again (for example after a parser fix). `bun run pve swf audio <file.swf> <out.wav> [--from f]` writes the sound alone.
+`bun run pve swf import <file.swf> -p <id> [--name n]` writes the movie folder again (for example after a parser fix) and hashes its asset again. The name is an asset id: a-z, 0-9 and `-`. `bun run pve swf audio <file.swf> <out.wav> [--from f]` writes the sound alone.
 
 The movie page shows every converted movie of every project: start the dev server (`cd app && bunx --bun vite`) and open `http://localhost:5173/swf.html`. Each movie plays alone, its frames to play with its mixed sound, without a project edit. The list marks movies with video, held movies, silent movies and warnings, and the filter takes the words `video`, `held`, `silent` and `warn`. The Renderer menu selects the GPU renderer or the Canvas2D reference. `?m=<project>/<movie>` opens a movie.
+
+A project from before the asset library has a movie folder but no asset, and its clips fail with an error. Register the folder once: `bun run pve assets adopt --set swf/<name> -p <id>`.
 
 ## The frames to play
 

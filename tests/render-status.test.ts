@@ -80,14 +80,19 @@ describe('segment status follows the scene and its imports (R3)', () => {
     expect(st.clips[0].reason).toContain('changed');
   });
 
-  test('a change to an asset file (same name, new content) makes every segment stale', async () => {
+  test('a change to an asset file makes stale the segments whose scene code names the asset, and no others', async () => {
     await renderAll();
     mkdirSync(path.join(dir, 'video/assets'), { recursive: true });
     writeFileSync(path.join(dir, 'video/assets/logo.txt'), 'one');
+    writeFileSync(path.join(dir, 'video/library.json'), JSON.stringify({ v: 1, bins: [], smart: [], assets: [{ id: 'logo', kind: 'text', file: 'logo.txt', sha256: '0'.repeat(64), size: 3, added: '2026-12-18' }] }));
+    // scenes one and two import the helper, which names the asset
+    writeFileSync(path.join(dir, 'video/scenes/lib/helper.ts'), "export const color = 1;\nexport const LOGO = 'logo';\n");
     await renderAll();
     expect(await states()).toEqual({ a: 'done', b: 'done', c: 'done' });
     writeFileSync(path.join(dir, 'video/assets/logo.txt'), 'two');
-    expect(await states()).toEqual({ a: 'stale', b: 'stale', c: 'stale' });
+    expect(await states()).toEqual({ a: 'stale', b: 'stale', c: 'done' });
+    writeFileSync(path.join(dir, 'video/scenes/lib/helper.ts'), 'export const color = 1;\n');
+    rmSync(path.join(dir, 'video/library.json'));
   });
 
   test('a segment without a record, or a scene with a missing import, is unknown, and the final encode is refused', async () => {

@@ -7,6 +7,7 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
+    "@pve/engine": "workspace:*",
     "lyricsync": "link:lyricsync"
   }
 }

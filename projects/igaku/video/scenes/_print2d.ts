@@ -19,7 +19,7 @@ import { clamp01, stepN, stepT } from '@pve/engine/util';
 import { fillLabel } from '@pve/engine/draw2d';
 import { C, PRINT_GLSL } from './_rig3d';
 import { clearMask, coverMask, holdMask, maskOfCanvas, maskTextureOf, pixelFont } from './_textmask';
-import { FONT_FILES } from './_stage';
+import { FONT_IDS } from './_stage';
 
 // ---------- colours ----------
 
@@ -708,10 +708,10 @@ export function warmPrint(fn: (p: Print2D) => void) {
 /** The print of this page (one per renderer, shared by all clips), with the sheet fonts loaded. */
 export const print2d = perRenderer(async (ctx): Promise<Print2D> => {
   const faces = [
-    new FontFace(FONT.gothic, `url(${ctx.assets}${FONT_FILES.sans})`, { weight: '100 900' }),
-    new FontFace(FONT.mincho, `url(${ctx.assets}${FONT_FILES.serif})`, { weight: '200 900' }),
-    new FontFace(FONT.mono, `url(${ctx.assets}${FONT_FILES.dot})`),
-    new FontFace(FONT.latin, `url(${ctx.assets}${FONT_FILES.latin})`, { weight: '100 900' }),
+    new FontFace(FONT.gothic, `url(${ctx.asset(FONT_IDS.sans)})`, { weight: '100 900' }),
+    new FontFace(FONT.mincho, `url(${ctx.asset(FONT_IDS.serif)})`, { weight: '200 900' }),
+    new FontFace(FONT.mono, `url(${ctx.asset(FONT_IDS.dot)})`),
+    new FontFace(FONT.latin, `url(${ctx.asset(FONT_IDS.latin)})`, { weight: '100 900' }),
   ];
   for (const f of await Promise.all(faces.map((f) => f.load()))) document.fonts.add(f);
   const p = new Print2D(ctx.renderer);

@@ -12,9 +12,9 @@ export const options: PlayerOption[] = [
     values: Object.entries(GLOSS_FACES).map(([id, f]) => ({ id, label: f.label })),
     default: 'fraktur',
     // the calls (Gott ist tot, My God, Do you know?) and the title stay Fraktur: they are big enough to read
-    async apply(value, assets) {
+    async apply(value, asset) {
       if (!(value in GLOSS_FACES)) throw new Error(`gloss: unknown face "${value}"`);
-      await setGlossFace(assets, value as GlossFace);
+      await setGlossFace(asset, value as GlossFace);
       return GLOSS_SCENES;
     },
   },

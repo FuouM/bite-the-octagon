@@ -9,8 +9,8 @@ export const motionBlur = false;
 
 export const subtitles: SubtitleStyle = {
   fonts: [
-    { family: 'Silkscreen', file: 'Silkscreen-Regular.ttf' },
-    { family: 'DotGothic16', file: 'DotGothic16-Regular.ttf' },
+    { family: 'Silkscreen', asset: 'silkscreen-regular' },
+    { family: 'DotGothic16', asset: 'dot-gothic16-regular' },
   ],
   family: "'Silkscreen', 'DotGothic16', monospace",
   size: 8,

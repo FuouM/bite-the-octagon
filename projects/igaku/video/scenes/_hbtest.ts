@@ -4,7 +4,7 @@
 import type { Lyrics } from '@pve/engine/lyrics';
 import type { HbFont } from './_hb';
 
-export const SANS_URL = 'type/NotoSansJP-wght.ttf';
+export const SANS_ID = 'noto-sans-jp-wght';
 export const GLYPHS = 1500;
 export const SIZE = 28;
 const LINE_H = 40, X0 = 40, X1 = 1880, Y0 = 64;

@@ -53,7 +53,7 @@ export default class Opening extends Scene {
 
   override async init() {
     enableShadows(this.ctx.renderer);
-    this.fonts = await loadFonts(this.ctx.assets);
+    this.fonts = await loadFonts(this.ctx.asset);
     await this.ctx.ensureClip('intro');
     this.home = new Home(this.A, this.mat, this.fonts.kana, this.fonts.latin);
     this.scene.add(this.home.root);

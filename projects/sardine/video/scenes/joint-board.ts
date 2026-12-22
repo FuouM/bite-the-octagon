@@ -21,7 +21,7 @@ export default class JointBoard extends Scene {
 
   override async init() {
     enableShadows(this.ctx.renderer);
-    this.world = new GameWorld(await loadFonts(this.ctx.assets));
+    this.world = new GameWorld(await loadFonts(this.ctx.asset));
     this.world.pose(LOOPED);
     this.world.setLamps(false);
   }

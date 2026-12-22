@@ -142,7 +142,7 @@ export default class Night extends Scene {
 
   override async init() {
     enableShadows(this.ctx.renderer);
-    this.fonts = await loadFonts(this.ctx.assets);
+    this.fonts = await loadFonts(this.ctx.asset);
     await this.ctx.ensureClip('bridge');
     const warmRt = new THREE.WebGLRenderTarget(64, 36);
     this.ctx.renderClip('bridge', 56.0, warmRt);
@@ -153,7 +153,7 @@ export default class Night extends Scene {
     this.tFall = u8[u8.length - 1]!.start + FALL_CUT;
     [this.units10, this.units11, this.units12] = this.lines.slice(1).map((l) => l.written!.units.map((u) => u.start)) as [number[], number[], number[]];
 
-    const midi = (await (await fetch(`${this.ctx.assets}midi.json`)).json()) as { notes: MidiNote[] };
+    const midi = (await (await fetch(this.ctx.asset('midi'))).json()) as { notes: MidiNote[] };
     this.world = new GameWorld(this.fonts);
     this.world.setLamps(false);
     this.world.pose(LOOPED);

@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "bins": [],
+  "smart": [],
+  "assets": [
+    {"id":"im-fell-english","kind":"font","file":"type/IMFellEnglish.ttf","sha256":"fe9705bbde51af802719246d4608d08d37bde956ab99d9a590da996a5221a24c","size":194992,"added":"2026-12-18","original":"IMFellEnglish.ttf"},
+    {"id":"kanjivg","kind":"set","file":"kanjivg","sha256":"450e335b7b01f3c517ef1e7286ac9668ac2be128afb807bd4814fe1714ca8d91","size":145633,"added":"2026-12-18"},
+    {"id":"noto-sans-jp","kind":"font","file":"type/NotoSansJP.woff2","sha256":"26d05f6457819b4b4f7d693b91def664fd521684cbc0a343ef3a0610595d0190","size":539532,"added":"2026-12-18","original":"NotoSansJP.woff2"},
+    {"id":"noto-serif-jp","kind":"font","file":"type/NotoSerifJP.woff2","sha256":"fc7fc13229c08516c9df0fcf102e2c3b03b488017e08890cb6d10205c20a0a3e","size":791716,"added":"2026-12-18","original":"NotoSerifJP.woff2"},
+    {"id":"ofl-im-fell-english","kind":"text","file":"type/OFL-IMFellEnglish.txt","sha256":"8548dead93b1e3272e6f107452f8f3698627b21172b91f7b0fbd505c394bd6d2","size":4359,"added":"2026-12-18","original":"OFL-IMFellEnglish.txt"},
+    {"id":"ofl-noto","kind":"text","file":"type/OFL-Noto.txt","sha256":"5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6","size":4350,"added":"2026-12-18","original":"OFL-Noto.txt"},
+    {"id":"ofl-pirata-one","kind":"text","file":"type/OFL-PirataOne.txt","sha256":"e8ad3f3de5baeff6bac6e711d8c406e0a6b8a61d2944741532d8965d893a2681","size":4427,"added":"2026-12-18","original":"OFL-PirataOne.txt"},
+    {"id":"ofl-unifraktur-maguntia","kind":"text","file":"type/OFL-UnifrakturMaguntia.txt","sha256":"9b501fa090e2ffc57ca536b0c20b02d75d765ac46105b3e8158512895689d567","size":4417,"added":"2026-12-18","original":"OFL-UnifrakturMaguntia.txt"},
+    {"id":"pirata-one","kind":"font","file":"type/PirataOne.ttf","sha256":"5347a2e155589ecf667d4b766613c8ee003edde9f83717fd24c09599a4b1ecc0","size":56316,"added":"2026-12-18","original":"PirataOne.ttf"},
+    {"id":"unifraktur-maguntia","kind":"font","file":"type/UnifrakturMaguntia.ttf","sha256":"d64afc0547059dd2e4a78da48bda0aba0a9901be58c7f8c201a8b2b6b4492cc8","size":88508,"added":"2026-12-18","original":"UnifrakturMaguntia.ttf"}
+  ]
+}

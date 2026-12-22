@@ -1,5 +1,8 @@
 // Types of video/video.json v2 (DESIGN section 5) and of its resolved form.
 
+/** The code version of a scene and the asset ids that its code names (sceneVersions, TimelineEntry.assets). */
+export interface SceneVersion { v: string; assets: string[] }
+
 /** Seconds, or a time expression (DESIGN section 5.1). */
 export type TimeValue = number | string;
 

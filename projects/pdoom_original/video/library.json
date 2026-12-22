@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "bins": [],
+  "smart": [],
+  "assets": [
+    {"id":"plates","kind":"set","file":"plates","sha256":"346cc4745f63a3ab42791566b5842246d2061ac53c7dd2a1d20b3d287d2ad807","size":5893534,"added":"2026-12-18"}
+  ]
+}

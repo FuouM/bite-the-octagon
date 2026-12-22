@@ -103,18 +103,18 @@ export class Stage {
   }
 }
 
-/** The font files of the video under the assets folder: the sheet (`print2d`) and the stage load the first three; the
+/** The font assets of the video (video/library.json): the sheet (`print2d`) and the stage load the first three; the
  *  sheet also loads the Latin face. */
-export const FONT_FILES = { sans: 'type/NotoSansJP-wght.ttf', serif: 'type/NotoSerifJP-wght.ttf', dot: 'type/FusionPixel12-ja.ttf', latin: 'type/NotoSans-wght.ttf' } as const;
+export const FONT_IDS = { sans: 'noto-sans-jp-wght', serif: 'noto-serif-jp-wght', dot: 'fusion-pixel12-ja', latin: 'noto-sans-wght' } as const;
 
 /** The stage of this page (one per renderer, shared by all clips). */
 export const stage = perRenderer(async (ctx): Promise<Stage> => {
-  const hb = await loadHb(ctx.assets);
+  const hb = await loadHb(ctx.asset);
   const [sans, serif, dot, calls] = await Promise.all([
-    hb.font(`${ctx.assets}${FONT_FILES.sans}`),
-    hb.font(`${ctx.assets}${FONT_FILES.serif}`),
-    hb.font(`${ctx.assets}${FONT_FILES.dot}`),
-    fetch(`${ctx.assets}calls.json`).then((r) => r.json() as Promise<Calls>),
+    hb.font(ctx.asset(FONT_IDS.sans)),
+    hb.font(ctx.asset(FONT_IDS.serif)),
+    hb.font(ctx.asset(FONT_IDS.dot)),
+    fetch(ctx.asset('calls')).then((r) => r.json() as Promise<Calls>),
   ]);
   const atlas = new GlyphAtlas(ctx.renderer);
   // weights animate: round them to 25 so each glyph has at most 33 encodes (the atlas never frees)

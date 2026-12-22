@@ -113,6 +113,8 @@ The build writes `out/site/data/projects.json` (the list of videos) and, for eac
 
 The dev server builds the project inputs from the Lyric-Sync song folder. The CI has no Lyric-Sync. So `bun run site:data -- <project>` runs on your machine and writes the same inputs as `projects/<id>/site/inputs.json`. It also writes the subtitles, makes `thumbnail.jpg` from `projects/<id>/out/thumbnail.png` (1280 x 720), encodes the mix as MP3 (192 kbit/s) and writes `manifest.json` with the SHA-256 of every source file and of the MP3.
 
+The site cannot show footage: it carries no intra packs (see "Footage" in `docs/ENGINE.md`). `site-data.ts` fails when a clip of the project uses a footage asset.
+
 Run it again after you change `video/video.json`, `video/assets/`, the timing, the features, the calibrated lyrics or the lyric map. Commit the JSON files and the thumbnail. Scene code needs no snapshot: the build always bundles the current scenes. `--keep-audio` does not encode the mix again. It keeps the MP3 and its manifest entry, so the release asset stays valid.
 
 The build fails when a source file is newer than the snapshot, and it names the files. Hashes use LF line endings, so a Windows checkout and the CI agree.

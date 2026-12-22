@@ -15,6 +15,7 @@ import { projectInputs } from './inputs';
 import { projectDir } from '@pve/core/projects';
 import { siteDir, sourceHashes, type SiteManifest } from './site-sources';
 import { buildSubtitles } from './subtitles';
+import { assetUsage, loadLibrary } from '../../packages/cli/src/library';
 
 /** Tag of the release that holds the audio of the site. */
 const AUDIO_RELEASE = 'site-audio';
@@ -26,6 +27,15 @@ if (!id || id.startsWith('--')) {
   process.exit(2);
 }
 const dir = projectDir(id);
+// the site carries no intra packs (an all-intra stream is large, and footage can show private people): a clip that shows
+// footage cannot play there
+const lib = loadLibrary({ id, dir });
+const usage = assetUsage({ id, dir }, lib);
+const footage = lib.assets.filter((a) => a.kind === 'footage' && usage.byId.get(a.id)?.clips.length);
+if (footage.length) {
+  for (const a of footage) console.error(`footage asset ${a.id} is used by clip ${usage.byId.get(a.id)!.clips.join(', ')}: the static site carries no intra packs, so it cannot show footage`);
+  process.exit(1);
+}
 const out = siteDir(dir);
 mkdirSync(out, { recursive: true });
 const audioFile = `${id}.mp3`;

@@ -1,12 +1,13 @@
 // The engine: owns the renderer, loads scenes for the timeline, renders any song time
 // deterministically (with preroll for stateful scenes), composites transitions, HUD, post.
 import * as THREE from 'three';
+import type { Assets } from './assets';
 import { AudioData } from './audio';
 import { Lyrics } from './lyrics';
 import { Compositor, FSPass, W, H, PW, PH, SS_TAP, FRAME_SKEW, COPY_FRAG, makeRT, clearRT, setLayerRenderer } from './gl';
 import { DEFAULT_POST, Post, type PostParams } from './post';
 import { Hud } from './hud';
-import type { Frame, Overlay, OverlayClass, Scene, SceneClass, SceneCtx, PostOverrides } from './scene';
+import type { Frame, FrameHook, Overlay, OverlayClass, Scene, SceneClass, SceneCtx, PostOverrides } from './scene';
 import { loadFonts } from './type';
 import { loadStrokeFonts } from './stroke';
 import { clearMarks, markScope } from './marks';
@@ -37,6 +38,8 @@ export interface TimelineEntry {
   over?: boolean;
   /** Code version of the scene (a hash, see SceneCtx.memo). Without one, ctx.memo always computes. */
   version?: string;
+  /** With a version: the asset ids that the scene's code names, the only ones its ctx.asset gives (see Assets.url). */
+  assets?: string[];
 }
 
 /** What the engine plays: the song analysis, the lyrics and the resolved edit. */
@@ -48,13 +51,14 @@ export interface EngineProject {
   /** Scene file name of the overlay (e.g. 'hud'). */
   overlayScene?: string;
   overlay?: () => Promise<{ default: OverlayClass }>;
-  /** URL of the project's video/assets/ folder, with a trailing slash (SceneCtx.assets). */
-  assets: string;
+  /** The project's video/assets/ folder and library (SceneCtx.asset). */
+  assets: Assets;
   /** Font files the project replaces: path under fonts/ (e.g. `stroke/EMSAllure.svg`) -> URL. */
   fonts?: Record<string, string>;
 }
 
-interface Loaded { entry: TimelineEntry; scene: Scene | null; error?: string; lastT: number }
+/** `hooks`: the steps that the scene registered with SceneCtx.beforeFrame. */
+interface Loaded { entry: TimelineEntry; scene: Scene | null; error?: string; lastT: number; hooks: FrameHook[] }
 
 /** What Engine.init reports: count of total is the percent. `ids` (once, as the scenes start) lists every entry that loads; `scene` names one that has finished. */
 export interface InitProgress { phase: string; count: number; total: number; detail: string; ids?: string[]; scene?: string }
@@ -84,12 +88,15 @@ function ternaryOffsets(steps: number) {
 export class Engine {
   renderer: THREE.WebGLRenderer;
   ctx!: SceneCtx;
+  assets!: Assets;
   audio!: AudioData;
   lyrics!: Lyrics;
   hud!: Hud;
   post!: Post;
   comp = new Compositor();
   loaded = new Map<string, Loaded>();
+  /** The steps that the overlay registered with SceneCtx.beforeFrame (called for every frame). */
+  private overlayHooks: FrameHook[] = [];
   // (the scene targets and the motion-blur sums have a depth buffer: it carries the tile mask of per-tile refinement)
   private rts = [makeRT(), makeRT(), makeRT()];
   // Over transitions ping-pong between these, each reading the one before as `under`
@@ -172,8 +179,12 @@ export class Engine {
     this.audio = project.audio;
     this.lyrics = project.lyrics;
     this.timeline = project.timeline;
+    this.assets = project.assets;
     this.ctx = {
-      renderer: this.renderer, audio: this.audio, lyrics: this.lyrics, comp: this.comp, W, H, id: '', params: {}, start: 0, end: 0, assets: project.assets,
+      renderer: this.renderer, audio: this.audio, lyrics: this.lyrics, comp: this.comp, W, H, id: '', params: {}, start: 0, end: 0,
+      asset: (id, file) => this.assets.url(id, file),
+      assetInfo: (id) => this.assets.info(id),
+      beforeFrame: () => { throw new Error('beforeFrame: only a clip or the overlay registers frame steps'); },
       mapTileMask: (rt, map) => this.tiles.mapTileMask(rt, map),
       ensureClip: (id) => this.ensureClip(id),
       renderClip: (id, t, target, dt) => this.renderClip(id, t, target, dt),
@@ -188,8 +199,10 @@ export class Engine {
       this.overlayScene = project.overlayScene;
       try {
         const mod = await project.overlay();
-        overlay = new mod.default({ ...this.ctx, id: 'overlay', params: {}, start: 0, end: this.audio.duration });
+        const hooks: FrameHook[] = [];
+        overlay = new mod.default({ ...this.ctx, id: 'overlay', params: {}, start: 0, end: this.audio.duration, beforeFrame: (h) => { hooks.push(h); } });
         await overlay.init();
+        this.overlayHooks = hooks;
       } catch (err) {
         this.errors.push(`[overlay] ${String((err as Error)?.stack ?? err)}`);
         console.error('overlay failed', err);
@@ -230,6 +243,8 @@ export class Engine {
     const clips = entries.filter((e) => !e.over && this.loaded.get(e.id)?.scene);
     for (const [i, e] of clips.entries()) {
       onProgress?.({ phase: 'scenes', count: 100, total: 100, detail: `Warming the first frame of ${e.id} (${i + 1}/${clips.length})...` });
+      const ready = this.prepare(e.start);
+      if (ready) await ready;
       this.warmClip(e.id);
       // (the loader paints between the clips)
       const { promise, resolve } = Promise.withResolvers<void>();
@@ -270,16 +285,18 @@ export class Engine {
     if (existing) return existing;
     const p = (async () => {
       const prev = replace ? this.loaded.get(e.id) : undefined;
-      const rec: Loaded = { entry: e, scene: null, lastT: -1 };
+      const rec: Loaded = { entry: e, scene: null, lastT: -1, hooks: [] };
       if (!prev?.scene) this.loaded.set(e.id, rec);
       try {
         const mod = await e.load();
         await this.slice();
         const params = e.params ?? {}, version = e.version;
-        const ctx: SceneCtx = { ...this.ctx, id: e.id, params, start: e.start, end: e.end };
+        const ctx: SceneCtx = { ...this.ctx, id: e.id, params, start: e.start, end: e.end, beforeFrame: (h) => { rec.hooks.push(h); } };
         if (version !== undefined) {
           const key = `${version}|${e.start}|${e.end}|${JSON.stringify(params)}`;
-          ctx.memo = (name, compute) => memo(`${this.ctx.assets}|${e.id}|${name}`, key, compute);
+          ctx.memo = (name, compute) => memo(`${this.assets.base}|${e.id}|${name}`, key, compute);
+          const named = e.assets ?? [];
+          ctx.asset = (id, file) => this.assets.url(id, file, named);
         }
         const s = new mod.default(ctx);
         await this.slice();
@@ -338,9 +355,11 @@ export class Engine {
     if (!this.overlayLoader) return;
     try {
       const mod = await this.overlayLoader();
-      const overlay = new mod.default({ ...this.ctx, id: 'overlay', params: {}, start: 0, end: this.audio.duration });
+      const hooks: FrameHook[] = [];
+      const overlay = new mod.default({ ...this.ctx, id: 'overlay', params: {}, start: 0, end: this.audio.duration, beforeFrame: (h) => { hooks.push(h); } });
       await overlay.init();
       this.hud = new Hud(overlay);
+      this.overlayHooks = hooks;
       this.lastT = -1;
       this.generation++;
     } catch (err) {
@@ -351,6 +370,67 @@ export class Engine {
 
 
   get duration() { return this.audio.duration; }
+
+  /**
+   * Makes the asynchronous inputs of the frame at `t` ready: the steps of SceneCtx.beforeFrame (footage decodes) and
+   * Scene.prepare of the scenes on screen (the video of Flash movies, one frame `dt` each side). Null when there is
+   * nothing to wait for, else a promise that resolves when they are ready. Pass the arguments of the render that follows.
+   * Stills, exports and benchmarks await it before `render`. A live loop asks `liveReady`, which waits for the steps only.
+   */
+  prepare(t: number, dt = 1 / 60, samples: number | AdaptiveSampling = 1, shutter = 0.5): Promise<void> | null {
+    const waits: Promise<void>[] = [];
+    const steps = this.frameSteps(t, dt, samples, shutter);
+    if (steps) waits.push(steps);
+    for (const { entry: e, scene } of this.loaded.values()) {
+      if (!scene?.prepare || t + dt < e.start || t - dt >= e.end) continue;
+      waits.push(scene.prepare(Math.max(0, t - dt - e.start), Math.min(e.end - e.start, t + dt - e.start)));
+    }
+    return waits.length ? Promise.all(waits).then(() => {}) : null;
+  }
+
+  /**
+   * Runs the steps of SceneCtx.beforeFrame for the frame at `t`: null when all are ready. A step that is not ready makes
+   * its scene fail in render. The span of the frame holds its sub-frames (half the shutter on each side of t when
+   * `samples` is not 1).
+   */
+  private frameSteps(t: number, dt: number, samples: number | AdaptiveSampling, shutter: number): Promise<void> | null {
+    const half = samples === 1 ? 0 : (dt * shutter) / 2;
+    const from = Math.max(0, t - half), to = t + half;
+    const waits: Promise<void>[] = [];
+    const step = (h: FrameHook) => {
+      const w = h(from, to);
+      if (w) waits.push(w);
+    };
+    this.overlayHooks.forEach(step);
+    for (const rec of this.loaded.values()) {
+      if (!rec.scene || to < rec.entry.start || from >= rec.entry.end) continue;
+      rec.hooks.forEach(step);
+    }
+    return waits.length ? Promise.all(waits).then(() => {}) : null;
+  }
+
+  private liveWait: Promise<void> | null = null;
+  private liveFailedT = NaN;
+
+  /**
+   * The frame steps for a live loop (playback in the studio and the player), which cannot await: true when the frame at `t`
+   * can render now. Else it starts the frame steps and returns false: ask again on the next tick (`generation` changes when
+   * they end). A step that fails goes into `errors` once, and the frame at that `t` then renders: its scene shows the error.
+   */
+  liveReady(t: number, dt = 1 / 60, samples: number | AdaptiveSampling = 1, shutter = 0.5): boolean {
+    if (this.liveWait) return false;
+    if (this.liveFailedT === t) return true;
+    const ready = this.frameSteps(t, dt, samples, shutter);
+    if (!ready) return true;
+    this.liveWait = ready
+      .then(() => { this.liveFailedT = NaN; }, (err: unknown) => {
+        this.liveFailedT = t;
+        this.errors.push(`[frame ${t}] ${String((err as Error)?.stack ?? err)}`);
+        console.error(`the frame steps at ${t} failed`, err);
+      })
+      .finally(() => { this.liveWait = null; this.generation++; });
+    return false;
+  }
 
   /** The Frame that entry `e` gets at song time t (also used by benchmarks). */
   frameFor(e: TimelineEntry, t: number, dt: number, seeked: boolean, preroll: boolean, under: THREE.Texture | null, tin: number, tout: number, ft = t): Frame {
@@ -374,18 +454,6 @@ export class Engine {
     let cap = max;
     for (const e of over.length ? over : on) if (e.maxSamples) cap = Math.min(cap, e.maxSamples);
     return cap;
-  }
-
-  /** Awaits `prepare` of the scenes on screen around song time `t` (one frame `dt` each side). Call it before a render
-   *  that must be exact (stills, exports); live playback calls it without waiting. */
-  async prepare(t: number, dt = 1 / 60): Promise<void> {
-    const jobs: Promise<void>[] = [];
-    for (const e of this.timeline) {
-      if (t + dt < e.start || t - dt >= e.end) continue;
-      const s = this.loaded.get(e.id)?.scene;
-      if (s?.prepare) jobs.push(s.prepare(Math.max(0, t - dt - e.start), Math.min(e.end - e.start, t + dt - e.start)));
-    }
-    await Promise.all(jobs);
   }
 
   /**

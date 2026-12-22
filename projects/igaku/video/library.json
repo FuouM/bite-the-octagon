@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "bins": [],
+  "smart": [],
+  "assets": [
+    {"id":"calls","kind":"data","file":"calls.json","sha256":"4e9a98584342225da0273ad0a16370f71ac494be6cab7fcee29395976037fc37","size":767,"added":"2026-12-18","original":"calls.json"},
+    {"id":"dot-gothic16-regular","kind":"font","file":"type/DotGothic16-Regular.ttf","sha256":"ba681b552ae4ee87ec6c79ec5a9148cb87db85dc3a166ebb8f7d012d69901984","size":92372,"added":"2026-12-18","original":"DotGothic16-Regular.ttf"},
+    {"id":"fusion-pixel12-ja","kind":"font","file":"type/FusionPixel12-ja.ttf","sha256":"3180e055d99b2b570b96773f5bafc637f280359ee5ddb7bc32562dea4734f204","size":121132,"added":"2026-12-18","original":"FusionPixel12-ja.ttf"},
+    {"id":"igaku-hb","kind":"code","file":"hb/igaku-hb.wasm","sha256":"5e82b394721a7a9a597ffad9f6c0ae779912aed603e5d190f1e90c42d78d9324","size":572094,"added":"2026-12-18","original":"igaku-hb.wasm"},
+    {"id":"noto-sans-jp-wght","kind":"font","file":"type/NotoSansJP-wght.ttf","sha256":"4573533537f5dd1775fcd4cee0f82b4bd1be3023a22020043b5c5ea7c2db5700","size":355460,"added":"2026-12-18","original":"NotoSansJP-wght.ttf"},
+    {"id":"noto-sans-wght","kind":"font","file":"type/NotoSans-wght.ttf","sha256":"aa2f5e74d0b930efc2638d278fa7022ff9e60787900ad6110b877c79b4677127","size":57608,"added":"2026-12-18","original":"NotoSans-wght.ttf"},
+    {"id":"noto-serif-jp-wght","kind":"font","file":"type/NotoSerifJP-wght.ttf","sha256":"8a9542763970c437cb89d2042b2edd28410d6ec18edaa1aec8bfa592675bcb24","size":514252,"added":"2026-12-18","original":"NotoSerifJP-wght.ttf"},
+    {"id":"ofl-dot-gothic16","kind":"text","file":"type/OFL-DotGothic16.txt","sha256":"c34527e3b645ce065a5f62d7b18c8cf91144352f6444d3ea776183a58da71ca2","size":4399,"added":"2026-12-18","original":"OFL-DotGothic16.txt"},
+    {"id":"ofl-fusion-pixel","kind":"text","file":"type/OFL-FusionPixel.txt","sha256":"bc518cf64b8032c07690f33cc270c35c179255a6ac8efa7c165ebae7e8f76a63","size":4418,"added":"2026-12-18","original":"OFL-FusionPixel.txt"},
+    {"id":"ofl-noto-sans","kind":"text","file":"type/OFL-NotoSans.txt","sha256":"cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a","size":4396,"added":"2026-12-18","original":"OFL-NotoSans.txt"},
+    {"id":"ofl-noto-sans-jp","kind":"text","file":"type/OFL-NotoSansJP.txt","sha256":"1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9","size":4388,"added":"2026-12-18","original":"OFL-NotoSansJP.txt"},
+    {"id":"ofl-noto-serif-jp","kind":"text","file":"type/OFL-NotoSerifJP.txt","sha256":"5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6","size":4350,"added":"2026-12-18","original":"OFL-NotoSerifJP.txt"}
+  ]
+}

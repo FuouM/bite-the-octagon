@@ -4,10 +4,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { validateVideo, type VideoJson } from '@pve/core';
+import { ID_RE, idFromName } from '@pve/core/library';
 import { PROJECT_ID_RE } from '@pve/core/projects';
 import { movieDoc, playRange, SwfError, type PlayRange } from 'swfkit/format';
 import { swfAudio, type SwfAudio } from 'swfkit/node/audio';
 import { importSwf, load, type SwfImport } from 'swfkit/node/import';
+import { loadLibrary, registerSet } from './library';
 import { CliError } from './out';
 import type { ProjectRef } from './project';
 
@@ -37,10 +39,17 @@ export async function swfCli<T>(run: () => T | Promise<T>): Promise<T> {
   }
 }
 
-/** Writes the movie folder `<project>/video/assets/swf/<name>/` (`importSwf` of swfkit/node/import). */
+/**
+ * Writes the movie folder `<project>/video/assets/swf/<name>/` (`importSwf` of swfkit/node/import) and registers it as the
+ * set `name` of the library. Scenes and clips name the movie by that id.
+ */
 export function importMovie(ref: ProjectRef, file: string, name: string, crf?: number): SwfImport {
-  if (!/^[a-z0-9][a-z0-9_-]*$/.test(name)) throw new CliError({ rule: 'swf', message: `bad movie name '${name}' (a-z, 0-9, _ and -)` });
-  return importSwf(file, path.join(ref.dir, SWF_DIR, name), crf);
+  if (!ID_RE.test(name)) throw new CliError({ rule: 'swf', message: `bad movie name '${name}': it is an asset id (a-z, 0-9 and single -)` });
+  const folder = `swf/${name}`;
+  if (loadLibrary(ref).assets.some((a) => a.id === name && a.file !== folder)) throw new CliError({ rule: 'swf', message: `the asset '${name}' exists already: pass another --name` });
+  const r = importSwf(file, path.join(ref.dir, SWF_DIR, name), crf);
+  registerSet(ref, folder, name);
+  return r;
 }
 
 export interface SwfInit { id: string; dir: string; from: number; to: number; seconds: number; video: boolean; audio: SwfAudio; movie: SwfImport }
@@ -96,12 +105,13 @@ export function swfInit(file: string, projectsDir: string, o: { id?: string; bpm
   writeFileSync(path.join(gen, 'features.json'), JSON.stringify({ v: 1, fps: 1, envelopes: { rms: [0], low: [0], mid: [0], high: [0] }, onsets: {} }) + '\n');
 
   const ref = { id, dir };
-  const imported = importMovie(ref, file, id, o.crf);
+  const name = idFromName(id);
+  const imported = importMovie(ref, file, name, o.crf);
   const held = frames > to - from + 1 ? `, the root holds on frame ${to} for ${frames} frames while a clip plays` : '';
   const video: VideoJson = {
     v: 2, title, fps, size: [1920, 1080], markers: {},
     clips: [{
-      id: 'movie', at: 0, scene: 'swf', params: { movie: id, from, to },
+      id: 'movie', at: 0, scene: 'swf', params: { movie: name, from, to },
       brief: `The Flash movie ${path.basename(file)}, frames ${from}..${to}${held}.${doc.video ? ' It shows embedded video: those parts are pixels, not editable art.' : ''}`,
     }],
   };

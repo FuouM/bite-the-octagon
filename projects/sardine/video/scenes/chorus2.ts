@@ -113,12 +113,12 @@ export default class Chorus2 extends Scene {
 
   override async init() {
     enableShadows(this.ctx.renderer);
-    this.fonts = await loadFonts(this.ctx.assets);
+    this.fonts = await loadFonts(this.ctx.asset);
     const lanes = loadLanes();
     this.lead = this.ctx.lyrics.lines.filter((l) => l.i >= 22 && l.i <= 30);
     if (this.lead.length !== 9) throw new Error(`chorus2: expected the lead lines 22-30, found ${this.lead.length}`);
     const ko = lanes.ko.lines.slice(0, 8), ca = lanes.ca.lines.slice(0, 8);
-    const midi = (await (await fetch(`${this.ctx.assets}midi.json`)).json()) as { notes: { track: number; start: number }[] };
+    const midi = (await (await fetch(this.ctx.asset('midi'))).json()) as { notes: { track: number; start: number }[] };
     const snares = [...new Set(midi.notes.filter((n) => n.track === 18).map((n) => Math.round(n.start * 1000)))].sort((a, b) => a - b).map((ms) => ms / 1000);
     this.flashes = snares.filter((s) => s >= T0 + 2 && s < T_SINK).filter((_, i) => i % 3 === 1);
 

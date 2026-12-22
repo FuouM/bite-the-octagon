@@ -28,7 +28,7 @@ export default class ScaleBoard extends Scene {
 
   override async init() {
     enableShadows(this.ctx.renderer);
-    const W = new GameWorld(await loadFonts(this.ctx.assets));
+    const W = new GameWorld(await loadFonts(this.ctx.asset));
     W.pose(LOOPED);
     W.setLamps(false);
     W.placeTrain(STATIONS.home.s + 6, true);

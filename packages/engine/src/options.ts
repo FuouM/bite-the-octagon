@@ -2,14 +2,16 @@
 // them as `options` in projects/<id>/video/player.ts. The player shows one list per option and calls `apply` on a
 // change (and once at the start, for a choice it remembers). The picture is not drawn by the option itself: `apply`
 // changes the module state that the scenes read, and says which scenes loaded before it and must load again.
+import type { AssetUrl } from './assets';
+
 export interface PlayerOption {
   id: string;
   /** Short label in the control bar. */
   label: string;
   values: { id: string; label: string }[];
   default: string;
-  /** Takes `value`. `assets`: URL of the project's video/assets/. Returns the names of the scenes that must load again (none at the start). */
-  apply(value: string, assets: string): Promise<string[]>;
+  /** Takes `value`. `asset`: the URL of an asset of the project (as SceneCtx.asset). Returns the names of the scenes that must load again (none at the start). */
+  apply(value: string, asset: AssetUrl): Promise<string[]>;
 }
 
 /**
@@ -17,8 +19,8 @@ export interface PlayerOption {
  * projects/<id>/video/player.ts). Sizes are pixels of a frame 360 px high: the player scales them with the picture.
  */
 export interface SubtitleStyle {
-  /** The faces to load, each a file in the project's video/assets/. */
-  fonts: { family: string; file: string }[];
+  /** The faces to load, each an asset id of the project library. */
+  fonts: { family: string; asset: string }[];
   /** The CSS font-family list of the line. */
   family: string;
   /** The size of the font, and the height of one row with its strip. */

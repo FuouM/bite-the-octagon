@@ -181,9 +181,9 @@ export default class Bridge extends Scene {
 
   override async init() {
     enableShadows(this.ctx.renderer);
-    this.fonts = await loadFonts(this.ctx.assets);
+    this.fonts = await loadFonts(this.ctx.asset);
     this.lines = this.ctx.lyrics.lines.slice(13, 17);
-    const midi = (await (await fetch(`${this.ctx.assets}midi.json`)).json()) as BridgeMidi;
+    const midi = (await (await fetch(this.ctx.asset('midi'))).json()) as BridgeMidi;
     const kicks = [...new Set(midi.notes.filter((n) => n.track === 19).map((n) => n.start))].sort((a, b) => a - b);
     this.world = new BridgeWorld(this.A, this.mat, this.path);
     this.world.fish.hold(carriedPass(this.fonts, true).root);

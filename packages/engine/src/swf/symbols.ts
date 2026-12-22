@@ -8,6 +8,7 @@ import { Layer2D, PH, PW, H, W } from '../gl';
 import { NO_FILM_POST } from '../post';
 import { SwfLibrary } from 'swfkit/library';
 import { bounds, mul } from 'swfkit/geom';
+import { movieUrl } from './movie';
 
 export default class SwfSymbols extends Scene {
   private layer = new Layer2D(PW, PH, 1);
@@ -17,7 +18,7 @@ export default class SwfSymbols extends Scene {
   override async init() {
     const p = this.ctx.params;
     if (typeof p.movie !== 'string') throw new Error('swf symbols: params.movie is needed');
-    this.lib = await SwfLibrary.load(this.ctx.renderer, PW, PH, `${this.ctx.assets}swf/${p.movie}/`, (p.names as Record<string, number>) ?? {});
+    this.lib = await SwfLibrary.load(this.ctx.renderer, PW, PH, movieUrl(this.ctx, p.movie), (p.names as Record<string, number>) ?? {});
     const kinds = String(p.kinds ?? 'sprite,shape,morph,text').split(',');
     const cols = Number(p.cols ?? 8), rows = Number(p.rows ?? 5), page = Number(p.page ?? 0);
     const all = Object.values(this.lib.doc.characters).filter((c) => kinds.includes(c.kind)).map((c) => c.id).sort((a, b) => a - b);

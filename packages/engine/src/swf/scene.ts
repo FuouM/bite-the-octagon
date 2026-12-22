@@ -2,7 +2,7 @@
 // root frame `from`, and the root moves one frame per movie frame of clip time until `to`. The clip that `pve swf init`
 // writes starts at song time 0, so it plays in time with the movie's sound (the song). Other clips can cut, reorder and
 // repeat parts of the movie (a clip per segment with its own `from` and `to`).
-// Clip params: `movie` (the folder name), `from` and `to` (0-based root frames; default: the frames that
+// Clip params: `movie` (the asset id of the movie folder, which is also its folder name), `from` and `to` (0-based root frames; default: the frames that
 // `pve swf info` prints as `play`), `background` (CSS colour around the stage, default black), `renderer` ("gpu", the
 // default, or "2d": the parked Canvas2D renderer of swfkit/draw.ts, to compare the two with `pve diff`).
 import * as THREE from 'three';
@@ -14,6 +14,7 @@ import { clipPlayback, frameAt, SwfPlayer } from 'swfkit/play';
 import { SwfRenderer } from 'swfkit/draw';
 import { SwfGpuRenderer } from 'swfkit/gpu';
 import { fitView } from 'swfkit/geom';
+import { movieUrl } from './movie';
 import { releaseSwfMovie, shareSwfMovie, videoFrames, type SwfMedia } from 'swfkit/library';
 
 /** A CSS colour as sRGB bytes. */
@@ -42,7 +43,7 @@ export class SwfScene extends Scene {
     if (typeof p.background === 'string') this.bg = p.background;
     this.bgRgba = cssRgba(this.bg);
     // the clip does not change the movie: all clips of one movie share its data and its meshes
-    const url = `${this.ctx.assets}swf/${p.movie}/`;
+    const url = movieUrl(this.ctx, p.movie);
     const { doc, media } = await shareSwfMovie(url);
     this.url = url;
     this.media = media;

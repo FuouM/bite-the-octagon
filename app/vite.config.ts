@@ -8,10 +8,13 @@ import { notesApi } from './scripts/api-notes';
 import { perfApi } from './scripts/api-perf';
 import { chatApi } from './scripts/api-chat';
 import { renderApi } from './scripts/api-render';
+import { assetJobsApi } from './scripts/api-assetjobs';
+import { assetCacheApi } from './scripts/api-assetcache';
+import { assetsApi, libraryChange, pageUrls, rememberLibrary } from './scripts/api-assets';
 import { swfApi } from './scripts/api-swf';
 import { paeApi } from './scripts/api-pae';
 import { projectInputs } from './scripts/inputs';
-import { inputsHash, sceneVersions } from './scripts/versions';
+import { clipParamAssets, inputsHash, sceneVersions } from './scripts/versions';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
 
 /** Query git status for modified/untracked scene files in a project (async: a sync spawn stalls the dev server for every file write). */
@@ -67,6 +70,14 @@ function projects(): Plugin {
     name: 'pve-projects',
     configureServer(server) {
       const renderRoute = renderApi(server);
+      /** Tells the pages of `id` what a change of its library (or of an asset's cache) means: scripts/api-assets.ts libraryChange. */
+      const announceLibrary = (id: string) => {
+        const ch = libraryChange(id, path.join(PROJECTS, id));
+        if (ch) server.ws.send(ch.reload ? { type: 'full-reload' } : { type: 'custom', event: 'pve:library', data: { projectId: id, rev: ch.rev, added: ch.added } });
+      };
+      // a job can make an intra pack (a new `intra` of a footage asset) without a change to library.json
+      const assetJobsRoute = assetJobsApi(server, { onEnd: (id) => announceLibrary(id) });
+      const assetsRoute = assetsApi({ onImported: (id, asset) => void assetJobsRoute.start(id, 'cache', { ids: [asset] }) });
       server.watcher.add(PROJECTS);
       // git status per project at most once per burst of writes (an agent writes several files in a row)
       const statusTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -80,6 +91,13 @@ function projects(): Plugin {
       server.watcher.on('change', (f) => {
         const rel = normalizePath(path.relative(PROJECTS, f));
         if (rel.startsWith('..') || rel.includes('/out/') || rel.includes('/bench/')) return;
+        // the library: new page only when an asset that scenes know changed (scripts/api-assets.ts libraryChange)
+        const lib = /^([^/]+)\/video\/library\.json$/.exec(rel);
+        if (lib) {
+          announceLibrary(lib[1]!);
+          sendStatus(lib[1]!);
+          return;
+        }
         // pae/ is the session of the audio editor: the page reads nothing from it, so a save there must not reload it
         if (/^[^/]+\/pae\//.test(rel)) return;
         if (/\.(json|ya?ml)$/.test(rel) && !rel.includes('/lyricsync/')) server.ws.send({ type: 'full-reload' });
@@ -113,6 +131,9 @@ function projects(): Plugin {
         if (await swfApi(req, res, url)) return;
         if (await paeApi(req, res, url)) return;
         if (await renderRoute(req, res, url)) return;
+        if (await assetJobsRoute(req, res, url)) return;
+        if (await assetCacheApi(req, res, url)) return;
+        if (await assetsRoute(req, res, url)) return;
         const m = /^\/api\/project(?:\/([^/?#]*))?(?:[?#].*)?$/.exec(url);
         if (!m) return next();
         try {
@@ -122,10 +143,16 @@ function projects(): Plugin {
           const body = await projectInputs(id, dir, {
             mix: (song) => `/projects/${id}/${normalizePath(path.relative(dir, song.prompt.mixPath)).split('/').map(encodeURIComponent).join('/')}`,
             font: (rel) => `/projects/${id}/video/assets/fonts/${rel}`,
+            ...pageUrls(id),
           });
-          const ih = inputsHash(body);
+          // (without the library: a scene's version hashes the assets that its code names, see sceneVersions)
+          const { library: _library, ...versioned } = body;
+          const ih = inputsHash(versioned);
+          // (the assets that clip params name: each clip's memo key and ctx.asset take them)
+          const clipAssets = clipParamAssets(dir, body.video as Parameters<typeof clipParamAssets>[1]);
           inputHashes.set(id, ih);
-          json(res, { ...body, versions: sceneVersions(dir, ih) });
+          rememberLibrary(id, body.library);
+          json(res, { ...body, versions: sceneVersions(dir, ih), clipAssets });
         } catch (e) {
           res.statusCode = 404;
           res.setHeader('content-type', 'text/plain');

@@ -10,6 +10,7 @@ import { NO_FILM_POST } from '../post';
 import { box, fitView } from 'swfkit/geom';
 import { frameAt } from 'swfkit/play';
 import { SwfLibrary, type Layer, type Place, type SymbolRef } from 'swfkit/library';
+import { movieUrl } from './movie';
 
 /** Keys of a track: [shot frame, value]. Numbers and places blend linearly between keys; a key on the next frame is a jump. */
 export type Keys<T> = [number, T][];
@@ -68,7 +69,7 @@ export function sampleHeld<T>(keys: Keys<T>, f: number): T {
 }
 
 export abstract class SwfShot extends Scene {
-  /** The movie folder of video/assets/swf/. */
+  /** The movie: its asset id and its folder of video/assets/swf/. */
   abstract movie: string;
   /** Shot length in frames. */
   abstract frames: number;
@@ -84,7 +85,7 @@ export abstract class SwfShot extends Scene {
   private over: Layer2D | null = null;
 
   override async init() {
-    this.lib = await SwfLibrary.load(this.ctx.renderer, PW, PH, `${this.ctx.assets}swf/${this.movie}/`, this.names);
+    this.lib = await SwfLibrary.load(this.ctx.renderer, PW, PH, movieUrl(this.ctx, this.movie), this.names);
     this.view = fitView(this.lib.doc.stage, PW, PH);
     this.px = this.view.a * 20;
     if (this.drawOver !== SwfShot.prototype.drawOver) this.over = new Layer2D(PW, PH, 1);

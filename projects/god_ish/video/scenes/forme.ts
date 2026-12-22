@@ -98,7 +98,7 @@ export default class Forme extends Scene {
     const pr = this.ctx.params;
     if (typeof pr.last !== 'number' || typeof pr.first !== 'number') throw new Error('forme: params last and first must be line indexes');
     if (typeof pr.at !== 'number') throw new Error('forme: no resolved at');
-    await loadType(this.ctx.assets);
+    await loadType(this.ctx.asset);
     const L = this.ctx.lyrics;
     const au = this.ctx.audio;
     const last = lineNo(L, pr.last), first = lineNo(L, pr.first);
