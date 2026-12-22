@@ -136,7 +136,7 @@ async function main() {
   const startAt = Math.max(0, parseFloat(new URLSearchParams(location.search).get('t') ?? '') || 0);
   let engine: Engine;
   try {
-    engine = new Engine(canvas, loadProject);
+    engine = new Engine(canvas, loadProject, { readable: false });
   } catch (e) {
     console.error(e);
     return fail('This browser cannot start WebGL2. Try a recent Chrome, Edge, Firefox or Safari.');
@@ -491,10 +491,14 @@ async function main() {
 
   // ---------------------------------------------------------------- draw loop
   const timeNow = $('time-now'), sectionEl = $('section'), monFps = $('mon-fps'), monMs = $('mon-ms'), stat = $('stat');
+  // a new text makes the browser lay out the bar again, also when it is the same
+  const setText = (el: HTMLElement, s: string) => { if (el.textContent !== s) el.textContent = s; };
+  /** When the next clip may warm (page time; 0: all are warm). */
+  let coldAt = 1;
   let lastDrawn = -1, shownPlaying: boolean | null = null, renderMs = 0, frameMs = 16.7, lastFrame = performance.now(), lastStats = 0;
   const tick = (now: number) => {
     if (audio.playing) {
-      t = audio.currentTime;
+      t = audio.frameTime(now);
       // the film ends before the file does (the export cuts the audio there): stop on the last frame as the studio does
       if (!looping && t >= duration) {
         audio.pause();
@@ -510,6 +514,10 @@ async function main() {
       renderMs = renderMs * 0.9 + (performance.now() - t0) * 0.1;
       lastDrawn = t;
       dirty = false;
+      coldAt = now + 300;
+    } else if (coldAt && !audio.playing && now > coldAt && !document.hidden) {
+      // nothing to draw (the visitor has not pressed Play yet, or paused): the next clip gets its first frame ready
+      coldAt = engine.warmNext(t) ? now + 1 : 0;
     }
     frameMs = frameMs * 0.95 + (now - lastFrame) * 0.05;
     lastFrame = now;
@@ -520,9 +528,9 @@ async function main() {
       btnPlay.classList.toggle('daw-on', shownPlaying);
       btnPlay.setAttribute('aria-label', shownPlaying ? 'Pause' : 'Play');
     }
-    timeNow.textContent = fmt(t);
+    setText(timeNow, fmt(t));
     seek.setTime(t);
-    sectionEl.textContent = sections[sectionAt(t)]?.name ?? '\u2014';
+    setText(sectionEl, sections[sectionAt(t)]?.name ?? '\u2014');
     drawSubs(t);
     if (now - lastStats > 500) {
       lastStats = now;

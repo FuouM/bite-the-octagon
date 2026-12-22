@@ -8,7 +8,7 @@
 // The surface pass never sees vector edges as such: the era decides how ink sits on its paper.
 import * as THREE from 'three';
 import type { AssetUrl } from '@pve/engine/assets';
-import { Scene, type Frame, type PostOverrides } from '@pve/engine/scene';
+import { Scene, type Frame, type PostOverrides, type SceneCtx } from '@pve/engine/scene';
 import { FSPass, H, Layer2D, makeCanvas, makeRT, SCALE, W } from '@pve/engine/gl';
 import { marks, pushMarks, type Mark } from '@pve/engine/marks';
 import { F, font } from '@pve/engine/type';
@@ -231,8 +231,10 @@ uniform vec4 uP;       // free parameters of the era
 const vec2 RES = vec2(1920.0, 1080.0);
 // The page texture (a gpu Layer2D, premultiplied) is the canvas colour as it holds it, premultiplied, each sRGB byte
 // decoded to linear, the right way up: logical px over RES is its uv. pageAt divides alpha in sRGB.
+// The texture has one level, so level 0 is what texture() reads. But texture() takes derivatives, and D3D (Windows) then
+// unrolls each loop and runs both sides of each branch around a tap, which makes the compile slow.
 vec4 pageAt(vec2 lp) {
-  vec4 c = texture(src, lp / RES);
+  vec4 c = textureLod(src, lp / RES, 0.0);
   if (c.a <= 0.0) return vec4(0.0);
   if (c.a >= 1.0) return c;
   return vec4(toLinear(toSRGB(c.rgb) / c.a), c.a);
@@ -342,6 +344,35 @@ export const CUT1 = '#0000ff';
 export const CUT2 = '#00ffff';
 
 /**
+ * Renders a picture of another clip that a clip keeps (`draw`) before the first frame of the clip, not at the load: a
+ * full frame of a page is the most expensive draw of the load, and nothing shows it until the song gets there.
+ */
+export function keepOnce(ctx: SceneCtx, draw: () => void) {
+  let done = false;
+  ctx.beforeFrame(() => {
+    if (!done) {
+      done = true;
+      draw();
+    }
+    return null;
+  });
+}
+
+const jpegs = new WeakMap<THREE.WebGLRenderer, { jpeg: Jpeg; mid: THREE.WebGLRenderTarget; ready: Promise<void> }>();
+/**
+ * The JPEG passes and the target before them, one set for all plates: nothing in them lives past the render of a plate.
+ * A set for each plate held about 100 MB of GPU memory at 1920x1080, five times. `ready`: the programs are compiled.
+ */
+function jpegOf(r: THREE.WebGLRenderer) {
+  let j = jpegs.get(r);
+  if (!j) {
+    const jpeg = new Jpeg();
+    jpegs.set(r, (j = { jpeg, mid: makeRT(W, H, { depthBuffer: false }), ready: jpeg.warmAsync(r) }));
+  }
+  return j;
+}
+
+/**
  * A plate of god_ish: `draw` lays out the page in canvas codes (see the top of this file) and returns how to
  * print it. The canvas is drawn again only when the 24 fps type step changes; the surface boils at 12 fps.
  * A plate whose page changes only at known times (onsets, copies) lists them in `changes` and draws the marks
@@ -353,8 +384,6 @@ export abstract class PageScene extends Scene {
    *  canvas's premultiplied colour, the right way up (see pageAt). */
   protected layer = new Layer2D(W, H, SCALE, { gpu: true, premultiplied: true });
   private surfaces = new Map<string, FSPass>();
-  private jpeg: Jpeg | null = null;
-  private mid: THREE.WebGLRenderTarget | null = null;
   private lastKey = Number.NaN;
   private lastOpts: SurfaceOpts | null = null;
   private cachedMarks: Mark[] = [];
@@ -394,18 +423,12 @@ export abstract class PageScene extends Scene {
     const r = this.ctx.renderer;
     const passes = eras.map((e) => this.surfaceOf(e));
     await Promise.all(passes.map((p) => r.compileAsync(p.scene, p.cam)));
-    const tiny = new THREE.WebGLRenderTarget(1, 1);
     this.layer.upload();
     for (const pass of passes) {
       pass.u.src!.value = this.layer.texture;
-      pass.render(r, tiny);
+      pass.warm(r);
     }
-    if (jpeg) {
-      this.mid ??= makeRT();
-      this.jpeg ??= new Jpeg();
-      this.jpeg.render(r, this.mid.texture, tiny, { quality: 50, passes: 2, shift: [3, 5] });
-    }
-    tiny.dispose();
+    if (jpeg) await jpegOf(r).ready;
   }
 
   private surfaceOf(era: EraDef): FSPass {
@@ -486,10 +509,9 @@ export abstract class PageScene extends Scene {
     (u.uImpRect!.value as THREE.Vector4).set(ir[0], H - ir[3], ir[2], H - ir[1]);
     const r = this.ctx.renderer;
     if (o.jpeg) {
-      this.mid ??= makeRT();
-      this.jpeg ??= new Jpeg();
-      pass.render(r, this.mid);
-      this.jpeg.render(r, this.mid.texture, out, o.jpeg);
+      const { mid, jpeg } = jpegOf(r);
+      pass.render(r, mid);
+      jpeg.render(r, mid.texture, out, o.jpeg);
     } else pass.render(r, out);
     return POST;
   }
@@ -497,7 +519,5 @@ export abstract class PageScene extends Scene {
   override dispose() {
     this.layer.dispose();
     for (const p of this.surfaces.values()) p.dispose();
-    this.jpeg?.dispose();
-    this.mid?.dispose();
   }
 }

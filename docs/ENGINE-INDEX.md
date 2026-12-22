@@ -237,7 +237,7 @@ Canvas2D drawing helpers with no story content: paths, edged boxes, a graph grid
 The engine: owns the renderer, loads scenes for the timeline, renders any song time deterministically (with preroll for stateful scenes), composites transitions, HUD, post.
 
 - class `class Engine` engine.ts:92
-  - renderer, ctx, assets, audio, lyrics, hud, post, comp, loaded, mixRT, sumRT, newRT, avgRT, tiles, lastSamples, lastErrors, lastShaded, finalRT, readback, blit, xfade, accum, generation, lastPost, errors, hudOff, overlayLoader, overlayScene, timeline, init(), paceLoads(), ensureClip(), renderClip(), reload(), reloadOverlay(), duration, prepare(), liveReady(), frameFor(), render(), composite(), readPixels(), readPixelsAsync(), RGB_BYTES, readStart(), readFinish(), dispose()
+  - renderer, ctx, assets, audio, lyrics, hud, post, comp, loaded, mixRT, sumRT, newRT, avgRT, tiles, lastSamples, lastErrors, lastShaded, finalRT, readback, blit, xfade, accum, generation, lastPost, errors, hudOff, overlayLoader, overlayScene, timeline, init(), warmNext(), paceLoads(), ensureClip(), renderClip(), reload(), reloadOverlay(), duration, prepare(), liveReady(), frameFor(), render(), composite(), readPixels(), readPixelsAsync(), RGB_BYTES, readStart(), readFinish(), dispose()
 - types: `TimelineEntry` :20, `EngineProject` :46, `InitProgress` :68, `AdaptiveSampling` :76
 
 ## @pve/engine/figure/bake
@@ -811,11 +811,11 @@ Global HUD layer, composited by the post chain over the graded frame: the crop-m
 
 A real JPEG re-save on the GPU, without the entropy coder: 8x8 DCT of the luma, 4:2:0 chroma (16x16 px blocks), quantization with the baseline tables at a quality, inverse DCT. Four separable passes of 8 taps. `passes` re-saves run in one …
 
-- fn `qualityScale(q: number)` jpeg.ts:111 — JPEG quality (1..100) to the scale of the baseline tables.
-- fn `dialUp(t: number, beat: number, notes: readonly number[], hold?: number): JpegOpts | undefined` jpeg.ts:132 — A dial-up schedule: the frame comes in as a JPEG on a slow line, on notes of a song in 4/4 (`beat` s a beat).
-- class `class Jpeg` jpeg.ts:151
-  - render(), warm(), dispose()
-- types: `JpegOpts` :116
+- fn `qualityScale(q: number)` jpeg.ts:112 — JPEG quality (1..100) to the scale of the baseline tables.
+- fn `dialUp(t: number, beat: number, notes: readonly number[], hold?: number): JpegOpts | undefined` jpeg.ts:133 — A dial-up schedule: the frame comes in as a JPEG on a slow line, on notes of a song in 4/4 (`beat` s a beat).
+- class `class Jpeg` jpeg.ts:152
+  - render(), warm(), warmAsync(), dispose()
+- types: `JpegOpts` :117
 
 ## @pve/engine/lines
 

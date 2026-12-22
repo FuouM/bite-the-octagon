@@ -15,6 +15,7 @@ import { SwfGpuRenderer } from 'swfkit/gpu';
 import { loadSwfMovie, videoFrames, type SwfMedia } from 'swfkit/library';
 import { clipPlayback, frameAt, type SwfPlayer } from 'swfkit/play';
 import { fmtTime, ICON, timeSeek } from '../ui/fs-controls';
+import { SoundClock } from '../ui/sound-clock';
 import type { SwfMovieSummary } from './movies';
 
 const W = 1920, H = 1080;
@@ -76,6 +77,8 @@ let loadSeq = 0;
 let playing = false;
 /** Without sound: song time at `clockAt` (performance.now ms). */
 let clockT = 0, clockAt = 0;
+/** The time of the playing sound, smooth between the steps of its `currentTime`. */
+const soundClock = new SoundClock();
 let lastTick = -1;
 /** The tick of the Flash Player frame asked for last. */
 let oracleTick = -1;
@@ -186,17 +189,20 @@ async function openMovie(m: SwfMovieSummary) {
   }
 }
 
-function time(): number {
+/** The time of the movie at page time `now` (ms). */
+function time(now = performance.now()): number {
   if (!open) return 0;
   if (!playing) return clockT;
-  if (open.audio) return open.audio.currentTime;
-  return clockT + (performance.now() - clockAt) / 1000;
+  if (open.audio) return soundClock.read(open.audio.currentTime, now);
+  // the time of an animation frame can be before the start of the clock
+  return clockT + Math.max(0, now - clockAt) / 1000;
 }
 
 function setTime(t: number) {
   t = Math.min(Math.max(0, t), duration());
   clockT = t;
   clockAt = performance.now();
+  soundClock.reset();
   if (open?.audio) open.audio.currentTime = t;
   if (!playing) draw(t, true);
 }
@@ -207,10 +213,12 @@ function setPlaying(on: boolean) {
   // the clock keeps the time it reached
   clockT = time();
   clockAt = performance.now();
+  soundClock.reset();
   playing = on;
   if (open?.audio) {
     if (on) void open.audio.play().catch((e: unknown) => showStatus(`Sound: ${String(e)}`, true));
-    else { open.audio.pause(); clockT = open.audio.currentTime; }
+    // the time stays that of the frame on the screen: `currentTime` can be a step behind it
+    else open.audio.pause();
   }
   btnPlay.innerHTML = on ? ICON.pause : ICON.play;
   frameTimes = [];
@@ -325,7 +333,7 @@ function paintOracle(o: Open, tick: number) {
 function loop(now: number) {
   requestAnimationFrame(loop);
   if (!open) return;
-  const t = time();
+  const t = time(now);
   if (playing) {
     if (!open.audio && t >= duration()) ended();
     else draw(t, false);

@@ -518,7 +518,7 @@ export class NleStudio {
   }
 
   private startTick() {
-    const tick = () => {
+    const tick = (frameT: number) => {
       const tickT = performance.now();
       const pae = this.renderDialog.isWebCodecsRendering() ? null : this.pae.position();
       if (!pae) this.endFollow();
@@ -530,7 +530,7 @@ export class NleStudio {
         this.playing = pae.playing;
         this.t = Math.min(pae.time, this.engine.duration - 0.001);
       } else if (this.playing) {
-        this.t = this.audio.currentTime;
+        this.t = this.audio.frameTime(frameT);
         if (!this.loop.range && this.t >= this.engine.duration) {
           this.audio.pause();
           this.seek(0);
