@@ -1,7 +1,7 @@
 // Type on the stage: set any text with HarfBuzz. A plate draws the set glyphs.
 // Positions are logical px, y down, baseline at y. Each set glyph knows the part (such as a written Japanese glyph of
 // the lyric map) it belongs to, so a plate times every glyph from its own syllables.
-import type { HbFont } from './_hb';
+import type { HbFont } from '@pve/engine/hbtext';
 
 export interface SetGlyph {
   gid: number;
