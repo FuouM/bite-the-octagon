@@ -107,11 +107,34 @@ export function decodePng(file: Uint8Array): Image {
 }
 
 /**
+ * A picture of the difference of two pictures of the same size: picture `b` in dim grey, and each pixel that differs in red
+ * (brighter for a larger difference, at least half bright so a 1-level difference shows).
+ */
+export function diffPicture(a: Image, b: Image): Image {
+  if (a.width !== b.width || a.height !== b.height) throw new Error(`size ${a.width}x${a.height} != ${b.width}x${b.height}`);
+  const out = new Uint8Array(b.data.length);
+  for (let i = 0; i < out.length; i += 4) {
+    const d = Math.max(Math.abs(a.data[i]! - b.data[i]!), Math.abs(a.data[i + 1]! - b.data[i + 1]!), Math.abs(a.data[i + 2]! - b.data[i + 2]!), Math.abs(a.data[i + 3]! - b.data[i + 3]!));
+    if (d) {
+      out[i] = Math.min(255, 128 + 4 * d);
+    } else {
+      const g = (b.data[i]! + b.data[i + 1]! + b.data[i + 2]!) / 12;
+      out[i] = out[i + 1] = out[i + 2] = g;
+    }
+    out[i + 3] = 255;
+  }
+  return { width: b.width, height: b.height, data: out };
+}
+
+/** The difference of two pictures (`diffImages`). */
+export interface ImageDiff { maxDiff: number; pixels: number; meanDiff: number; box: [number, number, number, number] | null; mask: number }
+
+/**
  * Max absolute channel difference, pixel count, mean absolute RGB channel difference, and the box `[x0, y0, x1, y1]` (inclusive) of the pixels that differ.
  * `figures`: the pictures are figure stills (`pve still --figures`, alpha 0 off the figures): the mean is over the pixels inside either figure
  * (alpha > 0 in either picture), and `mask` counts them. Pixels outside both are 0 in every channel and never differ.
  */
-export function diffImages(a: Image, b: Image, figures = false): { maxDiff: number; pixels: number; meanDiff: number; box: [number, number, number, number] | null; mask: number } {
+export function diffImages(a: Image, b: Image, figures = false): ImageDiff {
   if (a.width !== b.width || a.height !== b.height) throw new Error(`size ${a.width}x${a.height} != ${b.width}x${b.height}`);
   const d1 = a.data, d2 = b.data;
   const n = d1.length;

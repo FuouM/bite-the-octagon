@@ -1,7 +1,7 @@
 // pve gate: every check that must pass before a commit, in parallel, with one short report.
 // Steps: one `tsc -p` per project of the root `typecheck` script, `pve check`, `bun test` and `golden`.
 // The first failure stops the other steps (a failed typecheck makes the long steps worthless).
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { killTree, ROOT } from './browser';
 import { checkProject } from './check';
@@ -30,6 +30,8 @@ export interface GateResult {
 }
 
 export const OUTPUT_LINES = 30;
+/** The folder of the full output of each step of the last gate (out/gate/<step>.log): the report shows only some lines. */
+export const GATE_LOGS = path.join(ROOT, 'out/gate');
 
 const cut = (text: string, show: 'head' | 'tail') => {
   const lines = text.replace(/\r/g, '').trimEnd().split('\n');
@@ -38,8 +40,15 @@ const cut = (text: string, show: 'head' | 'tail') => {
   return show === 'head' ? `${lines.slice(0, OUTPUT_LINES).join('\n')}\n... ${more} more lines` : `... ${more} earlier lines\n${lines.slice(-OUTPUT_LINES).join('\n')}`;
 };
 
-/** Runs the steps at the same time. With `failFast` the first failure stops the steps that still run. */
-export async function runSteps(steps: GateStep[], o: { failFast: boolean }): Promise<GateResult[]> {
+/**
+ * Runs the steps at the same time. With `failFast` the first failure stops the steps that still run. With `logs` (a folder) the
+ * whole output of each step goes to <logs>/<step>.log, and the shown lines of a failed step name that file.
+ */
+export async function runSteps(steps: GateStep[], o: { failFast: boolean; logs?: string }): Promise<GateResult[]> {
+  if (o.logs) {
+    rmSync(o.logs, { recursive: true, force: true });
+    mkdirSync(o.logs, { recursive: true });
+  }
   const results: GateResult[] = steps.map((s) => ({ name: s.name, status: 'cancelled', ms: 0 }));
   const procs = new Set<Bun.Subprocess>();
   let stopped = false;
@@ -49,22 +58,26 @@ export async function runSteps(steps: GateStep[], o: { failFast: boolean }): Pro
   };
   await Promise.all(steps.map(async (s, i) => {
     const t0 = performance.now();
-    const done = (status: GateStatus, output?: string) => {
-      results[i] = { name: s.name, status, ms: Math.round(performance.now() - t0), ...(output ? { output: cut(output, s.show ?? 'tail') } : {}) };
+    // the whole output goes to the log file; the report shows a part of it for a failed step only
+    const done = (status: GateStatus, output: string) => {
+      const file = o.logs ? path.join(o.logs, `${s.name.replace(/[^A-Za-z0-9_.-]+/g, '_')}.log`) : undefined;
+      if (file) writeFileSync(file, output);
+      const shown = status === 'FAIL' && output ? `${cut(output, s.show ?? 'tail')}${file ? `\nfull output: ${path.relative(process.cwd(), file).replaceAll('\\', '/')}` : ''}` : undefined;
+      results[i] = { name: s.name, status, ms: Math.round(performance.now() - t0), ...(shown ? { output: shown } : {}) };
       if (status === 'FAIL' && o.failFast) stop();
     };
     if (stopped) return;
     try {
       if (s.fn) {
         const r = await s.fn();
-        done(r.ok ? 'ok' : 'FAIL', r.ok ? undefined : r.output);
+        done(r.ok ? 'ok' : 'FAIL', r.output);
       } else {
         const proc = Bun.spawn(s.cmd!, { cwd: ROOT, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
         procs.add(proc);
         const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
         procs.delete(proc);
         if (stopped && code !== 0) results[i] = { name: s.name, status: 'cancelled', ms: Math.round(performance.now() - t0) };
-        else done(code === 0 ? 'ok' : 'FAIL', code === 0 ? undefined : (out + err));
+        else done(code === 0 ? 'ok' : 'FAIL', out + err);
       }
     } catch (e) {
       done('FAIL', e instanceof Error ? e.message : String(e));
@@ -102,8 +115,10 @@ export interface GateOptions {
   failFast: boolean;
   /** Step names to leave out: `typecheck` (all `typecheck:*`), `check`, `test`, `golden`. */
   skip: string[];
-  /** Optional step names to run exclusively: `typecheck`, `check`, `test`, `golden`. */
+  /** Optional step names to run exclusively: `typecheck`, `check`, `test`, `golden`, `determinism`. */
   only?: string[];
+  /** Add the step `determinism`: pve determinism --changed on the project (the clips that the work tree changes). */
+  determinism?: boolean;
 }
 
 export interface GateReport {
@@ -114,21 +129,25 @@ export interface GateReport {
   ms: number;
 }
 
-export function gateSteps(ref: ProjectRef, o: GateOptions, porcelain: string): { steps: GateStep[]; golden: string } {
+/**
+ * The steps of the gate. `ref` null: work outside a project (the engine, the app, the CLI, docs): no `check` and no `determinism`.
+ */
+export function gateSteps(ref: ProjectRef | null, o: GateOptions, porcelain: string): { steps: GateStep[]; golden: string } {
   const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
   const tsc = path.join(ROOT, 'node_modules/.bin', process.platform === 'win32' ? 'tsc.exe' : 'tsc');
   const steps: GateStep[] = [
     ...typecheckProjects(pkg.scripts.typecheck ?? '').map((p): GateStep => ({ name: `typecheck:${p}`, cmd: [tsc, '-p', p], show: 'head' })),
-    {
+    ...(ref ? [{
       name: 'check',
-      show: 'head',
+      show: 'head' as const,
       async fn() {
         const r = await checkProject(ref);
         const errors = r.problems.filter((p) => p.severity === 'error');
         return { ok: errors.length === 0, output: `${r.problems.map(fmtProblem).join('\n')}\n${ref.id}: ${fmtCounts(r.problems)}` };
       },
-    },
+    }] : []),
     { name: 'test', cmd: ['bun', 'test'] },
+    ...(ref && o.determinism ? [{ name: 'determinism', cmd: ['bun', 'packages/cli/src/main.ts', 'determinism', '-p', ref.id, '--changed'], show: 'head' as const }] : []),
   ];
   const needed = goldenNeeded(porcelain);
   const golden = o.golden === 'always' ? 'always' : o.golden === 'never' ? 'off (--golden never)' : needed ? 'on: the work tree changes the engine or pdoom_original' : 'off: no change in ' + GOLDEN_PATHS.join(', ');
@@ -140,17 +159,17 @@ export function gateSteps(ref: ProjectRef, o: GateOptions, porcelain: string): {
   return { steps: active, golden };
 }
 
-export async function runGate(ref: ProjectRef, o: GateOptions, porcelain: string): Promise<GateReport> {
+export async function runGate(ref: ProjectRef | null, o: GateOptions, porcelain: string): Promise<GateReport> {
   const t0 = performance.now();
   const { steps, golden } = gateSteps(ref, o, porcelain);
-  const results = await runSteps(steps, { failFast: o.failFast });
+  const results = await runSteps(steps, { failFast: o.failFast, logs: GATE_LOGS });
   return { ok: results.every((r) => r.status === 'ok'), golden, steps: results, ms: Math.round(performance.now() - t0) };
 }
 
-export function formatGate(ref: ProjectRef, r: GateReport): string {
+export function formatGate(ref: ProjectRef | null, r: GateReport): string {
   const w = Math.max(...r.steps.map((s) => s.name.length));
   const lines = r.steps.map((s) => `${s.status.padEnd(9)} ${s.name.padEnd(w)}  ${(s.ms / 1000).toFixed(1)} s`);
   for (const s of r.steps) if (s.output) lines.push('', `--- ${s.name}`, s.output);
-  lines.push('', `${r.ok ? 'ok' : 'FAIL'}  gate ${ref.id}: ${r.steps.filter((s) => s.status === 'ok').length}/${r.steps.length} steps ok, golden ${r.golden} (${(r.ms / 1000).toFixed(1)} s)`);
+  lines.push('', `${r.ok ? 'ok' : 'FAIL'}  gate ${ref?.id ?? '(no project)'}: ${r.steps.filter((s) => s.status === 'ok').length}/${r.steps.length} steps ok, golden ${r.golden} (${(r.ms / 1000).toFixed(1)} s); full output of each step in ${path.relative(process.cwd(), GATE_LOGS).replaceAll('\\', '/')}/`);
   return lines.join('\n');
 }

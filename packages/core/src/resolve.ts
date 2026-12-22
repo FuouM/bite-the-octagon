@@ -4,13 +4,14 @@
 //   Expression  ::= Clause ('||' Clause)*            B when A does not resolve
 //   Clause      ::= Target ('@' Snap)? Offset*
 //   Target      ::= Number | '@' Marker | 'clip:' Id '.' ('start'|'end')
-//                 | 'bar:' N | 'beat:' N | 'end'
+//                 | 'bar:' N | 'beat:' N | 'frame:' N | 'f' N | 'end'
 //                 | 'section:' Name Edge? | 'lyric:' Text ('#' n)? (':tol=' s)? Edge?
 //                 | 'word:' Text ('#' n)? Edge? | 'syl:' Text ('#' n)? Edge?
 //   Edge        ::= '.end'                            end time instead of start time
 //   Snap        ::= 'beat<=' | 'beat~' | 'downbeat<=' | 'downbeat~'
 //   Offset      ::= ('+'|'-') Number ('f'|'b'|'bar'|'s')?
-// beat:N is 0-based (beat:0 = first beat). bar:N is 1-based (bar:1 = first downbeat).
+// beat:N is 0-based (beat:0 = first beat). bar:N is 1-based (bar:1 = first downbeat). frame:N and fN are
+// 0-based frames at the fps of the video (f433 = 433 / fps), as `pve at` and the studio show them.
 // #n is 0-based. Without #n, a lyric, word or syl query must match exactly once.
 // Every number and every result must be finite.
 //
@@ -66,6 +67,7 @@ export type TargetNode =
   | { kind: 'section'; name: string; edge: Edge }
   | { kind: 'bar'; n: number }
   | { kind: 'beat'; n: number }
+  | { kind: 'frame'; n: number }
   | { kind: 'end' }
   | { kind: 'number'; value: number };
 
@@ -286,6 +288,12 @@ function parseTarget(s: string): TargetNode {
   if (s.startsWith('beat:')) {
     return { kind: 'beat', n: parseGridNumber('beat:', s) };
   }
+  if (s.startsWith('frame:')) {
+    return { kind: 'frame', n: parseGridNumber('frame:', s) };
+  }
+  if (/^f\d+$/.test(s)) {
+    return { kind: 'frame', n: Number(s.slice(1)) };
+  }
 
   if (s === 'end') {
     return { kind: 'end' };
@@ -426,6 +434,9 @@ function resolveTarget(target: TargetNode, context: ResolveContext): number {
 
     case 'beat':
       return timing.timeOfBeat(target.n);
+
+    case 'frame':
+      return target.n / context.fps;
 
     case 'section': {
       const sec = timing.findSection(target.name);

@@ -372,12 +372,28 @@ export class Engine {
   get duration() { return this.audio.duration; }
 
   /**
-   * Makes the asynchronous inputs of the frame at `t` ready (the steps of SceneCtx.beforeFrame, such as footage decodes):
-   * null when they are, else a promise that resolves when they are. Pass the arguments of the render that follows. Every
-   * caller of `render` awaits it first: a step that is not ready makes its scene fail in render. The span of the frame
-   * holds its sub-frames (half the shutter on each side of t when `samples` is not 1).
+   * Makes the asynchronous inputs of the frame at `t` ready: the steps of SceneCtx.beforeFrame (footage decodes) and
+   * Scene.prepare of the scenes on screen (the video of Flash movies, one frame `dt` each side). Null when there is
+   * nothing to wait for, else a promise that resolves when they are ready. Pass the arguments of the render that follows.
+   * Stills, exports and benchmarks await it before `render`. A live loop asks `liveReady`, which waits for the steps only.
    */
   prepare(t: number, dt = 1 / 60, samples: number | AdaptiveSampling = 1, shutter = 0.5): Promise<void> | null {
+    const waits: Promise<void>[] = [];
+    const steps = this.frameSteps(t, dt, samples, shutter);
+    if (steps) waits.push(steps);
+    for (const { entry: e, scene } of this.loaded.values()) {
+      if (!scene?.prepare || t + dt < e.start || t - dt >= e.end) continue;
+      waits.push(scene.prepare(Math.max(0, t - dt - e.start), Math.min(e.end - e.start, t + dt - e.start)));
+    }
+    return waits.length ? Promise.all(waits).then(() => {}) : null;
+  }
+
+  /**
+   * Runs the steps of SceneCtx.beforeFrame for the frame at `t`: null when all are ready. A step that is not ready makes
+   * its scene fail in render. The span of the frame holds its sub-frames (half the shutter on each side of t when
+   * `samples` is not 1).
+   */
+  private frameSteps(t: number, dt: number, samples: number | AdaptiveSampling, shutter: number): Promise<void> | null {
     const half = samples === 1 ? 0 : (dt * shutter) / 2;
     const from = Math.max(0, t - half), to = t + half;
     const waits: Promise<void>[] = [];
@@ -397,14 +413,14 @@ export class Engine {
   private liveFailedT = NaN;
 
   /**
-   * Engine.prepare for a live loop (playback in the studio and the player), which cannot await: true when the frame at `t`
+   * The frame steps for a live loop (playback in the studio and the player), which cannot await: true when the frame at `t`
    * can render now. Else it starts the frame steps and returns false: ask again on the next tick (`generation` changes when
    * they end). A step that fails goes into `errors` once, and the frame at that `t` then renders: its scene shows the error.
    */
   liveReady(t: number, dt = 1 / 60, samples: number | AdaptiveSampling = 1, shutter = 0.5): boolean {
     if (this.liveWait) return false;
     if (this.liveFailedT === t) return true;
-    const ready = this.prepare(t, dt, samples, shutter);
+    const ready = this.frameSteps(t, dt, samples, shutter);
     if (!ready) return true;
     this.liveWait = ready
       .then(() => { this.liveFailedT = NaN; }, (err: unknown) => {

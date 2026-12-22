@@ -36,8 +36,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:65
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:71 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:68
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:76 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -527,21 +527,21 @@ Motion capture tracks (`pve track`): a scene plays a baked track of a performer'
 - const `TRACK_KIND = 'pve-track'` figure/mocap.ts:20
 - const `MOCAP_FACE = ['eyeOpenL', 'eyeOpenR', 'browLift', 'browTilt', 'open', 'wide', 'round', 's…` figure/mocap.ts:24 — The face fields of the `face` channel, in its order.
 - fn `validateTrack(doc: unknown): { header?: TrackHeader; problems: string[] }` figure/mocap.ts:72 — Checks the shape of a parsed track header.
-- fn `encodePose(p: unknown, fields: readonly MocapField[]): number[]` figure/mocap.ts:176 — The row of a pose: one number per field (a choice as the index of its name).
-- fn `unwrapRows(rows: number[][], fields: readonly MocapField[]): number[][]` figure/mocap.ts:185 — Rows of poses with the angle fields unwrapped over time (`MocapField.wrap`).
-- const `GAP_FADE: GapFade` figure/mocap.ts:199
-- fn `fadeGaps(rows: number[][], fields: readonly MocapField[], base: readonly number[], time: ArrayLike<number>, lost: ArrayLike<number>, o: GapFade = GAP…` figure/mocap.ts:207 — Rows of poses (after `unwrapRows`) with the frames where the person is lost (`lost[i]` 1) faded toward the ro…
-- class `class Mocap` figure/mocap.ts:255 — A baked track: samples of its channels at song time.
+- fn `encodePose(p: unknown, fields: readonly MocapField[]): number[]` figure/mocap.ts:179 — The row of a pose: one number per field (a choice as the index of its name).
+- fn `unwrapRows(rows: number[][], fields: readonly MocapField[]): number[][]` figure/mocap.ts:188 — Rows of poses with the angle fields unwrapped over time (`MocapField.wrap`).
+- const `GAP_FADE: GapFade` figure/mocap.ts:202
+- fn `fadeGaps(rows: number[][], fields: readonly MocapField[], base: readonly number[], time: ArrayLike<number>, lost: ArrayLike<number>, o: GapFade = GAP…` figure/mocap.ts:210 — Rows of poses (after `unwrapRows`) with the frames where the person is lost (`lost[i]` 1) faded toward the ro…
+- class `class Mocap` figure/mocap.ts:258 — A baked track: samples of its channels at song time.
   - n, footageTime(), frameAt(), span(), pose(), root(), face(), contact(), points()
-- fn `loadMocap(ctx: Pick<SceneCtx, 'asset' | 'assetInfo' | 'memo'>, id: string, rigs: readonly string[]): Promise<Mocap>` figure/mocap.ts:351 — Loads the track whose header is asset `id` (write the id as a string literal in the scene), with the poses of…
-- fn `blendMouth(lip: MouthShape, face: MocapFace, w: number): MouthShape` figure/mocap.ts:389 — The mouth of a frame: the lip-sync mouth `lip` (from `lipSync`: the syllables of the lyrics) mixed with the t…
-- fn `retarget2d<P extends FigurePose>(body: Body<P>, rec: MocapRecord, height: number): FigurePose` figure/mocap.ts:467 — The body fields of a pose from a record, for a figure `body` that stands `height` units tall: the turn, the b…
-- const `PLANT: PlantOptions` figure/mocap.ts:538
-- fn `plantTrack<P extends FigurePose>(body: Body<P>, poses: P[], c: TrackContacts, height: number, o: PlantOptions = PLANT): P[]` figure/mocap.ts:551 — The poses of a clip with each planted foot held on one place of the floor (`Body.plant`), as a foot on the gr…
-- const `MOCAP_BODY_FIELDS: readonly MocapField[]` figure/mocap.ts:650 — The angle fields of `retarget2d` with their wrap, and its other fields: the body part of a rig's field list.
-- const `MOCAP_PART_FIELDS: readonly MocapField[]` figure/mocap.ts:665 — The face and hand fields of `mocapParts`, for a figure with the face of `figure/face` and the hands of `figur…
-- fn `mocapParts(rec: MocapRecord): { eyeOpenR: number; eyeOpenL: number; browLift: number; browTilt: number; mouthShape: MouthShape; handR: 'open' | 'fist…` figure/mocap.ts:680 — The face (`figure/face`: eyes, brows, a continuous mouth) and the hands (`figure/hand`: open or fist) of a re…
-- types: `MocapFaceField` :25, `MocapFace` :26, `TrackChannel` :29, `TrackHeader` :46, `MocapField` :144, `TrackContacts` :148, `MocapRig` :152, `GapFade` :198, `MocapData` :237, `MocapSample` :249, `FramePair` :252, `Bone2D` :400, `MocapBone` :403, `MocapRecord` :409, `PlantOptions` :537
+- fn `loadMocap(ctx: Pick<SceneCtx, 'asset' | 'assetInfo' | 'memo'>, id: string, rigs: readonly string[]): Promise<Mocap>` figure/mocap.ts:354 — Loads the track whose header is asset `id` (write the id as a string literal in the scene), with the poses of…
+- fn `blendMouth(lip: MouthShape, face: MocapFace, w: number): MouthShape` figure/mocap.ts:392 — The mouth of a frame: the lip-sync mouth `lip` (from `lipSync`: the syllables of the lyrics) mixed with the t…
+- fn `retarget2d<P extends FigurePose>(body: Body<P>, rec: MocapRecord, height: number): FigurePose` figure/mocap.ts:470 — The body fields of a pose from a record, for a figure `body` that stands `height` units tall: the turn, the b…
+- const `PLANT: PlantOptions` figure/mocap.ts:541
+- fn `plantTrack<P extends FigurePose>(body: Body<P>, poses: P[], c: TrackContacts, height: number, o: PlantOptions = PLANT): P[]` figure/mocap.ts:554 — The poses of a clip with each planted foot held on one place of the floor (`Body.plant`), as a foot on the gr…
+- const `MOCAP_BODY_FIELDS: readonly MocapField[]` figure/mocap.ts:653 — The angle fields of `retarget2d` with their wrap, and its other fields: the body part of a rig's field list.
+- const `MOCAP_PART_FIELDS: readonly MocapField[]` figure/mocap.ts:668 — The face and hand fields of `mocapParts`, for a figure with the face of `figure/face` and the hands of `figur…
+- fn `mocapParts(rec: MocapRecord): { eyeOpenR: number; eyeOpenL: number; browLift: number; browTilt: number; mouthShape: MouthShape; handR: 'open' | 'fist…` figure/mocap.ts:683 — The face (`figure/face`: eyes, brows, a continuous mouth) and the hands (`figure/hand`: open or fist) of a re…
+- types: `MocapFaceField` :25, `MocapFace` :26, `TrackChannel` :29, `TrackHeader` :46, `MocapField` :144, `TrackContacts` :148, `MocapRig` :152, `GapFade` :201, `MocapData` :240, `MocapSample` :252, `FramePair` :255, `Bone2D` :403, `MocapBone` :406, `MocapRecord` :412, `PlantOptions` :540
 
 ## @pve/engine/figure/paint2d
 
@@ -911,9 +911,9 @@ Global post-processing: bloom + halation, chromatic aberration, tone shoulder, f
 
 - const `SHOULDER_GLSL = '…'` post.ts:7 — The tone shoulder (linear HDR -> 0..1 linear), shared with the engine's sampling error estimate.
   - GLSL: `vec3 shoulder(vec3 x)` :8
-- const `DEFAULT_POST: PostParams` post.ts:40
-- const `NO_FILM_POST: Partial<PostParams>` post.ts:61 — Post overrides with no film effects: every post effect that would soften or tint the pixels is off.
-- class `class Post` post.ts:65
+- const `DEFAULT_POST: PostParams` post.ts:42
+- const `NO_FILM_POST: Partial<PostParams>` post.ts:64 — Post overrides with no film effects: every post effect that would soften or tint the pixels is off.
+- class `class Post` post.ts:68
   - prefilter, down, up, final, mips, ups, render(), dispose()
 - types: `PostParams` :16
 
@@ -993,20 +993,20 @@ Pipelined readback of the engine's finished frame as packed RGB (rgb24) through 
 
 rig: the board and the checks of a 2D figure rig for `pve rig`. A project module describes its figure in a `RigFigure` (named poses, number settings, a draw function and a probe that names the joints) and exports `rigBoard(make)` as its de…
 
-- const `RIG_LIMITS: RigLimits` rig.ts:164
-- const `RIG_GLOBAL = '__pveRig'` rig.ts:175 — The global the board writes its API to (packages/cli/src/main.ts, `rig`).
-- const `RIG_CAPTURE = '__pveRigCapture'` rig.ts:177 — The global where `rigCapture` collects the figures that the scenes draw, while the CLI records.
-- fn `rigCapture(c: CanvasRenderingContext2D, t: number, x: number, y: number, scale: number, pose: unknown, at?: (u: number) => unknown, ground?: number)` rig.ts:192 — Report a figure that a scene draws on `c` with its feet at (x, y), `scale` px per unit, at song time t (call …
-- fn `debugColor(tag: RigTag, mode: RigDebug): [number, number, number]` rig.ts:221 — The debug colour (sheet bytes 0..1) of a piece by its tag in a mode.
-- fn `rigDebug(): RigDebug | null` rig.ts:231 — The debug mode of the board draw now (none outside it): a GPU painter tints its pieces with `debugColor`.
-- fn `rigDebugDraw(c: CanvasRenderingContext2D, mode: RigDebug, fn: () => void): Map<string, string>` rig.ts:269 — Draw `fn` (a figure) on `c` with the debug colours of `mode`: each pixel that a `rigPart` draws takes the col…
-- fn `rigPart(c: CanvasRenderingContext2D, name: string, fn: () => void, tag?: Omit<RigTag, 'part'>)` rig.ts:290 — Draw a named part of a figure.
-- fn `rigStepStart(): number` rig.ts:312 — The start of a step that `pve rig cost` times (a solve of a part, a build on the GPU): the time now while it …
-- fn `rigStepEnd(name: string, t0: number)` rig.ts:317 — Add the time since `t0` (`rigStepStart`) to step `name` of `pve rig cost`.
-- fn `poseIssues(pr: RigProbe, t: number, lim: RigLimits = RIG_LIMITS): RigIssue[]` rig.ts:327 — The faults of one pose.
-- fn `motionIssues(seq: { t: number; pr: RigProbe; place?: (j: RigV3) => RigV3; ground?: number; cut?: boolean }[], lim: RigLimits = RIG_LIMITS): { issues:…` rig.ts:395 — The faults of a sequence of poses of one figure (sorted by t).
-- fn `rigBoard<P>(make: (ctx: SceneCtx) => RigFigure<P> | Promise<RigFigure<P>>): SceneClass` rig.ts:555 — The board scene of a figure.
-- types: `RigV3` :27, `RigProbe` :31, `RigParam` :59, `RigValue` :62, `RigFigure` :64, `RigRenderer` :90, `RigRegress` :98, `RigDebug` :109, `RigTag` :113, `RigIssueKind` :119, `RigIssue` :122, `RigTile` :127, `RigSpec` :135, `RigLimits` :138, `RigSwitch` :168, `RigCaptured` :182, `RigApi` :517
+- const `RIG_LIMITS: RigLimits` rig.ts:177
+- const `RIG_GLOBAL = '__pveRig'` rig.ts:188 — The global the board writes its API to (packages/cli/src/main.ts, `rig`).
+- const `RIG_CAPTURE = '__pveRigCapture'` rig.ts:190 — The global where `rigCapture` collects the figures that the scenes draw, while the CLI records.
+- fn `rigCapture(c: CanvasRenderingContext2D, t: number, x: number, y: number, scale: number, pose: unknown, at?: (u: number) => unknown, ground?: number)` rig.ts:205 — Report a figure that a scene draws on `c` with its feet at (x, y), `scale` px per unit, at song time t (call …
+- fn `debugColor(tag: RigTag, mode: RigDebug): [number, number, number]` rig.ts:234 — The debug colour (sheet bytes 0..1) of a piece by its tag in a mode.
+- fn `rigDebug(): RigDebug | null` rig.ts:244 — The debug mode of the board draw now (none outside it): a GPU painter tints its pieces with `debugColor`.
+- fn `rigDebugDraw(c: CanvasRenderingContext2D, mode: RigDebug, fn: () => void): Map<string, string>` rig.ts:282 — Draw `fn` (a figure) on `c` with the debug colours of `mode`: each pixel that a `rigPart` draws takes the col…
+- fn `rigPart(c: CanvasRenderingContext2D, name: string, fn: () => void, tag?: Omit<RigTag, 'part'>)` rig.ts:303 — Draw a named part of a figure.
+- fn `rigStepStart(): number` rig.ts:325 — The start of a step that `pve rig cost` times (a solve of a part, a build on the GPU): the time now while it …
+- fn `rigStepEnd(name: string, t0: number)` rig.ts:330 — Add the time since `t0` (`rigStepStart`) to step `name` of `pve rig cost`.
+- fn `poseIssues(pr: RigProbe, t: number, lim: RigLimits = RIG_LIMITS): RigIssue[]` rig.ts:340 — The faults of one pose.
+- fn `motionIssues(seq: { t: number; pr: RigProbe; place?: (j: RigV3) => RigV3; ground?: number; cut?: boolean }[], lim: RigLimits = RIG_LIMITS): { issues:…` rig.ts:419 — The faults of a sequence of poses of one figure (sorted by t).
+- fn `rigBoard<P>(make: (ctx: SceneCtx) => RigFigure<P> | Promise<RigFigure<P>>): SceneClass` rig.ts:579 — The board scene of a figure.
+- types: `RigV3` :27, `RigProbe` :31, `RigParam` :64, `RigValue` :67, `RigFigure` :69, `RigRenderer` :101, `RigRegress` :109, `RigDebug` :120, `RigTag` :124, `RigIssueKind` :130, `RigIssue` :133, `RigTile` :138, `RigSpec` :146, `RigLimits` :149, `RigSwitch` :181, `RigCaptured` :195, `RigApi` :541
 
 ## @pve/engine/scale
 
@@ -1020,10 +1020,10 @@ Scene API. A scene owns a time window of the song and renders HDR linear colour 
 
 - fn `perRenderer<T>(make: (ctx: SceneCtx) => Promise<T>): (ctx: SceneCtx) => Promise<T>` scene.ts:67 — A page singleton: the returned getter makes its value once per renderer with `make` and gives every clip of t…
 - class `class Scene` scene.ts:119
-  - stateful, prerollMax, handlesTransition, tileMasked, init(), reset(), render(), dispose()
-- class `class Overlay` scene.ts:162 — The project overlay (video.json `overlay`): 2D drawing over every clip, in the HUD layer that the post chain …
+  - stateful, prerollMax, handlesTransition, tileMasked, init(), reset(), prepare(), render(), dispose()
+- class `class Overlay` scene.ts:169 — The project overlay (video.json `overlay`): 2D drawing over every clip, in the HUD layer that the post chain …
   - init(), draw()
-- types: `SceneCtx` :11, `FrameHook` :80, `Frame` :82, `PostOverrides` :117, `SceneClass` :149, `OverlayState` :151, `OverlayClass` :172
+- types: `SceneCtx` :11, `FrameHook` :80, `Frame` :82, `PostOverrides` :117, `SceneClass` :156, `OverlayState` :158, `OverlayClass` :179
 
 ## @pve/engine/skew
 
@@ -1053,6 +1053,38 @@ Single-stroke (engraving/plotter) fonts: EMS/Hershey SVG fonts rendered as polyl
 - fn `polylineArcLength(p: [number, number][]): number` stroke.ts:404 — Total arc length of a polyline.
 - fn `smoothBuffer(arr: Float32Array, passes = 3): void` stroke.ts:414 — In-place 3-point smoothing filter across a buffer (passes iterations): arr[i] = (arr[i - 1] + 2 * arr[i] + ar…
 - types: `StrokeFontName` :17, `StrokeText` :226
+
+## @pve/engine/swf/movie
+
+The movie folder of a Flash scene. `pve swf init` and `pve swf import` register video/assets/swf/<movie>/ as a set of the project library with the id <movie>, so a clip param `movie` (or the `movie` of a shot) names an asset: the memo of t…
+
+- fn `movieUrl(ctx: SceneCtx, movie: string): string` swf/movie.ts:9 — The URL of the folder of movie `movie`, with a trailing slash.
+
+## @pve/engine/swf/scene
+
+A scene that plays a converted Flash movie (video/assets/swf/<movie>/ from `pve swf import`). The clip start shows root frame `from`, and the root moves one frame per movie frame of clip time until `to`. The clip that `pve swf init` writes…
+
+- fn `cssRgba(css: string): Rgba` swf/scene.ts:21 — A CSS colour as sRGB bytes.
+- class `class SwfScene extends Scene` swf/scene.ts:26
+  - init(), prepare(), render(), dispose()
+
+## @pve/engine/swf/shot
+
+The base of an ejected shot (`pve swf eject`): a scene that rebuilds a part of a Flash movie from the symbol library with keyframe tracks, one layer per object. It is plain scene code: edit the keys, add or drop layers, or override `layers…
+
+- fn `sampleNumber(keys: Keys<number>, f: number): number` swf/shot.ts:48 — A number track at frame `f`.
+- fn `samplePlace(keys: Keys<Place>, f: number): Place` swf/shot.ts:57 — A place track at frame `f` (each field blends; a missing field is its default).
+- fn `sampleHeld<T>(keys: Keys<T>, f: number): T` swf/shot.ts:67 — A held track at frame `f`: the value of the key at or before it.
+- class `class SwfShot extends Scene` swf/shot.ts:71
+  - movie, frames, layers, names, stage, init(), frameOf(), layersAt(), drawOver(), prepare(), render(), dispose()
+- types: `Keys` :16, `ShotLayer` :18
+
+## @pve/engine/swf/symbols
+
+The board of `pve swf symbols`: a page of a movie's symbols, one tile each, fitted to the tile and labelled with the id, the kind and the name (AS3 class or the project's names file). An agent reads it to name the symbols. Params: `movie` …
+
+- class `class SwfSymbols extends Scene` swf/symbols.ts:13
+  - init(), render(), dispose()
 
 ## @pve/engine/textlayer
 

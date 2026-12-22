@@ -186,7 +186,7 @@ export async function runLive(o: LiveOptions): Promise<LiveRun[]> {
     ...launch,
     headless: o.headless,
     // the GPU 2D canvas of a normal Chrome (no --disable-accelerated-2d-canvas), sound without a click
-    args: [`--use-angle=${o.angle}`, '--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--window-size=1920,1080', '--mute-audio'],
+    args: [`--use-angle=${o.angle}`, '--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--window-size=1920,1080', '--mute-audio', ...(process.env.PVE_CHROME_FLAGS ?? '').split(/\s+/).filter(Boolean)],
   });
   const runs: LiveRun[] = [];
   try {

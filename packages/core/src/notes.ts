@@ -8,6 +8,8 @@ export interface Note {
   t: number;
   /** Point on the frame in logical px (1920x1080), or absent for a note on the whole frame. */
   at?: [number, number];
+  /** The area of the note on the frame [x, y, w, h] in logical px (a box drawn in the studio), or absent. */
+  rect?: [number, number, number, number];
   /** The clip on screen when the note was made. */
   clip: string;
   text: string;
@@ -24,7 +26,7 @@ export interface NotesJson {
 
 export type NotesResult = { ok: true; notes: NotesJson } | { ok: false; errors: { path: string; message: string }[] };
 
-const NOTE_KEYS = ['id', 't', 'at', 'clip', 'text', 'created', 'resolved'];
+const NOTE_KEYS = ['id', 't', 'at', 'rect', 'clip', 'text', 'created', 'resolved'];
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -48,6 +50,7 @@ export function validateNotes(json: unknown): NotesResult {
     else ids.add(n.id);
     if (typeof n.t !== 'number' || !Number.isFinite(n.t) || n.t < 0) fail(`${p}.t`, 'must be a time in seconds, at least 0');
     if (n.at !== undefined && !(Array.isArray(n.at) && n.at.length === 2 && n.at.every((x) => typeof x === 'number' && Number.isFinite(x)))) fail(`${p}.at`, 'must be [x, y] in px');
+    if (n.rect !== undefined && !(Array.isArray(n.rect) && n.rect.length === 4 && n.rect.every((x) => typeof x === 'number' && Number.isFinite(x)) && n.rect[2] > 0 && n.rect[3] > 0)) fail(`${p}.rect`, 'must be [x, y, w, h] in px with w and h over 0');
     if (typeof n.clip !== 'string') fail(`${p}.clip`, 'must be a string');
     if (typeof n.text !== 'string' || !n.text.trim()) fail(`${p}.text`, 'must be a non-empty string');
     if (typeof n.created !== 'string' || Number.isNaN(Date.parse(n.created))) fail(`${p}.created`, 'must be an ISO time');

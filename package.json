@@ -8,7 +8,7 @@
     "pve": "bun packages/cli/src/main.ts",
     "golden": "bun packages/cli/src/main.ts golden",
     "determinism": "bun packages/cli/src/main.ts determinism",
-    "bench": "bun packages/cli/src/main.ts bench -p pdoom_original",
+    "bench": "bun packages/cli/src/main.ts bench -p pdoom_original --record",
     "verify-export": "bun packages/cli/src/main.ts verify-export",
     "test": "bun test",
     "site:data": "bun app/scripts/site-data.ts",
