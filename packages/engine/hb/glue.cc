@@ -1,4 +1,4 @@
-/* C glue between HarfBuzz (harfbuzz-world.cc) and scenes/_hb.ts.
+/* C glue between HarfBuzz (harfbuzz-world.cc) and packages/engine/src/hbtext.ts.
  *
  * Every export works on wasm memory: JS writes inputs with hbg_malloc and
  * reads results from the pointers that the functions return. Results live

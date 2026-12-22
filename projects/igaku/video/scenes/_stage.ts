@@ -8,7 +8,7 @@ import { perRenderer } from '@pve/engine/scene';
 import { FSPass } from '@pve/engine/gl';
 import { LineBatch } from '@pve/engine/lines';
 import { LIN } from '@pve/engine/palette';
-import { GlyphAtlas, GlyphBatch, loadHb, type Hb, type HbFont } from './_hb';
+import { GlyphAtlas, GlyphBatch, loadHb, type Hb, type HbFont } from '@pve/engine/hbtext';
 
 export type RGB = [number, number, number];
 const RULE: RGB = LIN.graphite as RGB;
@@ -109,7 +109,7 @@ export const FONT_IDS = { sans: 'noto-sans-jp-wght', serif: 'noto-serif-jp-wght'
 
 /** The stage of this page (one per renderer, shared by all clips). */
 export const stage = perRenderer(async (ctx): Promise<Stage> => {
-  const hb = await loadHb(ctx.asset);
+  const hb = await loadHb(ctx.asset('igaku-hb'));
   const [sans, serif, dot, calls] = await Promise.all([
     hb.font(ctx.asset(FONT_IDS.sans)),
     hb.font(ctx.asset(FONT_IDS.serif)),

@@ -86,6 +86,9 @@ Rules:
 
 - Proportional text gets the font kerning: whole strings through Canvas2D get it automatically. Glyph-by-glyph drawing must use `layout()` / `glyphX()`. Adjacent runs in different fonts or sizes have no kerning between them. Set that gap by eye.
 - Lyrics come with typographic punctuation (`don’t`, `’cause`, `“Just`): `Word.w` and `Line.text` go through `smart()`, and `lyrics.get()` matches straight or curly quotes. Hardcoded display strings use ’ “ ” … – — × − too. Mono text (IBM Plex Mono) is the UI/terminal voice and keeps typewriter quotes (`plain()` for a lyric shown as typed input).
+- **GPU text** (`@pve/engine/hbtext`, opt-in): type that moves, zooms or changes its axes. The fragment shader draws each glyph from its curves, so it is sharp at every size, and 1500 moving glyphs cost 2.5 ms on the reference machine against 337 ms with Canvas2D. In `init`: `const hb = await loadHb(); this.batch = new GlyphBatch(new GlyphAtlas(), 2000); this.sans = hb.family(F.archivo(100, 700))` (`hb.font(url)` for a TTF of the project, variable fonts too). In `render`: `batch.clear(); addText(batch, sans, 'words', { x, y, size, color, each: (o, g) => { o.y += ... } }); batch.render(renderer, out)`. `each` moves, turns or drops single glyphs. `new GlyphBatch(atlas, n, { world: true })` puts glyphs on planes in 3D. Set `batch.gamma = CANVAS_GAMMA` next to Canvas2D type. Keep Canvas2D for text that is drawn once and for type under 24 px. The atlas never frees a glyph: set `atlas.varStep` when an axis moves. See `docs/HARFBUZZ.md`.
+- **Text over several lines** (`@pve/engine/textblock`): do not write a greedy wrap by hand. It leaves one short word alone under a full line. `breakLines(text, (s) => c.measureText(s).width, max, { mode })` looks at all the breaks at once: `balance` (the default, lines of near-equal width, for lyrics and titles), `rag` (full lines and no short last line, for a paragraph) or `greedy`. `lines: n` asks for a number of lines. It keeps "a | party" and "12 | px" together, and Japanese text follows the kinsoku rules and keeps runs of kanji and katakana whole where it can. On 202 wrapped lyric lines of four projects, the last line is under 30% of the width 78 times with `greedy`, once with `rag` and never with `balance`.
+- **A line that shows word by word**: `textBlock(glossParts(line), width, { max, leading, align })` lays the whole text out once. `drawBlock(c, block, x, y, f.t)` draws the words whose time has come. Every word has its last place from the start, so no word jumps to the next row. `writtenParts(line)` gives the written units. Use the same font and `letterSpacing` to measure and to draw. In interface code (`DomUi`), the CSS `text-wrap: balance` does the same job.
 - No outlined or haloed type.
 - `util.ts`: `clamp, lerp, remap, smoothstep, ease.*, prog(x,a,b,ease), keys(t, [[t,v,ease],...]), springStep, pulse, mulberry32, hash, noise1/2/3, fbm1/2, polylineLengths, pointAtLength, window01, pad0, formatTime, cameraDistance, roundRectFill`. `hashSin(a, b)` is the sine hash fract(sin(a·127.1 + b·311.7)·43758.5453). It is a different hash from `hash`. `clampMinMax(u, a, b)` is Math.max(a, Math.min(b, u)): it gives a when a > b.
 - `hud.ts`: the global HUD layer: crop marks (post `frame`, ink on `paper`) and the project overlay.
@@ -715,6 +718,41 @@ Rules:
 - **Text against Chrome.** The words and lines are where Chrome puts them (the line box on a whole CSS px, as Chrome does). The glyphs are Canvas2D glyphs: Chrome's page text on Windows has a steeper anti-aliasing ramp (the contrast and gamma of DirectWrite), and Canvas2D has no setting for it. At 3 canvas px per CSS px about 1,900 px of the test windows differ by more than 64 levels, all on glyph edges.
 
 Cost on the reference machine (`pve bench dom`, a window of about 60 elements at `res` 2): a frame with no change 0.2 ms, a frame with a text change 9 ms on the CPU (read, the tiles of the change and the upload with mipmaps), a full paint 6 to 9 ms. Keep an element that changes often in a small surface of its own.
+
+### Interface code that Chrome paints
+
+`nativeUi` of `@pve/engine/domnative` shows the picture that the browser itself makes of an element (the HTML-in-Canvas API, Chrome 157 and later). Every CSS property works, also those that the painter above refuses: `filter`, `backdrop-filter`, `clip-path`, masks, blend modes, CSS 3D on descendants, gradient text, `<svg>` and form controls. `projects/sardine/video/scenes/native-ui-board.ts` shows them.
+
+```ts
+import { nativeUi, type NativeUi } from '@pve/engine/domnative';
+
+async init() {
+  this.ui = await nativeUi(this.ctx, {
+    html, css: [css], width: 960, height: 480, fps: 30,
+    surfaces: { card: { el: '#card', res: 2, pad: 32 } },
+    set: (ui, t) => { ui.$('#clock').textContent = formatClock(t); },   // the state at song time t
+  });
+  this.stage.add(this.ui.surfaces.card.object);
+}
+render(f, out) {
+  this.ui.show(f.t);   // picks the picture of t
+  ...
+}
+```
+
+| Use | When |
+|---|---|
+| `DomUi` | Pixel type of a period interface, an interface that changes on every frame, or a video for the web player |
+| `nativeUi` | A modern look: glass, blur, masks, gradient text, SVG |
+
+- **The interface is held on a frame rate** (`fps`, default 30). Chrome gives a picture only after its next paint, so the engine makes the picture of each step before the frame (`ctx.beforeFrame`). The motion blur sub-frames of a frame share one step. Move the `object` for smooth motion.
+- **`set` gives the whole state from `t`.** The steps run in any order. Call `ui.invalidate()` in `set` after a write that is not a DOM mutation (`scrollTop`, `value`, `checked`).
+- **CSS animations** run on the song clock. A CSS transition jumps to its end.
+- **`pad`** is the room for the shadows outside the border box. The transform of the surface element itself does not show: move its `object`, or transform a child.
+- **A visitor of the web player can have a browser with no such API**: `nativeUi` throws there. `hasNativeDom()` tells.
+- **A hidden tab does not paint.** Keep the tab of the studio in front while it renders. The headless render has no such limit.
+
+Cost (`pve bench domnative`, the window of `pve bench dom`, software GPU): a step with a change 17 ms, of which most is the wait for the next frame of the browser. A step with no change 0.4 ms.
 
 ## Object marks and probing
 Scenes can annotate rendered objects with bounding boxes using `mark()` from `@pve/engine/marks`:

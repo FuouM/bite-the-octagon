@@ -10,6 +10,7 @@ import { bench as cursor } from '../cursor.bench';
 import { bench as depthsort } from '../depthsort.bench';
 import { bench as draw2d } from '../draw2d.bench';
 import { bench as dom } from '../dom.bench';
+import { bench as domnative } from '../domnative.bench';
 import { bench as dompaint } from '../dompaint.bench';
 import { bench as drape } from '../drape.bench';
 import { bench as engine } from '../engine.bench';
@@ -42,6 +43,7 @@ import { bench as figureStyle } from '../figure/style.bench';
 import { bench as figureTop } from '../figure/top.bench';
 import { bench as figureVolumes } from '../figure/volumes.bench';
 import { bench as glslCommon } from '../glsl/common.bench';
+import { bench as hbtext } from '../hbtext.bench';
 import { bench as hud } from '../hud.bench';
 import { bench as jpeg } from '../jpeg.bench';
 import { bench as lines } from '../lines.bench';
@@ -55,6 +57,7 @@ import { bench as puppet } from '../puppet.bench';
 import { bench as readback } from '../readback.bench';
 import { bench as storyboard } from '../storyboard.bench';
 import { bench as stroke } from '../stroke.bench';
+import { bench as textblock } from '../textblock.bench';
 import { bench as textlayer } from '../textlayer.bench';
 import { bench as textmode } from '../textmode.bench';
 import { bench as swfKit } from '../swf/kit.bench';
@@ -66,7 +69,7 @@ import { bench as type } from '../type.bench';
 import { bench as ui } from '../ui.bench';
 import type { EffectBench } from './types';
 
-export const BENCH: readonly EffectBench[] = [...post, ...engine, ...tiles, ...readback, ...lines, ...gl, ...stroke, ...type, ...glslCommon, ...hud, ...storyboard, ...jpeg, ...physics, ...lit, ...litview, ...textlayer, ...track, ...ui, ...frost, ...footage, ...blendcam, ...mosh, ...textmode, ...chunks, ...crt, ...dom, ...dompaint, ...puppet, ...drape, ...cloth, ...clothpaint, ...cursor, ...depthsort, ...figureStyle, ...figurePaint2d, ...figureGpu, ...figureBake, ...figureShow, ...figureBody, ...figureVolumes, ...figureGait, ...figureCharacter, ...figureLayer, ...figureMannequin, ...figureMocap, ...figureGarment, ...figureHand, ...figureFootwear, ...figureTop, ...figureSleeve, ...figureLegwear, ...figureHair, ...figureDrill, ...figureHead, ...figureFace, ...draw2d, ...chrome2d, ...lyricline, ...figureStride, ...figureHexapod, ...figureStairs, ...swfKit, ...swfScene, ...swfShot];
+export const BENCH: readonly EffectBench[] = [...post, ...engine, ...tiles, ...readback, ...lines, ...gl, ...stroke, ...type, ...glslCommon, ...hud, ...hbtext, ...storyboard, ...jpeg, ...physics, ...lit, ...litview, ...textblock, ...textlayer, ...track, ...ui, ...frost, ...footage, ...blendcam, ...mosh, ...textmode, ...chunks, ...crt, ...dom, ...domnative, ...dompaint, ...puppet, ...drape, ...cloth, ...clothpaint, ...cursor, ...depthsort, ...figureStyle, ...figurePaint2d, ...figureGpu, ...figureBake, ...figureShow, ...figureBody, ...figureVolumes, ...figureGait, ...figureCharacter, ...figureLayer, ...figureMannequin, ...figureMocap, ...figureGarment, ...figureHand, ...figureFootwear, ...figureTop, ...figureSleeve, ...figureLegwear, ...figureHair, ...figureDrill, ...figureHead, ...figureFace, ...draw2d, ...chrome2d, ...lyricline, ...figureStride, ...figureHexapod, ...figureStairs, ...swfKit, ...swfScene, ...swfShot];
 
 /** Engine modules that do no GPU or draw work in a frame of a video: they need no bench file. `props` and `rig` draw
  *  only the boards of `pve props` and `pve rig` (`rigCapture` and `rigPart` are a branch each in a video frame).
