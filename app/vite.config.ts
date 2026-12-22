@@ -11,6 +11,8 @@ import { renderApi } from './scripts/api-render';
 import { assetJobsApi } from './scripts/api-assetjobs';
 import { assetCacheApi } from './scripts/api-assetcache';
 import { assetsApi, libraryChange, pageUrls, rememberLibrary } from './scripts/api-assets';
+import { swfApi } from './scripts/api-swf';
+import { paeApi } from './scripts/api-pae';
 import { projectInputs } from './scripts/inputs';
 import { clipParamAssets, inputsHash, sceneVersions } from './scripts/versions';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
@@ -59,7 +61,7 @@ function scenesImporting(mods: ModuleNode[], sceneDir: string): string[] {
  * video/video.json, the song timing, the features, the lyric lines and the URL of the mix.
  * `/projects/<id>/...` serves the files of a project folder. A change to a project's JSON or YAML reloads the page.
  * `/api/project/<id>/status` answers the git state of the scenes. scripts/api-notes.ts, scripts/api-chat.ts and
- * scripts/api-render.ts answer the notes, chat and render routes.
+ * scripts/api-render.ts answer the notes, chat and render routes, scripts/api-pae.ts the playhead of the audio editor.
  */
 function projects(): Plugin {
   /** Project id -> hash of the inputs the page read last (the base of the scene versions, see scripts/versions.ts). */
@@ -96,6 +98,8 @@ function projects(): Plugin {
           sendStatus(lib[1]!);
           return;
         }
+        // pae/ is the session of the audio editor: the page reads nothing from it, so a save there must not reload it
+        if (/^[^/]+\/pae\//.test(rel)) return;
         if (/\.(json|ya?ml)$/.test(rel) && !rel.includes('/lyricsync/')) server.ws.send({ type: 'full-reload' });
         sendStatus(rel.split('/')[0]!);
       });
@@ -124,6 +128,8 @@ function projects(): Plugin {
         if (await notesApi(req, res, url)) return;
         if (await chatApi(req, res, url)) return;
         if (await perfApi(req, res, url)) return;
+        if (await swfApi(req, res, url)) return;
+        if (await paeApi(req, res, url)) return;
         if (await renderRoute(req, res, url)) return;
         if (await assetJobsRoute(req, res, url)) return;
         if (await assetCacheApi(req, res, url)) return;
@@ -180,6 +186,11 @@ export default defineConfig({
   // PVE_VITE_CACHE: the private dependency cache of a headless command's server (packages/cli/src/browser.ts ensureServer)
   cacheDir: process.env.PVE_VITE_CACHE,
   plugins: [projects(), soulwindow(SW_OPTIONS)],
+  // swfkit has three as a peer: one three for the page, not its own copy.
+  resolve: { dedupe: ['three'] },
+  // swfkit ships its TypeScript sources: the page compiles them as its own files, the pre-bundle of dependencies
+  // reads only JavaScript
+  optimizeDeps: { exclude: ['swfkit'] },
   // PVE_NO_HMR=1: no live reload (export renders must not reload mid-run when a file changes)
   server: {
     port: 5173,

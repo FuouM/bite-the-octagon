@@ -1,0 +1,14 @@
+{
+  "format": "words",
+  "fps": 30,
+  "method": "swf",
+  "sections": [
+    {
+      "id": "movie",
+      "name": "Movie",
+      "start": 0,
+      "end": 126.6
+    }
+  ],
+  "lines": []
+}

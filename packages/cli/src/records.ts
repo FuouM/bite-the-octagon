@@ -1,13 +1,17 @@
-// bench/results.jsonl (DESIGN 12.3): one line per benchmark or render, tracked in git. Shared by pve bench
-// and pve render.
+// bench/results.jsonl (DESIGN 12.3): one line per benchmark or render. Shared by pve bench and pve render.
+// Two files: bench/results.jsonl is tracked in git and takes the reference runs (pve bench --record, one per phase).
+// out/bench/results.jsonl is local (git ignores out/) and takes every other run, so a run does not dirty the tree.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { BenchRecord } from '@pve/engine/bench/types';
-import { ANGLE, ROOT } from './browser';
+import { angleOf, ROOT } from './browser';
 import { table } from './out';
 
+/** The tracked records: the reference runs (`pve bench --record`). */
 export const RESULTS = path.join(ROOT, 'bench/results.jsonl');
+/** The local records: every run without --record, and every render record. */
+export const LOCAL_RESULTS = path.join(ROOT, 'out/bench/results.jsonl');
 
 const git = (...a: string[]) => Bun.spawnSync(['git', ...a], { cwd: ROOT }).stdout.toString().trim();
 
@@ -24,21 +28,21 @@ export function machine(gpu: string, chrome: string): BenchRecord['machine'] {
   const cpus = os.cpus();
   return {
     gpu,
-    angle: ANGLE[process.platform] ?? 'default',
+    angle: angleOf(),
     chrome,
     os: `${os.platform()} ${os.release()} ${os.arch()}`,
     cpu: `${cpus[0]?.model.trim() ?? 'unknown'} (${cpus.length} cores, ${(os.totalmem() / 2 ** 30).toFixed(1)} GB)`,
   };
 }
 
-export function appendRecords(records: object[], file = RESULTS): void {
+export function appendRecords(records: object[], file = LOCAL_RESULTS): void {
   mkdirSync(path.dirname(file), { recursive: true });
   appendFileSync(file, records.map((r) => JSON.stringify(r) + '\n').join(''));
 }
 
-export function readRecords(file = RESULTS): BenchRecord[] {
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as BenchRecord);
+/** The records of the files (default: the tracked and the local ones). */
+export function readRecords(files: string[] = [RESULTS, LOCAL_RESULTS]): BenchRecord[] {
+  return files.flatMap((file) => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as BenchRecord) : []));
 }
 
 const sameMachine = (a: BenchRecord['machine'], b: BenchRecord['machine']) =>
@@ -75,7 +79,7 @@ export interface CompareRow {
 /** Compares records with the records at `ref`. Throws when `ref` has no records of this machine, scale and project. */
 export function compare(ref: string, records: BenchRecord[], all = readRecords()): { refCommit: string; rows: CompareRow[] } {
   const base = referenceRecords(ref, records[0]!, all);
-  if (!base.size) throw new Error(`--compare ${ref}: no records of this machine, scale and project in ${path.relative(ROOT, RESULTS)}`);
+  if (!base.size) throw new Error(`--compare ${ref}: no records of this machine, scale and project in ${path.relative(ROOT, RESULTS)} or ${path.relative(ROOT, LOCAL_RESULTS)}`);
   const rows = records.map((r): CompareRow => {
     const b = base.get(r.id);
     if (!b) return { id: r.id, refMs: null, newMs: r.medianMs, pct: null, spread: null, mark: false };

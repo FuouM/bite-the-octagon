@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Page } from 'playwright-core';
 import type { AdaptiveSampling } from '@pve/engine/engine';
 import type { BenchRecord } from '@pve/engine/bench/types';
-import { chromeVersion, deadline, FRAME_MS, gpuInfo, withPages, type FigureCallInfo, type PveWindow, type StreamFrame } from './browser';
+import { chromeVersion, consoleTime, deadline, FRAME_MS, gpuInfo, withPages, type FigureCallInfo, type PveWindow, type StreamFrame } from './browser';
 import { newRunId, segmentName, segmentRecordName, tempOutput } from '@pve/core';
 import { clearSegments, promoteOutput } from '@pve/core/renderfiles';
 import { encodePngAsync } from './png';
@@ -51,6 +51,7 @@ export async function stills(page: Page, items: { t: number; file: string }[], o
     for (const { t, file } of items) {
       mkdirSync(path.dirname(file), { recursive: true });
       arrived = Promise.withResolvers<Uint8Array>();
+      consoleTime(t);
       const got = await deadline(page.evaluate(async ([t, s, sh, fps, url]) => {
         const p = (window as unknown as PveWindow).__pve!;
         const n = await p.still(t, s, sh, fps);
@@ -82,6 +83,10 @@ export interface SheetTile {
   label: string;
   /** First tile of a group (a clip, a cut): the label is drawn in the accent colour. */
   head?: boolean;
+  /** This tile shows only this part of the frame ([x, y, w, h] in 1920x1080 px), fitted into the tile. Overrides the crop of the sheet. */
+  crop?: [number, number, number, number];
+  /** A box to outline on the tile ([x, y, w, h] in 1920x1080 px), such as the area of a review note. */
+  box?: [number, number, number, number];
 }
 
 /** The sheet canvas lives on the page between tile calls, so each tile has its own frame deadline. */
@@ -106,6 +111,7 @@ export async function sheet(page: Page, tiles: SheetTile[], cols: number, out: s
   }, { w: cols * (cw + pad) + pad, h: rows * (ch + lab + pad) + pad });
   for (const [i, tile] of tiles.entries()) {
     const x = pad + (i % cols) * (cw + pad), y = pad + Math.floor(i / cols) * (ch + lab + pad);
+    consoleTime(tile.t);
     await deadline(page.evaluate(async ({ tile, x, y, cw, ch, lab, samples, shutter, fps, crop, figures }) => {
       const w = window as unknown as SheetWindow;
       const p = w.__pve!;
@@ -120,11 +126,16 @@ export async function sheet(page: Page, tiles: SheetTile[], cols: number, out: s
         const px = await p.engine.readPixelsAsync();
         frame = await createImageBitmap(new ImageData(new Uint8ClampedArray(px.buffer), p.width, p.height), { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
       }
-      if (crop) {
-        const k = frame.width / 1920;
-        c.imageSmoothingEnabled = false;
-        c.drawImage(frame, crop[0] * k, crop[1] * k, crop[2] * k, crop[3] * k, x, y + lab, cw, ch);
-      } else c.drawImage(frame, x, y + lab, cw, ch);
+      // the part of the frame, fitted into the tile (whole-pixel zoom of a sheet crop fills it exactly)
+      const cr = tile.crop ?? crop ?? [0, 0, 1920, 1080];
+      const k = frame.width / 1920, s = Math.min(cw / cr[2], ch / cr[3]);
+      const dw = cr[2] * s, dh = cr[3] * s, dx = x + (cw - dw) / 2, dy = y + lab + (ch - dh) / 2;
+      c.imageSmoothingEnabled = s < 1 || !(tile.crop ?? crop);
+      c.drawImage(frame, cr[0] * k, cr[1] * k, cr[2] * k, cr[3] * k, dx, dy, dw, dh);
+      if (tile.box) {
+        c.strokeStyle = '#ff3b3b'; c.lineWidth = 2;
+        c.strokeRect(dx + (tile.box[0] - cr[0]) * s, dy + (tile.box[1] - cr[1]) * s, tile.box[2] * s, tile.box[3] * s);
+      }
       c.fillStyle = tile.head ? '#ffb347' : '#ddd'; c.font = '13px monospace'; c.fillText(tile.label, x + 2, y + 14);
     }, { tile, x, y, cw, ch, lab, samples: o.samples, shutter: o.shutter, fps: o.fps, crop, figures }), FRAME_MS, `the sheet tile at ${tile.t} s`);
   }
