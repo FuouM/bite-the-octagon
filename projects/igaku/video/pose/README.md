@@ -30,7 +30,7 @@ bun projects/igaku/video/pose/run.ts fit report # some steps
 | fit | `posebridge fit` | `fit.json` |
 | project | `posebridge project` | `proj.json` (`proj`, `den`) |
 | report | `posebridge report --bin u` | `body_table.md` |
-| import | `import.ts fit.json proj.json` | `poses.json`: `<name>.teto`, `.fit`, `.proj`, `.den`; the round trip |
+| import | `import.ts fit.json proj.json` | `poses.json`: `<name>.teto`, `.fit`, `.proj`, `.den`, and the round trip |
 | sample | `posebridge sample` | `samples.json` |
 | complete | `posebridge complete` (run at u 0.125 and 0.625: legs kept, then arms kept) | `comp_legs.json`, `comp_arms.json` |
 | import-samples | `import.ts samples.json comp_*.json` | `poses.json`: `dposer.dposer`, `run0.125_legs.dposer`, ... |
@@ -52,4 +52,4 @@ Reference numbers (Nov 2026): body prior score of the fits walk 0.0249, run 0.02
 - Teto bends at one spine pivot (-606, near spine1). The neck and the shoulders hang on spine1 through the chest frame. The shrug moves the shoulder point in chest space (`shift`).
 - The knee is a hinge (`legOf`). The map holds its axis on the hip and the knee. The elbows have no axis: Teto has no arm twist.
 - The torso split over spine1/2/3, the collars, the toes and the wrists have no Teto counterpart. The prior fills them.
-- Hand space (`_handrig.ts`): thumb +x, fingers +y, palm +z. It maps onto the MANO right hand.
+- Hand space (`packages/characters/teto/hand.ts`): thumb +x, fingers +y, palm +z. It maps onto the MANO right hand.

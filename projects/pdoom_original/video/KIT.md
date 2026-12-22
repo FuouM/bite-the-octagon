@@ -19,7 +19,7 @@ Use: find the module and the export here, then read only that range (`file:line`
 | `loom.ts` | 457 | _motifs, loom-glsl, loom-tree, ilya-room, pdoom |
 | `loss.ts` | 1049 | _motifs, pdoom |
 | `open.ts` | 1176 | _motifs, open-geo |
-| `outro.ts` | 871 | _motifs, pdoom, open |
+| `outro.ts` | 873 | _motifs, pdoom, open |
 | `paperclips.ts` | 455 | _motifs, pdoom, paperclips-geo, paperclips-glsl |
 | `prompt.ts` | 805 | _motifs, prompt-data, pdoom |
 | `room.ts` | 1462 | _motifs, pdoom, room-geo, room-shrooms |
