@@ -36,8 +36,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:75
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:84 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:76
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:85 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -1073,6 +1073,18 @@ Puppet: 2.5D cut-out character rigs for Canvas2D, in the manner of Live2D. A rig
 - fn `autoBlink(t: number, seed = 1): number` puppet.ts:1205 — Natural non-periodic anime eye blink (0 closed ..
 - fn `autoGaze(t: number, seed = 1): [number, number]` puppet.ts:1222 — Natural anime eye micro-saccades (quick glance darts held for ~0.7-1.4 s), pure function of `t`.
 - types: `V2` :24, `V3` :25, `Q` :27, `BoneDef` :185, `BonePose` :193, `Ik2Opts` :250, `HandPreset` :313, `HandPose` :315, `SolvedFinger` :348, `SolvedHand` :358, `SpringOpts` :468, `EaseName` :657, `EaseFn` :658, `Keyframe` :678, `Ring` :706, `UV` :715, `SP` :718, `Viseme` :988, `MouthShape` :991, `FaceExpr` :1153, `ExprName` :1172
+
+## @pve/engine/radiance
+
+2D global illumination: `Radiance` lights a flat picture with its own bright shapes. Shapes send out coloured light, solid shapes stop it, and the shadows are soft where the lamp is wide. The method is a sweep, after "Radiance Sweeping" by…
+
+- const `RADIANCE_DIRS = 16` radiance.ts:16 — The default number of directions in each of the eight 45 degree fans.
+- const `RADIANCE_BLOCK = 8` radiance.ts:18 — The default number of columns that one draw moves the light on.
+- fn `fan(n: number): Fan` radiance.ts:61 — `n` directions from 0 to 45 degrees, closer together at both ends (a cosine spacing), so that two fans meet w…
+- fn `blockAtlas(cols: number, rows: number, dirs: number, block: number)` radiance.ts:74 — The size of the block textures of one axis: `cols` columns and `rows` rows of cells.
+- class `class Radiance` radiance.ts:203 — Lights a flat picture with its own shapes.
+  - light, shapes, solve(), apply(), dispose()
+- types: `RadianceOpts` :20, `RadianceInput` :31, `RadianceLook` :48, `Fan` :58
 
 ## @pve/engine/readback
 
