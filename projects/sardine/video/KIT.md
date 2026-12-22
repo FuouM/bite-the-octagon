@@ -1139,7 +1139,7 @@ Imported by: _interludeClock, _interludeMap, _interludeTrain, _interludeVerse, i
 
 ## Boards
 
-`_duckboard.ts`, `joint-board.ts`, `kit-editor-board.ts`, `kit-fish-board.ts`, `kit-room-board.ts`, `kit-station-board.ts`, `kit-train-board.ts`, `lit-board.ts`, `native-ui-board.ts`, `physics-board.ts`, `scale-board.ts`
+`_duckboard.ts`, `hbtext-board.ts`, `joint-board.ts`, `kit-editor-board.ts`, `kit-fish-board.ts`, `kit-room-board.ts`, `kit-station-board.ts`, `kit-train-board.ts`, `lit-board.ts`, `native-ui-board.ts`, `physics-board.ts`, `scale-board.ts`
 
 ## Benchmarks
 

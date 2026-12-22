@@ -2,14 +2,13 @@
 
 This document records the HarfBuzz work of the `igaku` project (November 2026). Use it to decide whether to move this text path into the engine or into other projects.
 
-Status: the code lives in `projects/igaku/` only. The engine (`packages/`) does not use it. No golden still changes.
+Status: the text path is in the engine since December 2026: `@pve/engine/hbtext` ("GPU text" in `docs/ENGINE.md`), step 2 of the migration plan. It is opt-in. Canvas2D stays the default, and no golden still changes. The board and the fonts of the study stay in `projects/igaku/`.
 
 ## Summary
 
 - HarfBuzz itself is compiled to WebAssembly. It gives shaping, variable fonts, outlines and the hb-gpu encoder. hb-gpu is the GPU glyph renderer of HarfBuzz (the Slug algorithm). It draws exact glyph coverage in the fragment shader at any scale.
 - For 1500 moving glyphs, one frame costs about 2.5 ms with hb-gpu and about 337 ms with Canvas2D (CPU and GPU together).
 - hb-gpu text does not match Canvas2D text pixel for pixel. With the `gamma` knob at 0.45, text of 24 px and more looks the same at 1x. Small hinted text looks softer.
-- Recommendation: keep it in the project now. Make it an opt-in engine backend later, when a second project needs moving, zooming or variable type.
 
 ## Evidence files
 
@@ -36,22 +35,23 @@ There were two routes: compile HarfBuzz to wasm, or port the hb-gpu encoder to T
 
 - zig comes from pip (`ziglang`) into `.scratch/tools/py`. The build takes about 7 s.
 - The encoder and the GLSL come from one HarfBuzz source. The shaders are not copies: the page reads them from the wasm (`hb_gpu_shader_source`, `hb_gpu_draw_shader_source`). A rebuild against a newer HarfBuzz updates both.
-- The wasm has no imports. It is a wasi reactor, and `_hb.ts` calls `_initialize()`.
+- The wasm has no imports. It is a wasi reactor, and `hbtext.ts` calls `_initialize()`.
 - Size: 558.7 KB, 188.7 KB with gzip.
 
 ### Files
 
 | File | Purpose |
 |---|---|
-| `projects/igaku/video/hb/build.ts` | Builds `video/assets/hb/igaku-hb.wasm` with zig c++. It checks the exports and prints the imports. |
-| `projects/igaku/video/hb/glue.cc` | C glue: font from bytes, set variations, shape to an int array, outline to a float command stream, hb-gpu encode of a glyph or a path, shader sources, malloc and free. |
-| `projects/igaku/video/hb/config.h` | The HarfBuzz configuration (see below). |
+| `packages/engine/hb/build.ts` | Builds `app/public/hb/pve-hb.wasm` with zig c++. It checks the exports and prints the imports. |
+| `packages/engine/hb/glue.cc` | C glue: font from bytes, set variations, shape to an int array, outline to a float command stream, hb-gpu encode of a glyph or a path, shader sources, malloc and free. |
+| `packages/engine/hb/config.h` | The HarfBuzz configuration (see below). |
 | `projects/igaku/video/hb/subset.ts` | Subsets the fonts to the characters of the video. |
 | `projects/igaku/video/hb/charset.txt` | Extra characters, written by hand. Append characters here. |
 | `projects/igaku/video/hb/charset.all.txt` | The full character set of the last subset run (generated). |
-| `projects/igaku/video/assets/hb/igaku-hb.wasm` | The built library. |
+| `app/public/hb/pve-hb.wasm` | The built library. |
+| `projects/igaku/video/assets/hb/igaku-hb.wasm` | The same file as the asset of igaku, so its library and its site data stay as they are. |
 | `projects/igaku/video/assets/type/*.ttf` + `OFL-*.txt` | The subset fonts and their licences. |
-| `projects/igaku/video/scenes/_hb.ts` | The TypeScript module: loader, fonts, atlas, glyph batch. |
+| `packages/engine/src/hbtext.ts` | The TypeScript module: loader, fonts, atlas, glyph batch. |
 | `projects/igaku/video/scenes/_hbtest.ts` | Shared layout and motion of the test boards. |
 | `projects/igaku/video/scenes/hbtest-board.ts` | The reproducible test board: glyph field, 400x zoom, X-ray. |
 | `projects/igaku/video/scenes/hbtest-glyphs-board.ts` | The glyph field of `hbtest-board.ts` only, for the benchmark. |
@@ -81,9 +81,9 @@ The subset keeps the variation tables and the features `kern`, `palt`, `vert`, `
 
 The full fonts are not committed. They stay in `.scratch/igaku-hb/fonts/`. `subset.ts` downloads them again when they are missing.
 
-### The `_hb.ts` API
+### The `hbtext.ts` API
 
-The header comment of `_hb.ts` is the reference. In short:
+The header comment of `hbtext.ts` is the reference. In short:
 
 - `loadHb(assets)` gives `Hb`, one instance per page. Await it before you make a `GlyphAtlas` or a `GlyphBatch`.
 - `hb.font(url)` gives `HbFont`, one per URL.
@@ -103,7 +103,7 @@ python -m pip install --target .scratch/tools/py ziglang fonttools brotli
 
 The HarfBuzz source must be a clean checkout in `.scratch/harfbuzz`.
 
-- Build the wasm: `bun projects/igaku/video/hb/build.ts`
+- Build the wasm: `bun packages/engine/hb/build.ts`
 - Subset the fonts again: `bun projects/igaku/video/hb/subset.ts`
 - Test board. A board is a one-second clip, so the test time is `3 * lt`. `--at 0.1667,0.5,0.6333,0.8333` gives the test times 0.5, 1.5, 1.9 and 2.5:
   `PVE_NO_SERVE=1 bun run pve board video/scenes/hbtest-board.ts -p igaku --at 0.1667,0.5,0.6333,0.8333 --sheet .scratch/igaku-hb/hb.png`
@@ -234,8 +234,8 @@ Pitfall: the default instance of `NotoSansJP-wght.ttf` is wght 100 (Thin). Canva
 - **The atlas never frees space.** Each new variation value is a new encode (about 0.03 ms) and about 4 to 5 KB of atlas for a CJK glyph. When the atlas is full, its height doubles, and the full texture uploads again. A continuous wght sweep over a whole song makes the atlas grow without end. Use `varStep` or fixed steps.
 - **Coordinate quantization.** The blob format keeps coordinates in steps of 0.25 font units, in a range of about +-8000 units. At 400x zoom of a 700 px em, one font unit is 280 px, so control points move on a grid of about 70 px. Edges stay smooth and anti-aliased, but the shape is a little wrong at such zooms.
 - **Shaping language.** The language is always `ja`. Clusters are UTF-16 indexes.
-- **Not tested:** the camera mode of `GlyphBatch`, `skewX` and `refPath`.
-- **Not exposed:** colour glyphs (the hb-gpu paint encoder is in the wasm, but `_hb.ts` does not use it).
+- **Not tested:** `skewX` and `refPath`.
+- **Not exposed:** colour glyphs (the hb-gpu paint encoder is in the wasm, but `hbtext.ts` does not use it).
 - **No woff2.** Ship TTF files.
 
 ## Engine bug: Cormorant lnum
@@ -244,28 +244,11 @@ Pitfall: the default instance of `NotoSansJP-wght.ttf` is wght 100 (Thin). Canva
 
 ## Migration plan
 
-### Step 1: project only (now)
+### Step 1: project only (done)
 
-- Status: done in `igaku`.
-- To do: a map from the `type.ts` family names (for example `Archivo-875-700`) to font URLs and variation values, if `igaku` needs the engine faces. Effort: half a day.
+### Step 2: opt-in engine backend (done)
 
-### Step 2: opt-in engine backend (later)
-
-Do this step when a second project needs moving, zooming or variable type. The benchmark entry that `AGENTS.md` asks for exists (2.5 ms against 337 ms per frame).
-
-| Item | From | To |
-|---|---|---|
-| Module | `projects/igaku/video/scenes/_hb.ts` | `packages/engine/src/hb.ts` (import `@pve/engine/hb`) |
-| Wasm | `projects/igaku/video/assets/hb/igaku-hb.wasm` | `app/public/hb/pve-hb.wasm` |
-| Build | `projects/igaku/video/hb/build.ts`, `glue.cc`, `config.h` | a script folder of the engine (for example `packages/engine/hb/`) |
-| Font registry | URLs in each scene | a hook in `type.ts` (for example `hbFont(family)`) that maps each registered family to its TTF file and axes |
-| Default knobs | none | a "canvas match" preset: `gamma = 0.45`, the Canvas2D feature set |
-| Benchmark | `hbtest-glyphs-board.ts`, `hbtest-canvas-board.ts` | an engine bench entry (`hb.bench.ts`) in the same commit as the module |
-| Docs | this file | a "GPU text" part in `docs/ENGINE.md` |
-
-- Canvas2D stays the default text path. No existing scene changes.
-- Golden impact: none while the backend is opt-in.
-- Effort: about 2 to 3 days.
+`@pve/engine/hbtext` holds the module, `app/public/hb/pve-hb.wasm` the library and `packages/engine/hb/` the build. `hb.family(F.serif(600))` gives the engine fonts, `addText` sets a string, and `CANVAS_GAMMA` is the weight that matches Canvas2D. igaku imports the engine module, and its frames did not change (max diff 0 on three full-size stills).
 
 ### Step 3: per-project moves (optional)
 

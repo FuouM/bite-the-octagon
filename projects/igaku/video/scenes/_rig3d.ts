@@ -15,7 +15,7 @@ import { FSPass, H, makeRT, W } from '@pve/engine/gl';
 import { markObject } from '@pve/engine/lit';
 import { NO_FILM_POST, type PostParams } from '@pve/engine/post';
 import { stepN } from '@pve/engine/util';
-import { GlyphBatch } from './_hb';
+import { GlyphBatch } from '@pve/engine/hbtext';
 import { stage, type RGB, type Stage } from './_stage';
 import { maskOfTexture } from './_textmask';
 

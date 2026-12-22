@@ -36,8 +36,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:70
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:78 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:71
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:79 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -762,6 +762,23 @@ GL plumbing on top of three.js: HDR render targets, fullscreen shader passes, a 
 - const `GLSL_COMMON = '…'` glsl/common.ts:10 — Shared GLSL (ES 3.0) prepended to every FSPass.
   - GLSL: `float pxLine(float d, float a, float b)` :254, `float rampLine(float d, float hw, float aa)` :256, `float aaStroke(float d, float wd)` :263, `vec2 rgss(int k)` :29, `float sat(float x)` :31, `vec3 sat(vec3 x)` :32, `float remap(float x, float a, float b, float c, float d)` :33, `mat2 rot2(float a)` :34, `float luma(vec3 c)` :35, `float hash11(float p)` :38, `float hash12(vec2 p)` :39, `vec2 hash22(vec2 p)` :40, `float hash13(vec3 p3)` :41, `vec3 hash33(vec3 p3)` :42, `vec3 _mod289(vec3 x)` :45, `vec4 _mod289(vec4 x)` :46, `vec2 _mod289(vec2 x)` :47, `vec3 _permute(vec3 x)` :48, `vec4 _permute(vec4 x)` :49, `vec4 _taylorInvSqrt(vec4 r)` :50, `float snoise(vec2 v)` :51, `float snoise(vec3 v)` :64, `float fbm(vec2 p, int oct)` :83, `float fbm(vec3 p, int oct)` :84, `vec2 curl2(vec2 p, float t)` :86, `float sdCircle(vec2 p, float r)` :94, `float sdBox(vec2 p, vec2 b)` :95, `float sdSegment(vec2 p, vec2 a, vec2 b)` :96, `float sdSphere(vec3 p, float r)` :98, `float sdBox3(vec3 p, vec3 b)` :99, `float sdCapsule(vec3 p, vec3 a, vec3 b, float r)` :100, `float sdTorus(vec3 p, vec2 t)` :101, `float smin(float a, float b, float k)` :102, `float smax(float a, float b, float k)` :103, `vec3 camRay(vec2 frag, vec3 ro, vec3 ta, float fov, float roll)` :107, `vec3 fogTo(vec3 c, vec3 col, float dist, float density)` :115, `bool raySphere(vec3 ro, vec3 rd, vec3 center, float radius, out float t0, out float t1)` :118, `bool rayAABB(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax, out float t0, out float t1)` :131, `float hitEps(float t, float focal, float baseEps)` :143, `float specularAA(vec3 n, float roughness, float strength)` :151, `float diffuseBurley(vec3 N, vec3 L, vec3 V, float roughness)` :163, `vec3 reconstructNormalZ(vec2 xy)` :176, `float bayer4(vec2 p)` :182, `float bayer8(vec2 p)` :194, `vec3 gtToneMap(vec3 x)` :213, `float _ss3(float t)` :242, `float _inkHalfWidth(float L, float R, float X)` :243, `float _boxLine(float x, float m, float r)` :247, `float aaFill(float d)` :261, `float hatchD(float u, float darkness, float du)` :271, `float hatch(float u, float darkness)` :279, `float engrave(vec2 uv, float darkness, float freq, float angle)` :281, `float halftoneDots(vec2 p, float cell, float ang, float dark)` :292, `vec3 toSRGB(vec3 c)` :299, `vec3 toLinear(vec3 c)` :300, `vec3 heat(float x)` :302
 
+## @pve/engine/hbtext
+
+GPU text: HarfBuzz shaping, variable fonts, outlines and glyphs that the fragment shader draws from their curves (hb-gpu, the Slug algorithm). Use it for type that moves, zooms or changes its axes: 1500 moving glyphs cost about as much as …
+
+- class `class Hb` hbtext.ts:95
+  - glsl, buf(), font(), family(), open(), readExt(), blob(), encodePath()
+- class `class HbFont` hbtext.ts:174
+  - upem, id, setVars(), shape(), outline(), contours(), extents(), encode()
+- fn `loadHb(url = 'hb/pve-hb.wasm'): Promise<Hb>` hbtext.ts:264 — HarfBuzz, one instance per page and address.
+- class `class GlyphAtlas` hbtext.ts:289 — RGBA16I texture of hb-gpu blobs (HB_GPU_ATLAS_2D layout: texel i at (i % 4096, i / 4096)).
+  - texture, used, varStep, encoded, onGrow, rows, bytes, ref(), refPath()
+- class `class GlyphBatch` hbtext.ts:449 — Instanced glyph quads with hb-gpu coverage (see the header).
+  - mesh, scene, cam2D, count, stemDarken, gamma, depth, world, clear(), add(), render(), dispose()
+- const `CANVAS_GAMMA = 0.45` hbtext.ts:575 — `batch.gamma` for type that must weigh the same as Canvas2D type next to it (24 px and more, see docs/HARFBUZ…
+- fn `addText(batch: GlyphBatch, font: HbFont, text: string, o: TextOpts): number` hbtext.ts:590 — Shapes `text` and adds its glyphs to a 2D batch (logical px, y down) with the baseline at (x, y).
+- types: `PathCmd` :52, `ShapedGlyph` :59, `ShapeOpts` :60, `Extents` :61, `GlyphRef` :62, `GlyphOpts` :63, `TextOpts` :577
+
 ## @pve/engine/hud
 
 Global HUD layer, composited by the post chain over the graded frame: the crop-mark frame and the project overlay (video.json "overlay"). The frame only appears when a scene asks for it (post `frame`).
@@ -1162,25 +1179,26 @@ Typography: font registry (Canvas2D via FontFace + outlines via opentype.js), gl
 - const `F = { archivo, archivoItalic, serif, mono }` type.ts:27 — Convenience family names.
 - fn `font(family: string, sizePx: number, weight?: number | string)` type.ts:53 — CSS font string for Canvas2D.
 - fn `loadFonts(urls: Record<string, string> = {}): Promise<void>` type.ts:63 — Load the engine fonts.
-- fn `ot(family: string): opentype.Font` type.ts:77 — opentype.js Font for outline work (lazy-parsed).
-- fn `layout(text: string, family: string, size: number, tracking = 0): TextLayout` type.ts:119 — Per-glyph horizontal layout with the font's kerning, for drawing glyphs one by one.
-- fn `glyphX(text: string, index: number, family: string, size: number, tracking = 0): number` type.ts:152 — x (px) of glyph `index` in `text` set as one kerned run — where to start drawing text[index..] when a word is…
-- fn `smart(s: string): string` type.ts:168 — Typographic punctuation for display text: curly apostrophes and quotes, the ellipsis character.
-- fn `plain(s: string)` type.ts:179 — Typewriter quotes back (mono UI text that shows a lyric as typed input or code).
-- fn `measure(text: string, family: string, size: number, tracking = 0)` type.ts:181
-- fn `fitSize(text: string, family: string, maxWidth: number, max = 400, tracking = 0)` type.ts:188 — Largest font size (<= max) at which text fits in maxWidth.
-- fn `textPathCommands(text: string, family: string, size: number, x = 0, y = 0, tracking = 0)` type.ts:198 — Outline of text as opentype commands at (x, baselineY).
-- fn `textPath2D(text: string, family: string, size: number, x = 0, y = 0, tracking = 0): Path2D` type.ts:207 — Outline of text as a Path2D at (x, baselineY).
-- fn `textPoints(text: string, family: string, size: number, step = 6, seed = 1): { x: number; y: number }[]` type.ts:217 — Sample points inside the filled text (rasterized at `size`) on a jittered grid with spacing `step`.
-- fn `vcells(text: string, measure: (s: string) => number): VCell[]` type.ts:268 — The cells of `text` set vertically.
-- fn `drawV(c: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, family: string, weight: number | string = 400, each?: (i: number…` type.ts:296 — Draw `text` as one vertical column centred on x, starting at y (top).
-- class `class PixelFont` type.ts:337 — Pixel fonts: a face is drawn once per glyph with Canvas2D at its design pixel size and cut at half coverage i…
+- fn `fontData(family: string): ArrayBuffer` type.ts:77 — The bytes of the font file of an engine family.
+- fn `ot(family: string): opentype.Font` type.ts:84 — opentype.js Font for outline work (lazy-parsed).
+- fn `layout(text: string, family: string, size: number, tracking = 0): TextLayout` type.ts:124 — Per-glyph horizontal layout with the font's kerning, for drawing glyphs one by one.
+- fn `glyphX(text: string, index: number, family: string, size: number, tracking = 0): number` type.ts:157 — x (px) of glyph `index` in `text` set as one kerned run — where to start drawing text[index..] when a word is…
+- fn `smart(s: string): string` type.ts:173 — Typographic punctuation for display text: curly apostrophes and quotes, the ellipsis character.
+- fn `plain(s: string)` type.ts:184 — Typewriter quotes back (mono UI text that shows a lyric as typed input or code).
+- fn `measure(text: string, family: string, size: number, tracking = 0)` type.ts:186
+- fn `fitSize(text: string, family: string, maxWidth: number, max = 400, tracking = 0)` type.ts:193 — Largest font size (<= max) at which text fits in maxWidth.
+- fn `textPathCommands(text: string, family: string, size: number, x = 0, y = 0, tracking = 0)` type.ts:203 — Outline of text as opentype commands at (x, baselineY).
+- fn `textPath2D(text: string, family: string, size: number, x = 0, y = 0, tracking = 0): Path2D` type.ts:212 — Outline of text as a Path2D at (x, baselineY).
+- fn `textPoints(text: string, family: string, size: number, step = 6, seed = 1): { x: number; y: number }[]` type.ts:222 — Sample points inside the filled text (rasterized at `size`) on a jittered grid with spacing `step`.
+- fn `vcells(text: string, measure: (s: string) => number): VCell[]` type.ts:273 — The cells of `text` set vertically.
+- fn `drawV(c: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, family: string, weight: number | string = 400, each?: (i: number…` type.ts:301 — Draw `text` as one vertical column centred on x, starting at y (top).
+- class `class PixelFont` type.ts:342 — Pixel fonts: a face is drawn once per glyph with Canvas2D at its design pixel size and cut at half coverage i…
   - from(), load(), glyph(), width(), draw()
-- fn `outlined(out: Pixels, f: PixelFont, text: string, x: number, y: number, ink: number, edge: number, tracking = 0): number` type.ts:441 — Draws text with a one-pixel outline in index `edge` (the 8 neighbours of every ink pixel that are not ink).
-- class `class Mask` type.ts:461 — A 1-bit pixel shape with its origin at the pen position on the baseline: text scaled up by a whole number for…
+- fn `outlined(out: Pixels, f: PixelFont, text: string, x: number, y: number, ink: number, edge: number, tracking = 0): number` type.ts:446 — Draws text with a one-pixel outline in index `edge` (the 8 neighbours of every ink pixel that are not ink).
+- class `class Mask` type.ts:466 — A 1-bit pixel shape with its origin at the pen position on the baseline: text scaled up by a whole number for…
   - text(), has(), grow(), draw()
-- fn `bigText(f: PixelFont, text: string, n: number, r1: number, r2 = 0): { ink: Mask; edge: Mask; outer: Mask | null }` type.ts:520 — Big type: `text` scaled n times, an inner outline of r1 px in `edge` and an outer one of r2 px in `outer`.
-- types: `Glyph` :88, `TextLayout` :94, `VCell` :254, `Pixels` :328, `PixelGlyph` :330
+- fn `bigText(f: PixelFont, text: string, n: number, r1: number, r2 = 0): { ink: Mask; edge: Mask; outer: Mask | null }` type.ts:525 — Big type: `text` scaled n times, an inner outline of r1 px in `edge` and an outer one of r2 px in `outer`.
+- types: `Glyph` :93, `TextLayout` :99, `VCell` :259, `Pixels` :333, `PixelGlyph` :335
 
 ## @pve/engine/ui
 

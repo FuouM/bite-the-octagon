@@ -1,14 +1,19 @@
-// HarfBuzz for igaku: shaping, variable fonts, outlines and GPU glyphs (hb-gpu, the Slug algorithm).
+// GPU text: HarfBuzz shaping, variable fonts, outlines and glyphs that the fragment shader draws from their curves
+// (hb-gpu, the Slug algorithm). Use it for type that moves, zooms or changes its axes: 1500 moving glyphs cost about
+// as much as one full-screen pass. Canvas2D (type.ts) stays the default for text that is drawn once, and for small
+// hinted type. docs/HARFBUZZ.md has the measurements and the limits.
 //
-// The wasm is HarfBuzz itself (src/harfbuzz-world.cc) plus a small C glue (video/hb/glue.cc), built by
-// `bun projects/igaku/video/hb/build.ts` into video/assets/hb/igaku-hb.wasm. The GLSL comes from the
+// The wasm is HarfBuzz itself (src/harfbuzz-world.cc) plus a small C glue (packages/engine/hb/glue.cc), built by
+// `bun packages/engine/hb/build.ts` into app/public/hb/pve-hb.wasm. The GLSL comes from the
 // library at run time (hb_gpu_shader_source / hb_gpu_draw_shader_source), so a rebuild against a newer
 // HarfBuzz updates the encoder and the shaders together.
 //
 // API
-//   loadHb(asset)                      -> Hb, memoized per page (the wasm is the asset igaku-hb).
+//   loadHb()                           -> Hb, memoized per page.
 //                                      Await it before you make a GlyphAtlas or a GlyphBatch.
-//   hb.font(url)                       -> HbFont, memoized per url.
+//   hb.font(url)                       -> HbFont, memoized per url (TTF or OTF, no woff2).
+//   hb.family(F.archivo(100, 700))     -> HbFont of a family of type.ts (the engine fonts).
+//   addText(batch, font, text, o)      shapes a string and adds its glyphs. Returns the advance (px).
 //   font.upem                          font units per em.
 //   font.shape(text, { vars, features, dir })
 //                                      -> { glyphs: [{ gid, cluster, x, y, ax, ay }], advance }
@@ -41,8 +46,8 @@
 //                                      The quads dilate by half a physical pixel (hb_gpu_dilate), so the
 //                                      edges stay exact at any zoom.
 import * as THREE from 'three';
-import type { AssetUrl } from '@pve/engine/assets';
-import { W, H, rtScale } from '@pve/engine/gl';
+import { W, H, rtScale } from './gl';
+import { fontData } from './type';
 
 export type PathCmd =
   | ['M', number, number]
@@ -91,6 +96,7 @@ export class Hb {
   /** GLSL ES 3.00 sources from the library: shared fragment helpers, vertex helpers, draw wrapper. */
   readonly glsl: { fragment: string; vertex: string; draw: string };
   private fonts = new Map<string, Promise<HbFont>>();
+  private families = new Map<string, HbFont>();
   private scratch = 0;
   private scratchLen = 0;
 
@@ -121,14 +127,25 @@ export class Hb {
       f = (async () => {
         const r = await fetch(url);
         if (!r.ok) throw new Error(`hb font ${url}: ${r.status}`);
-        const bytes = new Uint8Array(await r.arrayBuffer());
-        const p = this.e.hbg_malloc(bytes.length); // hb owns it from here (frees it with the face)
-        new Uint8Array(this.e.memory.buffer).set(bytes, p);
-        return new HbFont(this, this.e.hbg_font_create(p, bytes.length));
+        return this.open(new Uint8Array(await r.arrayBuffer()));
       })();
       this.fonts.set(url, f);
     }
     return f;
+  }
+
+  /** The font of an engine family of type.ts, such as `F.serif(600)`. */
+  family(name: string): HbFont {
+    let f = this.families.get(name);
+    if (!f) this.families.set(name, (f = this.open(new Uint8Array(fontData(name)))));
+    return f;
+  }
+
+  /** A font from the bytes of a TTF or OTF file. */
+  open(bytes: Uint8Array): HbFont {
+    const p = this.e.hbg_malloc(bytes.length); // hb owns it from here (frees it with the face)
+    new Uint8Array(this.e.memory.buffer).set(bytes, p);
+    return new HbFont(this, this.e.hbg_font_create(p, bytes.length));
   }
 
   readExt(p: number): Extents {
@@ -243,9 +260,8 @@ const hbs = new Map<string, Promise<Hb>>();
 /** The loaded HarfBuzz of the page (GlyphAtlas and GlyphBatch take the encoder and the GLSL from it). */
 let pageHb: Hb | null = null;
 
-/** HarfBuzz from the asset igaku-hb (video/assets/hb/igaku-hb.wasm), one instance per page. `asset`: SceneCtx.asset. */
-export function loadHb(asset: AssetUrl): Promise<Hb> {
-  const url = asset('igaku-hb');
+/** HarfBuzz, one instance per page and address. `url`: another build of the wasm (default: the one of the engine). */
+export function loadHb(url = 'hb/pve-hb.wasm'): Promise<Hb> {
   let p = hbs.get(url);
   if (!p) {
     p = (async () => {
@@ -263,7 +279,7 @@ export function loadHb(asset: AssetUrl): Promise<Hb> {
 }
 
 function hbOrThrow(): Hb {
-  if (!pageHb) throw new Error('_hb: await loadHb(asset) first');
+  if (!pageHb) throw new Error('hbtext: await loadHb() first');
   return pageHb;
 }
 
@@ -553,4 +569,36 @@ export class GlyphBatch {
     this.geo.dispose();
     this.mat.dispose();
   }
+}
+
+/** `batch.gamma` for type that must weigh the same as Canvas2D type next to it (24 px and more, see docs/HARFBUZZ.md). */
+export const CANVAS_GAMMA = 0.45;
+
+export interface TextOpts extends ShapeOpts, Omit<GlyphOpts, 'm' | 'rot'> {
+  /** Extra px between glyphs. */
+  tracking?: number;
+  /** Where (x, y) is on the line (default left). */
+  align?: 'left' | 'center' | 'right';
+  /** Changes a glyph before it is added, or leaves it out (false). `g.i` is the index of its first character, `g.w` its advance (px). */
+  each?: (o: GlyphOpts, g: { i: number; n: number; w: number }) => boolean | void;
+}
+
+/**
+ * Shapes `text` and adds its glyphs to a 2D batch (logical px, y down) with the baseline at (x, y). With `dir: 'ttb'` the
+ * column runs down from (x, y). Returns the advance in px. The kerning and the ligatures are those of the font.
+ */
+export function addText(batch: GlyphBatch, font: HbFont, text: string, o: TextOpts): number {
+  const { glyphs, advance } = font.shape(text, o), s = o.size / font.upem, track = o.tracking ?? 0, down = o.dir === 'ttb';
+  const sx = o.scaleX ?? 1, len = advance * s * (down ? 1 : sx) + track * Math.max(0, glyphs.length - 1);
+  const from = o.align === 'center' ? -len / 2 : o.align === 'right' ? -len : 0;
+  glyphs.forEach((g, n) => {
+    const run = from + n * track;
+    const at: GlyphOpts = {
+      x: o.x + g.x * s * sx + (down ? 0 : run), y: o.y - g.y * s + (down ? run : 0),
+      size: o.size, color: o.color, alpha: o.alpha, skewX: o.skewX, scaleX: o.scaleX,
+    };
+    if (o.each?.(at, { i: g.cluster, n, w: Math.abs(down ? g.ay : g.ax) * s }) === false) return;
+    batch.add(batch.atlas.ref(font, g.gid, o.vars), at);
+  });
+  return len;
 }
