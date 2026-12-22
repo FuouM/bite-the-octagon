@@ -22,6 +22,11 @@ export interface DomUiOptions {
   /** The size of the page that the interface is laid out in, CSS px (default 1920 x 1080). */
   width?: number;
   height?: number;
+  /**
+   * Puts the markup inside a `<canvas content="drawable">`, for a picture that Chrome itself paints (domnative.ts).
+   * `nativeUi` sets it. A `Surface` does not work on such an interface.
+   */
+  native?: boolean;
 }
 
 const PSEUDO = ['before', 'after'] as const;
@@ -58,7 +63,7 @@ export class DomUi {
   static async create(o: DomUiOptions): Promise<DomUi> {
     const ui = new DomUi(o);
     const head = (o.styles ?? []).map((s) => `<link rel="stylesheet" href="${s}">`).join('') + (o.css ?? []).map((s) => `<style>${s}</style>`).join('');
-    ui.frame.srcdoc = `<!doctype html><html><head>${head}<style>[data-pve-before]::before,[data-pve-after]::after{content:none!important}</style></head><body>${o.html}</body></html>`;
+    ui.frame.srcdoc = `<!doctype html><html><head>${head}<style>[data-pve-before]::before,[data-pve-after]::after{content:none!important}</style></head><body>${o.native ? `<canvas content="drawable" data-pve-host style="display:block;width:${o.width ?? W}px;height:${o.height ?? H}px"><div style="position:relative;width:${o.width ?? W}px;height:${o.height ?? H}px">${o.html}</div></canvas>` : o.html}</body></html>`;
     const { promise: loaded, resolve } = Promise.withResolvers<void>();
     ui.frame.addEventListener('load', () => resolve(), { once: true });
     document.body.appendChild(ui.frame);
@@ -139,6 +144,7 @@ export class DomUi {
 
   /** A surface of element `el` (or the element that matches it) and its subtree, at `res` canvas px per CSS px. */
   surface(el: string | HTMLElement, o: { res?: number } = {}): Surface {
+    if (this.doc.querySelector('[data-pve-host]')) throw new Error('dom: a native interface has no interpreted surfaces: name them in the `surfaces` of nativeUi');
     const s = new Surface(this, typeof el === 'string' ? this.$(el) : el, o.res ?? 1);
     this.surfaces.push(s);
     return s;
@@ -214,6 +220,13 @@ export class DomUi {
     if (this.restyled) this.drive();
   }
 
+  /** True when the DOM changed, or `invalidate()` ran, since the last call (or since `sync()`). For a native interface. */
+  touched(): boolean {
+    const was = this.restyled || this.observer.takeRecords().length > 0;
+    this.restyled = false;
+    return was;
+  }
+
   /** Drops the mutation records of the interpreter's own changes (pseudo-elements, transforms off for a read). */
   drop() {
     this.observer.takeRecords();
@@ -256,17 +269,69 @@ export class DomUi {
   dispose() {
     for (const s of this.surfaces) s.dispose();
     this.observer.disconnect();
-    this.frame.remove();
+    const host = this.doc.querySelector('[data-pve-host]');
+    if (!host) {
+      this.frame.remove();
+      return;
+    }
+    // Chrome 159 crashes the page when a frame goes with a drawable canvas in it: the canvas goes first, and the frame
+    // after the browser rendered without it (a hidden tab renders nothing: the empty frame stays until it shows)
+    host.remove();
+    requestAnimationFrame(() => requestAnimationFrame(() => this.frame.remove()));
   }
 }
 
-const QUAD = (() => {
+/** The unit quad of a picture: x right, y down, from its top left corner. */
+export const QUAD = (() => {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2));
   g.setIndex([0, 1, 2, 0, 2, 3]);
   return g;
 })();
+
+/**
+ * The texture of a canvas that holds an interface: sRGB values with premultiplied alpha. The texture keeps them as they
+ * are, so the GPU filters (and makes the mipmaps of) premultiplied values: a turned or small picture has no dark or
+ * light fringe.
+ */
+export function pictureTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.premultiplyAlpha = true;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.anisotropy = 16;
+  return texture;
+}
+
+/** The material that shows a `pictureTexture`. Uniforms: `map`, `opacity`, `display` (1: the colours of the style sheet, 0: as light in an HDR picture). */
+export function pictureMaterial(map: THREE.Texture | null): THREE.RawShaderMaterial {
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: /* glsl */ `precision highp float;
+      in vec3 position; in vec2 uv; uniform mat4 projectionMatrix, modelViewMatrix; out vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */ `precision highp float;
+      in vec2 vUv; out vec4 fragColor; uniform sampler2D map; uniform float opacity, display;
+      ${UNSHOULDER_GLSL}
+      vec3 linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+      void main() {
+        vec4 p = texture(map, vUv);
+        if (p.a <= 0.0) discard;
+        vec3 c = linear(min(p.rgb / p.a, vec3(1.0)));
+        // display 1: the colours of the interface arrive on the screen as the style sheet gives them.
+        // Not over 2.0: from there the tone shoulder of the engine turns a bright colour to white.
+        c = mix(c, min(unshoulder(c), vec3(2.0)), display);
+        fragColor = vec4(c * p.a, p.a) * opacity;
+      }`,
+    uniforms: { map: { value: map }, opacity: { value: 1 }, display: { value: 1 } },
+    side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  });
+}
 
 /** One element of the interface as an object: `object` has its origin at the top left of the border box, y down, 1 unit = 1 CSS px. */
 export class Surface {
@@ -295,38 +360,8 @@ export class Surface {
     // a canvas of the frame's document draws with the fonts of the frame
     this.canvas = ui.doc.createElement('canvas');
     this.ctx = this.canvas.getContext('2d', { willReadFrequently: true })!;
-    // The canvas holds sRGB values with premultiplied alpha. The texture keeps them as they are, so the GPU filters
-    // (and makes the mipmaps of) premultiplied values: a turned or small picture has no dark or light fringe.
-    this.texture = new THREE.CanvasTexture(this.canvas);
-    this.texture.premultiplyAlpha = true;
-    this.texture.colorSpace = THREE.NoColorSpace;
-    this.texture.generateMipmaps = true;
-    this.texture.minFilter = THREE.LinearMipmapLinearFilter;
-    this.texture.magFilter = THREE.LinearFilter;
-    this.texture.anisotropy = 16;
-    this.material = new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: /* glsl */ `precision highp float;
-        in vec3 position; in vec2 uv; uniform mat4 projectionMatrix, modelViewMatrix; out vec2 vUv;
-        void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: /* glsl */ `precision highp float;
-        in vec2 vUv; out vec4 fragColor; uniform sampler2D map; uniform float opacity, display;
-        ${UNSHOULDER_GLSL}
-        vec3 linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
-        void main() {
-          vec4 p = texture(map, vUv);
-          if (p.a <= 0.0) discard;
-          vec3 c = linear(min(p.rgb / p.a, vec3(1.0)));
-          // display 1: the colours of the interface arrive on the screen as the style sheet gives them.
-          // Not over 2.0: from there the tone shoulder of the engine turns a bright colour to white.
-          c = mix(c, min(unshoulder(c), vec3(2.0)), display);
-          fragColor = vec4(c * p.a, p.a) * opacity;
-        }`,
-      uniforms: { map: { value: this.texture }, opacity: { value: 1 }, display: { value: 1 } },
-      side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true,
-      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
-    });
+    this.texture = pictureTexture(this.canvas);
+    this.material = pictureMaterial(this.texture);
     this.mesh = new THREE.Mesh(QUAD, this.material);
     this.mesh.frustumCulled = false;
     this.object.add(this.mesh);
