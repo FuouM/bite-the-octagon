@@ -36,8 +36,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:68
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:76 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:69
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:77 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -121,6 +121,17 @@ The glass of a 4:3 CRT in a lit room (see `litview.ts`): - `CrtTube`: it shows t
 - class `class CrtTube` crt.ts:113
   - screen, draw(), dispose()
 - types: `TubeOpts` :94
+
+## @pve/engine/cursor
+
+A mouse cursor that moves as a hand moves it. `cursorTrack` takes a list of acts (go there and click at this time, drag this for so long) and gives the cursor at any time, as a pure function of it. A move takes the time that a hand needs f…
+
+- fn `travelTime(dist: number)` cursor.ts:61 — The time a hand takes for a move of `dist` px when nothing hurries it (s).
+- class `class CursorTrack` cursor.ts:101
+  - at()
+- fn `cursorTrack(acts: readonly CursorAct[], o: CursorOpts)` cursor.ts:165 — The cursor of a list of acts, sorted by time.
+- fn `drawCursor(c: CanvasRenderingContext2D, s: CursorState, o: CursorLook = {})` cursor.ts:186 — Draws the cursor `s` with its hot spot at its place.
+- types: `Vec2` :10, `CursorAct` :12, `CursorOpts` :27, `CursorState` :38, `CursorLook` :167
 
 ## @pve/engine/depthsort
 
@@ -1154,6 +1165,15 @@ Typography: font registry (Canvas2D via FontFace + outlines via opentype.js), gl
   - text(), has(), grow(), draw()
 - fn `bigText(f: PixelFont, text: string, n: number, r1: number, r2 = 0): { ink: Mask; edge: Mask; outer: Mask | null }` type.ts:520 — Big type: `text` scaled n times, an inner outline of r1 px in `edge` and an outer one of r2 px in `outer`.
 - types: `Glyph` :88, `TextLayout` :94, `VCell` :254, `Pixels` :328, `PixelGlyph` :330
+
+## @pve/engine/typing
+
+Text that a person types: `typing` gives each key its time, and the text at any time as a pure function of it. The gaps between the keys are uneven: a pause before a word and after a mark, a fast second key of a pair. With `mistakes`, a fi…
+
+- class `class Typing` typing.ts:48
+  - keys, end, at()
+- fn `typing(text: string, o: TypingOpts)` typing.ts:98 — The keys of `text`.
+- types: `TypingOpts` :7, `Key` :19, `TypedState` :28
 
 ## @pve/engine/ui
 
