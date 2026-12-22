@@ -7,7 +7,7 @@
 // video/assets/ (little-endian, row-major): `<name>.time.f64` (footage seconds of each frame), `<name>.kp2d.f32` (133
 // COCO-WholeBody points: x, y in source px, score), `<name>.root.f32` (x, y in performer heights from the first frame,
 // y down; the size of the performer in px), `<name>.contact.u8` (right, left foot planted), `<name>.face.f32` (face
-// fields, `MOCAP_FACE`) and `<name>.pose.<rig>.f32` (the fields of a rig). The header holds the SHA-256 of each
+// fields, `MOCAP_FACE`, and `MOCAP_GAZE` when the face model gives gaze) and `<name>.pose.<rig>.f32` (the fields of a rig). The header holds the SHA-256 of each
 // channel file, so the code version of a scene that names the header asset changes when the bake changes.
 //
 // The retarget (`retarget2d`) is the same for every figure body: a rig module gives its body, its height and the
@@ -23,7 +23,10 @@ export const TRACK_KIND = 'pve-track';
  *  `MouthShape` (open, round 0..1; wide, smile -1..1), and the face score 0..1 (how sure the points are). */
 export const MOCAP_FACE = ['eyeOpenL', 'eyeOpenR', 'browLift', 'browTilt', 'open', 'wide', 'round', 'smile', 'score'] as const;
 export type MocapFaceField = (typeof MOCAP_FACE)[number];
-export type MocapFace = Record<MocapFaceField, number>;
+/** The gaze: two more columns after `MOCAP_FACE`, only in a track whose face model gives gaze. -1..1 each, 0 the
+ *  performer's usual gaze in the clip, as `FaceParams.look` (x toward the performer's left, y down). */
+export const MOCAP_GAZE = ['lookX', 'lookY'] as const;
+export type MocapFace = Record<MocapFaceField, number> & Partial<Record<(typeof MOCAP_GAZE)[number], number>>;
 
 /** One channel of a track: a flat binary file in video/assets/ and its shape. */
 export interface TrackChannel {
@@ -128,7 +131,7 @@ export function validateTrack(doc: unknown): { header?: TrackHeader; problems: s
       const c = ch[name];
       if (isRecord(c) && Array.isArray(c.dims) && c.dims.length !== d) out.push(`channels.${name}.dims: ${d} numbers`);
     }
-    if (isRecord(ch.face) && Array.isArray(ch.face.fields) && ch.face.fields.join() !== MOCAP_FACE.join()) out.push(`channels.face.fields: ${MOCAP_FACE.join(', ')}`);
+    if (isRecord(ch.face) && Array.isArray(ch.face.fields) && ch.face.fields.join() !== MOCAP_FACE.join() && ch.face.fields.join() !== [...MOCAP_FACE, ...MOCAP_GAZE].join()) out.push(`channels.face.fields: ${MOCAP_FACE.join(', ')}, and none or both of ${MOCAP_GAZE.join(', ')}`);
   }
   if (!Array.isArray(doc.models) || !doc.models.every((m) => isRecord(m) && typeof m.id === 'string' && typeof m.sha256 === 'string' && SHA.test(m.sha256) && typeof m.licence === 'string' && (m.use === 'commercial-ok' || m.use === 'non-commercial'))) out.push("models: [{ id, sha256, licence, use: 'commercial-ok' | 'non-commercial' }]");
   if (doc.use !== 'commercial-ok' && doc.use !== 'non-commercial' && doc.use !== 'unknown') out.push('use: commercial-ok, non-commercial or unknown');
@@ -140,8 +143,9 @@ export function validateTrack(doc: unknown): { header?: TrackHeader; problems: s
 /** A column of a pose channel: a path into the pose (`yaw`, `footR.1`, `mouthShape.open`). `wrap`: an angle whose
  *  samples are unwrapped by this period before they are stored (2 pi for rad, 4 for turns), so a sample between two
  *  frames never spins the long way. `choices`: a named field, stored as the index of its name; it switches at the half
- *  between two frames. */
-export interface MocapField { path: string; wrap?: number; choices?: readonly string[] }
+ *  between two frames. `gaze`: a field that a bake writes only when its face model gives gaze, so a scene keeps the
+ *  gaze of its own base pose with the other tracks. */
+export interface MocapField { path: string; wrap?: number; choices?: readonly string[]; gaze?: true }
 
 /** The channels of a bake that the foot planting reads: footage seconds, contacts (right, left per frame) and the
  *  root (x, y in performer heights, size; 3 per frame). */
@@ -317,13 +321,13 @@ export class Mocap {
     return [out[0]!, out[1]!, out[2]!];
   }
 
-  /** The face fields at song time u (`MOCAP_FACE`). */
+  /** The face fields at song time u (`MOCAP_FACE`, and `MOCAP_GAZE` when the track has them). */
   face(u: number, o: MocapSample = {}): MocapFace {
     const r = this.data.face;
     if (!r) throw new Error('mocap: the track has no face channel loaded');
-    const out = new Float32Array(MOCAP_FACE.length);
-    this.row(r, MOCAP_FACE.length, this.frameAt(this.footageTime(u, o)), out);
-    return Object.fromEntries(MOCAP_FACE.map((k, i) => [k, out[i]!])) as MocapFace;
+    const fields = this.header.channels.face?.fields ?? MOCAP_FACE, out = new Float32Array(fields.length);
+    this.row(r, fields.length, this.frameAt(this.footageTime(u, o)), out);
+    return Object.fromEntries(fields.map((k, i) => [k, out[i]!])) as MocapFace;
   }
 
   /** Which feet are planted at song time u: [right, left], from the nearer frame. */
@@ -666,7 +670,7 @@ const HANDS = ['open', 'fist'] as const;
 /** The face and hand fields of `mocapParts`, for a figure with the face of `figure/face` and the hands of
  *  `figure/hand`. */
 export const MOCAP_PART_FIELDS: readonly MocapField[] = [
-  { path: 'eyeOpenR' }, { path: 'eyeOpenL' }, { path: 'browLift' }, { path: 'browTilt' },
+  { path: 'eyeOpenR' }, { path: 'eyeOpenL' }, { path: 'look.0', gaze: true }, { path: 'look.1', gaze: true }, { path: 'browLift' }, { path: 'browTilt' },
   { path: 'mouthShape.viseme', choices: VISEMES }, { path: 'mouthShape.open' }, { path: 'mouthShape.wide' }, { path: 'mouthShape.round' },
   { path: 'mouthShape.smile' }, { path: 'mouthShape.teeth' }, { path: 'mouthShape.tongue' },
   { path: 'handR', choices: HANDS }, { path: 'handL', choices: HANDS },
@@ -676,15 +680,15 @@ export const MOCAP_PART_FIELDS: readonly MocapField[] = [
 const FIST = 0.42;
 
 /**
- * The face (`figure/face`: eyes, brows, a continuous mouth) and the hands (`figure/hand`: open or fist) of a record.
+ * The face (`figure/face`: eyes, the gaze when the record has it, brows, a continuous mouth) and the hands (`figure/hand`: open or fist) of a record.
  * The viseme is the nearest vowel shape of the tracked mouth; a scene that has the lyrics takes the lip-sync viseme
  * with `blendMouth`.
  */
-export function mocapParts(rec: MocapRecord): { eyeOpenR: number; eyeOpenL: number; browLift: number; browTilt: number; mouthShape: MouthShape; handR: 'open' | 'fist'; handL: 'open' | 'fist' } {
+export function mocapParts(rec: MocapRecord): { eyeOpenR: number; eyeOpenL: number; look?: [number, number]; browLift: number; browTilt: number; mouthShape: MouthShape; handR: 'open' | 'fist'; handL: 'open' | 'fist' } {
   const f = rec.face;
   const viseme = f.open < 0.15 ? 'closed' : f.round > 0.5 ? (f.open < 0.4 ? 'u' : 'o') : f.wide > 0.4 ? (f.open > 0.4 ? 'e' : 'i') : 'a';
   return {
-    eyeOpenR: f.eyeOpenR, eyeOpenL: f.eyeOpenL, browLift: f.browLift, browTilt: f.browTilt,
+    eyeOpenR: f.eyeOpenR, eyeOpenL: f.eyeOpenL, ...(f.lookX !== undefined && f.lookY !== undefined ? { look: [f.lookX, f.lookY] as [number, number] } : {}), browLift: f.browLift, browTilt: f.browTilt,
     mouthShape: { viseme, open: f.open, wide: f.wide, round: f.round, smile: f.smile, teeth: 0.3 * f.open, tongue: 0 },
     handR: (rec.curlR ?? 0) > FIST ? 'fist' : 'open', handL: (rec.curlL ?? 0) > FIST ? 'fist' : 'open',
   };

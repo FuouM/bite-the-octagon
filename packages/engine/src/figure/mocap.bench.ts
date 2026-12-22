@@ -10,8 +10,8 @@ export const bench: EffectBench[] = [
     kind: 'helper',
     async setup() {
       const m = await import('./mocap');
-      const n = 5400, fields = [...m.MOCAP_BODY_FIELDS.map((f) => f.path), 'handR', 'handL', 'eyeOpenR', 'eyeOpenL', 'browLift', 'mouthShape.open'];
-      const time = new Float64Array(n), pose = new Float32Array(n * fields.length), root = new Float32Array(n * 3), face = new Float32Array(n * m.MOCAP_FACE.length);
+      const n = 5400, fields = [...m.MOCAP_BODY_FIELDS.map((f) => f.path), 'handR', 'handL', 'eyeOpenR', 'eyeOpenL', 'look.0', 'look.1', 'browLift', 'mouthShape.open'], faceCols = [...m.MOCAP_FACE, ...m.MOCAP_GAZE];
+      const time = new Float64Array(n), pose = new Float32Array(n * fields.length), root = new Float32Array(n * 3), face = new Float32Array(n * faceCols.length);
       for (let i = 0; i < n; i++) time[i] = i / 29.97;
       for (let i = 0; i < pose.length; i++) pose[i] = Math.sin(i * 0.37) * 0.5;
       for (let i = 0; i < n; i++) pose[i * fields.length + fields.indexOf('handR')] = i % 7 < 3 ? 1 : 0;
@@ -20,7 +20,7 @@ export const bench: EffectBench[] = [
         v: 1, kind: m.TRACK_KIND, source: { asset: 'clip', file: 'clip.mp4', sha256: sha, fps: 29.97, frames: n, size: [1080, 1920], from: 0, to: n / 29.97 },
         sync: { offset: 0, speed: 1, from: 'manual' }, person: { id: 1, pick: 'largest' }, clean: { threshold: 0.3, gap: 0.25, smooth: 0.04 },
         channels: {
-          time: ch('b.time.f64', [n]), root: ch('b.root.f32', [n, 3]), face: ch('b.face.f32', [n, m.MOCAP_FACE.length], { fields: [...m.MOCAP_FACE] }),
+          time: ch('b.time.f64', [n]), root: ch('b.root.f32', [n, 3]), face: ch('b.face.f32', [n, faceCols.length], { fields: faceCols }),
           'pose.rig': ch('b.pose.rig.f32', [n, fields.length], { fields, rig: 'rig', choices: { handR: ['open', 'fist'], handL: ['open', 'fist'] } }),
         },
         models: [], use: 'unknown',

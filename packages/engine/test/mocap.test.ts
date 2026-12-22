@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { fadeGaps, Mocap, validateTrack, type TrackHeader } from '../src/figure/mocap.ts';
+import { fadeGaps, MOCAP_FACE, MOCAP_GAZE, Mocap, mocapParts, validateTrack, type MocapRecord, type TrackHeader } from '../src/figure/mocap.ts';
 
 const SHA = 'ab'.repeat(32);
 
@@ -88,6 +88,34 @@ describe('Mocap sampler', () => {
 
   it('throws for a rig whose pose is not loaded', () => {
     expect(() => make().pose('teto', 0)).toThrow("no loaded pose for rig 'teto'");
+  });
+});
+
+describe('the face channel', () => {
+  const make = (fields: readonly string[]) => {
+    const h = header(2, ['yaw']), W = fields.length;
+    (h.channels as Record<string, unknown>).face = { file: 'a.face.f32', dims: [2, W], sha256: SHA, fields: [...fields] };
+    const v = validateTrack(h);
+    return { problems: v.problems, face: () => new Mocap(v.header!, { time: Float64Array.from([0, 1]), face: Float32Array.from({ length: 2 * W }, (_, i) => (i < W ? 0 : i - W)), pose: {} }).face(0.5) };
+  };
+  const look = (face: ReturnType<ReturnType<typeof make>['face']>) => mocapParts({ face } as MocapRecord).look;
+
+  it('reads the gaze columns into the look of a pose', () => {
+    const t = make([...MOCAP_FACE, ...MOCAP_GAZE]);
+    expect(t.problems).toEqual([]);
+    expect(look(t.face())).toEqual([4.5, 5]);
+  });
+
+  it('still reads a track without gaze, and gives the pose no look', () => {
+    const t = make(MOCAP_FACE), f = t.face();
+    expect(t.problems).toEqual([]);
+    expect(f.score).toBe(4);
+    expect('lookX' in f).toBe(false);
+    expect(look(f)).toBeUndefined();
+  });
+
+  it('refuses half a gaze', () => {
+    expect(make([...MOCAP_FACE, 'lookX']).problems.join()).toContain('channels.face.fields');
   });
 });
 
