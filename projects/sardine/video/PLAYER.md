@@ -8,13 +8,13 @@ This file is the reference for the shared modules that every v5 scene uses. The 
 |---|---|
 | `scenes/_playerTypes.ts`, `_playerTrack.ts`, `_playerChrome.ts`, `_playerWindows.ts`, `_playerRig.ts` | The inputs, the state types and the window rectangles (`_playerTypes`). The input track `PlayerTrack` (`_playerTrack`). The chrome text, the handle, the banner and the cursor (`_playerChrome`). The text-window layout and the window factories (`_playerWindows`). The window compositor `PlayerRig` (`_playerRig`). |
 | `scenes/_playerCams.ts`, `_rideMusic.ts` | The camera modes (`HeadCam`, `MapCam`, `RideCam`, `FixedCam`, `FishCam`). The kick bounce (`_rideMusic`). |
-| `scenes/_fonts.ts`, `_kana.ts`, `_subtitle.ts`, `_typing.ts` | Fonts, the `ko` and `ca` lanes, `writtenOf` (`_fonts`). Big kana, the 45 degree fall, `printKana` (`_kana`). The subtitle (`_subtitle`). The typing prompt (`_typing`). |
+| `scenes/_fonts.ts`, `_kana.ts`, `_typing.ts` | Fonts, the `ko` and `ca` lanes, `writtenOf` (`_fonts`). Big kana, the 45 degree fall, `printKana` (`_kana`). The typing prompt (`_typing`). |
 | `scenes/_captionCarriers.ts` | v7: the lyric carrier kit (see "v7 kit"). |
 | `scenes/_ticket.ts`, `scenes/_duckboard.ts` | `Ticket` (the lyric printed on it, punch holes) and `Duckboard` (the lyric painted on the slats). |
 | `@pve/engine/litview`, `@pve/engine/textlayer` | `LitView(w, h)` makes a sized view for a window. `TextLayer.rect`, `shade` and `sink` are fast. |
 | `lanes.json` | The `ko` and `ca` lyric lines. `make-lanes.ts` writes it from the song folder. A test checks that it is up to date. |
 | `@pve/engine/gl` `setMissing` | The missing-texture material and the swap. |
-| `scenes/_editor.ts` | The map kit. v6: the tool icons (`Ui.toolIcon`), `trainMarker`, `placeTrainMarker`, `HoverArrow`. |
+| `scenes/_editor.ts` | The map kit. v6: `trainMarker`, `placeTrainMarker`, `HoverArrow`. |
 
 ## Rules
 
@@ -58,7 +58,7 @@ Aim the cursor with `TOOLBAR.*`, `winButtons(rect, maximized)`, `titleGrab(rect)
 |---|---|
 | `HeadCam` | Room. Fixed eye, turns of about 0.25 s with a few degrees of overshoot, breathing of 4 mm at 0.3 Hz. `slow` stretches every turn in time: the interlude uses 1.6 (0.4 s, a person who looks round). |
 | `MapCam` | Map. Orthographic, 30 degree pitch, yaw in 90 degree steps, three zoom notches, pan and follow from the track. |
-| `RideCam` | Train. A spring arm in the train frame: `chase34`, `side`, `low` (the hip view), `nose` (a close-up beside the front of the car), `cabin`. Kick bounce from MIDI kick times (`kickAmp`, default 0.035 m; `onRails` keeps it to the time on rails), impact shake. The `pose` callback is the arm's pose, not the train's: the bridge gives it a damped pitch, so the horizon stays more level while the train drops. v7 had `music` moves (see "v7 kit"): v8 does not use them, the camera never moves on the music. |
+| `RideCam` | Train. A spring arm in the train frame: `chase34`, `side`, `low` (the hip view), `nose` (a close-up beside the front of the car), `cabin`. Kick bounce from MIDI kick times (`kickAmp`, default 0.035 m, `onRails` keeps it to the time on rails), impact shake. The `pose` callback is the arm's pose, not the train's: the bridge gives it a damped pitch, so the horizon stays more level while the train drops. v7 had `music` moves (see "v7 kit"): v8 does not use them, the camera never moves on the music. |
 | `FixedCam` | A window camera bolted to a place. `near: 0.01` for macro shots. A security cam zooms in steps: `notches: [{ at, pos, target, fov }]` in time order. Each notch takes 4 frames and moves from the place before it with a smooth step. |
 | `FishCam` | The `[FISH CAM]` window: a tight lens on the sardine in the car, bolted to the car (see "v7 kit"). |
 
@@ -84,7 +84,7 @@ view.present(r, out, output, text);
 
 ### Tools and the cursor
 
-`Tool` has 14 values: the four of v5 and `V6_TOOLS` (`bend`, `poke`, `punch`, `delete`, `zone`, `disaster`, `flower`, `wind`, `pickup`, `loadstate`). Each has a 13 px icon (`Ui.toolIcon(tool, cx, cy)`).
+`Tool` has 14 values: the four of v5 and `V6_TOOLS` (`bend`, `poke`, `punch`, `delete`, `zone`, `disaster`, `flower`, `wind`, `pickup`, `loadstate`). Each has a 13 px icon (`toolIcons(ui)(tool, cx, cy)` of `_toolIcons.ts`).
 
 - The four v5 buttons stay in the bottom bar. The ten v6 buttons sit in the top bar, right of the menu buttons. They show only with `new PlayerRig({ ..., tools: true })`, so the v5 scenes do not change.
 - `toolButton(tool)` gives the rectangle of any button, for the cursor to aim at.
@@ -219,7 +219,7 @@ The video draws no English line. The web player shows the English as its subtitl
 
 ### The missing texture
 
-`_missing.ts` has one unlit material: magenta (#ff00ff) and black cells, no filtering, no fog. The UVs of the kit point into the atlas, so the shader computes the checker from the object-space position, on the plane of the strongest axis of the object-space normal. A mesh shows 8 x 8 cells along its longest side (`MISSING_CELLS`). Instanced meshes work.
+`missingMaterial` of `@pve/engine/gl` is one unlit material: magenta (#ff00ff) and black cells, no filtering, no fog. The UVs of the kit point into the atlas, so the shader computes the checker from the object-space position, on the plane of the strongest axis of the object-space normal. A mesh shows 8 x 8 cells along its longest side (`MISSING_CELLS`). Instanced meshes work.
 
 | Function | Does |
 |---|---|
@@ -255,19 +255,19 @@ Each carrier shows the full line and lands each unit on its calibrated start wit
 | DIVA lyric bar | `drawDivaBar(l, fonts, line, t, { y?, n?, lead? })` | invert |
 
 - `PaintedText` lays the line out on a small `TextLayer` (`new TextLayer(w, h, THREE.SRGBColorSpace)`, same pixel layout as the 640x360 layer) and repaints it once for each video frame, only while the mesh shows. `lit: true` gives a Lambert material (road paint, slats), otherwise an unlit one with the HDR strength `emit` (sky dome, banners: above 1 it blooms). `ghost` shows the unsung units dim (a header that lights syllable by syllable). `geometry` can be any geometry with UVs 0..1 (a `SphereGeometry` slice seen from the inside with `scale.x = -1` for the dome). `layoutAtUnit(fonts, line, k, n, cx, y)` gives the `layout` that puts unit `k` on a small surface, with `only: (g) => g.unit === k` (one syllable for each slat).
-- `LetterGates` builds each glyph once as block letters (the font pixels merged by row, `cell` metres for a pixel, default 0.5: a glyph is 7 m tall). A gate stands at `place(unit, glyph)` = `{ pos, yaw, cell? }`; `yaw` π/2 faces a train that runs along +x. Each unit appears on its start with a slam (3x, 2x, 1x) and stays until `gone(unit)`. Gates in one line along the view axis would stack.
+- `LetterGates` builds each glyph once as block letters (the font pixels merged by row, `cell` metres for a pixel, default 0.5: a glyph is 7 m tall). A gate stands at `place(unit, glyph)` = `{ pos, yaw, cell? }`. `yaw` π/2 faces a train that runs along +x. Each unit appears on its start with a slam (3x, 2x, 1x) and stays until `gone(unit)`. Gates in one line along the view axis would stack.
 - `printKana`, `drawKana` and `drawGlyph` take an `Ink` (anything with `sink` and `rect`): a `TextLayer` of any size.
 - Status bars hold dry telemetry only (`CAR 1  58 km/h`, `STN ？  ARRIVING`, `TEX 0x00FF00FF  MISSING 7/17`, `sv_wind 0.0`). No lyric, no prose.
 - `Jellyfish` (`_jelly.ts`): see "The jellyfish" below.
 
 ### The jellyfish (`_jelly.ts`)
 
-`new Jellyfish(atlas, mat, { size?, glow?, phase? })`, `root` into the scene. Size 1 is 1.68 m (`JELLY_HEIGHT`): a bell 0.62 m wide, 10 long tentacles (1.4 m) and 4 short oral arms, all pale blue and emissive (the colour of this creature only). The bell is a mesh; the tentacles are two `InstancedMesh`es whose matrices are written once for each call (about 120 segments). A pose depends on t and its arguments only.
+`new Jellyfish(atlas, mat, { size?, glow?, phase? })`, `root` into the scene. Size 1 is 1.68 m (`JELLY_HEIGHT`): a bell 0.62 m wide, 10 long tentacles (1.4 m) and 4 short oral arms, all pale blue and emissive (the colour of this creature only). The bell is a mesh. The tentacles are two `InstancedMesh`es whose matrices are written once for each call (about 120 segments). A pose depends on t and its arguments only.
 
 | Call | Pose |
 |---|---|
 | `drift(t, p, { v?, yaw? })` | floats at `p` (the rim of the bell): the bell pulses every 2.4 s (`pulse(t)`), a slow bob, turn and tilt. The tentacles trail behind the velocity `v` |
-| `hold(t, { anchor, right, up, span }, { size?, grip?, drape?, lift? })` | the desktop buddy. The bell sits on the bar (rim `lift` above `anchor`), the root takes the frame of the bar. Tentacle 0 grips the right end and tentacle 5 the left end (an arc that sags and curls round the end; `grip` 0..1), the others hang in front of the window by `drape`. Default `size` = `span / 2.6` |
+| `hold(t, { anchor, right, up, span }, { size?, grip?, drape?, lift? })` | the desktop buddy. The bell sits on the bar (rim `lift` above `anchor`), the root takes the frame of the bar. Tentacle 0 grips the right end and tentacle 5 the left end (an arc that sags and curls round the end, `grip` 0..1), the others hang in front of the window by `drape`. Default `size` = `span / 2.6` |
 | `holdWindow(t, cam, rect, depth, o?)` | `hold` for a window `rect` [x, y, w, h] of the 640 x 360 frame, `depth` metres in front of `cam` (`screenPoint` gives the corners) |
 | `tip(k)` | world position of the tip of long tentacle `k` |
 
@@ -296,7 +296,7 @@ const windOn = t0 === null || t < t0;                 // a pure function of t
 | `phase`, `since` | `grab` (0.14 s), `carry`, `drop` (from the release, for 1.5 s: the scene lets the sardine fall). Null before the grab and after the drop. |
 | `pos`, `from`, `to` | The hand, and where the carry began and ends (screen px). |
 | `lift` | 0..1 over the grab. |
-| `swing`, `swingVel` | The angle of the hanging fish off the vertical (rad, + toward screen right; soft limit 1.15) and its rate. A pendulum of 0.35 m driven by the hand (it sees the hand through a 0.1 s mean), light damping, compiled once from the path. `scale`: screen px per metre, default 60. |
+| `swing`, `swingVel` | The angle of the hanging fish off the vertical (rad, + toward screen right, soft limit 1.15) and its rate. A pendulum of 0.35 m driven by the hand (it sees the hand through a 0.1 s mean), light damping, compiled once from the path. `scale`: screen px per metre, default 60. |
 | `wriggle`, `amp` | The phase of the tail beat (rad) and how hard it beats (0..1, harder when the swing is fast). |
 
 `Fish.dangle(anchor, swing, wriggle, amp, { side, lift, restY })` (`_fish.ts`) poses the fish from it: at `lift` 0 it lies on the ground along `side`, at 1 it hangs head down from `anchor` (the grip in the world: the scene puts the cursor on a plane of the hold height). After the drop the scene lets it fall from the hand and keeps the swing.

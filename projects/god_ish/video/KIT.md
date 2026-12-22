@@ -11,7 +11,7 @@ Use: find the module and the export here, then read only that range (`file:line`
 | `bored.ts` | 891 | _page, _era_screen, bored-fx |
 | `broadsheet.ts` | 420 | _page, _era_press, broadsheet-body, broadsheet-type |
 | `carbons.ts` | 358 | _page, _era_typewriter, carbons-tray, carbons-sheet |
-| `divider.ts` | 370 | _page, _era_parrot, parrot-ngram, parrot-ime, parrot-ui |
+| `divider.ts` | 371 | _page, _era_parrot, parrot-ngram, parrot-ime, parrot-ui |
 | `drums.ts` | 134 | _page, _era_riso, riso-drums, riso |
 | `entries.ts` | 982 | _page, _era_modern, voice-call |
 | `epigone.ts` | 912 | _page, _era_textish, epigone-ish, epigone-page |
@@ -21,12 +21,12 @@ Use: find the module and the export here, then read only that range (`file:line`
 | `new.ts` | 471 | _page, _era_script, new-script, new-hand, _knot, new-looks |
 | `original.ts` | 315 | _page, _era_manuscript, voice-call, new-script, _era_script, original-shakyo, original-illuminated, feed-plan |
 | `parrot.ts` | 616 | _page, _era_parrot, parrot-ngram, parrot-ime, parrot-ui |
-| `peel.ts` | 431 | _page, epigone-ish |
+| `peel.ts` | 433 | _page, epigone-ish |
 | `riso.ts` | 348 | _page, _era_riso, riso-drums |
 | `theme.ts` | 72 | _page |
 | `thumbnail.ts` | 71 | _page, _era_modern |
 | `tiny.ts` | 372 | _page, _era_screen, tiny-chrome, tiny-pops, tiny-post |
-| `voice.ts` | 266 | _page, _era_modern, _era_textish, voice-call |
+| `voice.ts` | 268 | _page, _era_modern, _era_textish, voice-call |
 
 - `bored.ts`: Plate 6 · Bored (screen). A chat app in the dark: a server rail, a channel sidebar, the message list, an input bar, the members. The sermon (lines 37-40) is the history at the top of the channel; each sung line arrives as messages from the users, with a typing indicator before each one, and every message is a reply th…
 - `broadsheet.ts`: Plate 2 · Broadsheet (movable type). A Japanese newspaper front page: masthead with the 神 seal, tiers (段) of vertical body text, ruled. Each sung line is set as a headline on its onsets, with ruby read from the sung syllables and a small EN gloss. The press runs faster than the type: every syllable pulls an impression…
@@ -141,7 +141,7 @@ Imported by: new-looks, new, original-illuminated.
 - `strokePts(c, pts, w)` (_knot.ts:199)
 - `drawBird(c, x, y)` (_knot.ts:206) — A perched marginalia bird on the top of the vine, filled and outlined with red plumage accents.
 
-### _page.ts (504 lines)
+### _page.ts (524 lines)
 
 The page of god_ish (treatment.md): every plate draws one clean page in Canvas2D, and the surface pass prints it in the material of its era. The canvas is a code, not a picture: alpha 0          a hole in the page: the red substrate shows (rule "Red") pure red #ff0000 red ink (rubric, a seal drawn in ink) gray (r = g …
 
@@ -176,10 +176,11 @@ Imported by: _era_manuscript, _era_modern, _era_parrot, _era_press, _era_riso, _
 - `statusLine(c, gen, t, leftExtra, rightExtra, fill, paperSlip)` (_page.ts:161) — Standard status line across every scene of god_ish: Left: `GEN xx [· extra]`, Right: `[extra · ]xx.xx s`.
 - `seal(c, x, y, r, mode, family)` (_page.ts:188) — The round 神 seal: a ring and the glyph, as holes onto the red (`hole`) or in red ink.
 - type `EraDef` (_page.ts:210) — One era's material: `glsl` defines `vec3 surface(vec2 p, vec2 warp)`, which returns the sRGB colour at logica…
-- type `SurfaceOpts` (_page.ts:319)
-- const `CUT1` (_page.ts:340) — Canvas code of a hole cut after the first second impression (see SurfaceOpts.imp).
-- const `CUT2` (_page.ts:342) — Canvas code of a hole cut after the second one.
-- class `PageScene` (_page.ts:351) — A plate of god_ish: `draw` lays out the page in canvas codes (see the top of this file) and returns how to pr…
+- type `SurfaceOpts` (_page.ts:321)
+- const `CUT1` (_page.ts:342) — Canvas code of a hole cut after the first second impression (see SurfaceOpts.imp).
+- const `CUT2` (_page.ts:344) — Canvas code of a hole cut after the second one.
+- `keepOnce(ctx, draw)` (_page.ts:350) — Renders a picture of another clip that a clip keeps (`draw`) before the first frame of the clip, not at the l…
+- class `PageScene` (_page.ts:382) — A plate of god_ish: `draw` lays out the page in canvas codes (see the top of this file) and returns how to pr…
   - init(), render(f, out), dispose()
 
 ### bored-fx.ts (101 lines)

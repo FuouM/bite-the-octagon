@@ -1,6 +1,6 @@
 # Teto as an exportable character (research)
 
-Status: research only. No source file changed. The igaku video is in active work.
+Status: done, kept as a record. The package `packages/characters` (`@pve/characters`) came from this plan. The text below describes the code before the move, so its file names and line numbers in `projects/igaku/video/scenes/` are old. For the code of today, read "Puppets" in [`docs/ENGINE.md`](../ENGINE.md).
 
 Scope: how to turn Teto (the main character of `igaku`) into a character that other projects, the studio, the web player or outside tools can use. Every claim about the code has a `file:line` reference. A claim that this research did not check in the code or by a run has the tag `[INFERENCE]`.
 

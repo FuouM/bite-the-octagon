@@ -13,7 +13,7 @@ The agent workflow is in [`skills/pve/SKILL.md`](skills/pve/SKILL.md).
 
 ## Projects
 
-This repository contains five code-rendered music videos:
+This repository contains five code-rendered music videos. A sixth project, `chirumiru`, plays a Flash movie (see [`docs/SWF.md`](docs/SWF.md)).
 
 ### 1. `breaked_neuro`
 - **Watch**: [**Play it in your browser**](https://fuoum.github.io/probable-video-editor/?project=breaked_neuro) or [watch it on YouTube in 4K](https://www.youtube.com/watch?v=Tzy9nyStei8). Your browser draws every frame live to the song, so it is not a video file. It needs WebGL2, and a desktop GPU is best. A resolution list (0.5x, 1x, 2x) and fullscreen are in the player.
@@ -46,16 +46,18 @@ This repository contains five code-rendered music videos:
 ### 5. `pdoom_original` - mexicat
 - **Track**: "I'm Upping My P(doom)" (156.650 s duration).
 - **Architecture**: 22 clips and 42 scene modules with word-synced karaoke typography, GPU line batches, raymarched rooms, and procedural Shoggoth iris shaders.
-- **Treatment**: The creative concept and plate-by-plate treatment are in [`docs/TREATMENT.md`](docs/TREATMENT.md).
+- **Treatment**: The creative concept and plate-by-plate treatment are in [`projects/pdoom_original/video/treatment.md`](projects/pdoom_original/video/treatment.md).
 - **Video**: [Watch on YouTube](https://www.youtube.com/watch?v=5EoO5413dBY).
 
 ## Repository Layout
 
-- `projects/<id>/` — Project workspaces (`breaked_neuro`, `god_ish`, `sardine`, `igaku`, `pdoom_original`). Each project holds timing files from Lyric-Sync, edit definitions in `video/video.json`, scene modules in `video/scenes/`, and assets in `video/assets/`.
+- `projects/<id>/` — Project workspaces (`breaked_neuro`, `god_ish`, `sardine`, `igaku`, `pdoom_original`, `chirumiru`). Each project holds timing files from Lyric-Sync, edit definitions in `video/video.json`, scene modules in `video/scenes/`, and assets in `video/assets/`.
 - `packages/engine/` — `@pve/engine`: Three.js renderer core, post-processing pipeline (bloom, halation, grain, blur), typography, GPU line batches, HUD, the figure system for characters, and benchmark harness.
 - `packages/characters/` — `@pve/characters`: characters for the figure system (Kasane Teto).
+- `packages/mocap/` — `@pve/mocap`: Pose tracking of footage for `pve track`.
+- `packages/aviutl/` — `@pve/aviutl`: Reader of AviUtl projects for `pve aup`.
 - `packages/core/` — `@pve/core`: Schema validation for `video.json`, time expression resolver, lyric queries, and project loader.
-- `packages/cli/` — `@pve/cli`: Command-line tools for agents and human directors (`init`, `check`, `outline`, `find`, `at`, `scene new`, `still`, `look`, `board`, `probe`, `bench`, `perf`, `render`, `subs`, `notes`, `first-frame`, `gate`, `commit`, `doctor`).
+- `packages/cli/` — `@pve/cli`: Command-line tools for agents and human directors. `bun run pve help` lists the commands, and `AGENTS.md` describes each one.
 - `app/` — Web application: Bun and Vite NLE studio, program monitor, transport with audio metronome, canvas timeline, inspector, notes pins, and WebCodecs export.
 - `tests/` — Golden image regression tests and timeline parity test suites.
 
@@ -64,9 +66,9 @@ This repository contains five code-rendered music videos:
 - [Bun](https://bun.sh) (v1.4+)
 - Google Chrome (headless renderer driven via playwright-core). To use another Chrome or Chromium build, set `PVE_CHROME` to the path of its executable. When `PVE_CHROME` is not set or is empty, the commands use the installed Google Chrome. When the path is not an executable file, each command stops at once with an error that names the path. A render server (`pve serve`) serves only the commands that select the same executable.
 - FFmpeg and ffprobe (with libx264 and AAC support). `pve render` encodes with NVENC by default. Without an NVIDIA GPU, use `--encoder x264`.
+- Sibling repository `../Lyric-Sync` (see Setup in `AGENTS.md`)
 
 Run `bun run pve doctor` to check these tools. It starts Chrome as the commands do and shows a part of its error output when it does not start. It encodes a few frames with the encoder of `pve render` (`--encoder x264` checks the CPU encoder) and starts Vite with the command of the renders.
-- Sibling repository `../Lyric-Sync` (see Setup in `AGENTS.md`)
 
 ## Studio and Preview
 
@@ -96,7 +98,15 @@ Add `&t=40` to start at 40 seconds. Add `&scale=2` to preview at 4K resolution.
 | `,` / `.` | Step one frame backward or forward |
 | `[` / `]` | Jump to previous or next timeline clip |
 | `l` | Loop current clip |
-| `h` | Toggle UI visibility |
+| Home | Go to the start |
+| Page Up / Page Down | Go to the previous or next section |
+| `f` | Follow the playhead in the timeline |
+| F11 | Fullscreen |
+| `n` | Notes pane |
+| `a` | Asset library |
+| `c` | Chat pane |
+| `g` | Performance pane |
+| `m` | Metronome |
 
 ## CLI Commands
 

@@ -16,8 +16,8 @@ A SWF file is untrusted input.
 
 1. `bun run pve swf info <file.swf>` prints a JSON summary: stage, frame rate, frames, characters, the sound stream, the sprites with streamed sound, the embedded video, the frames to play (`play`), the labels and the frame scripts.
 2. `bun run pve swf init <file.swf> --bpm <n>` makes `projects/<id>/`:
-   - the song folder: the sound of the movie as `user_input/<id>.wav` (see "Sound"), a fixed beat grid at `--bpm` from `--first-downbeat` (default 0), one section `Movie`, no lyrics;
-   - the movie folder `video/assets/swf/<name>/`, a set of the asset library with the id `<name>`. The name is `<id>` with `-` for each `_`;
+   - the song folder: the sound of the movie as `user_input/<id>.wav` (see "Sound"), a fixed beat grid at `--bpm` from `--first-downbeat` (default 0), one section `Movie`, no lyrics.
+   - the movie folder `video/assets/swf/<name>/`, a set of the asset library with the id `<name>`. The name is `<id>` with `-` for each `_`.
    - `video/video.json` with one clip `movie` that plays the movie (scene `swf`, at the frame rate of the movie).
    `--from`, `--to` and `--frames` replace the frames to play that pve finds (see "The frames to play").
 3. Optional: run Lyric-Sync on the mix for tracked beats (`beatsync`) and audio features (`beatsync features`). Lyric-Sync can also add lyrics later.
@@ -41,7 +41,7 @@ The clip params `from` and `to` (0-based root frames) set the part of the movie 
 
 `pve swf init` and `pve swf audio` mix the sound as the movie plays it, frame by frame (`swfkit/node/audio`):
 
-- the streamed sound of the root and of every clip: a stream plays one frame of sound for each frame that its timeline moves forward, so a clip that stops, loops or jumps sounds as it does in Flash;
+- the streamed sound of the root and of every clip: a stream plays one frame of sound for each frame that its timeline moves forward, so a clip that stops, loops or jumps sounds as it does in Flash.
 - the event sounds that frames start (with their loops, in and out points) and stop.
 
 MP3 and raw sound decode. ADPCM, Nellymoser and Speex sounds are left out with a warning.
@@ -60,7 +60,7 @@ The kinds of characters (`shape`, `morph`, `font`, `text`, `edittext`, `sprite`,
 
 ## Embedded video
 
-Many Flash movies of the time carry a video (Sorenson H.263 or On2 VP6) and little or no vector art. `pve swf import` encodes each video stream as VP9 in WebM: browsers decode neither codec, and VP9 keeps the file near the size of the video in the SWF. `--video-crf n` sets the quality (default 36; lower is better and larger). A key frame comes every second.
+Many Flash movies of the time carry a video (Sorenson H.263 or On2 VP6) and little or no vector art. `pve swf import` encodes each video stream as VP9 in WebM: browsers decode neither codec, and VP9 keeps the file near the size of the video in the SWF. `--video-crf n` sets the quality (default 36, lower is better and larger). A key frame comes every second.
 
 Such a movie is marked: `movie.json` has `video: true`, `pve swf info` lists the streams, and `init`, `import`, `shots` and `eject` say so. The video is pixels, not shapes: an ejected scene can move, fade and tint it, but not change its picture.
 
@@ -85,7 +85,7 @@ The player, its two renderers and the rules that make them draw as Flash Player 
 - The harness draws the stage on every tick, also on a tick that it does not write. A draw can change later frames: in chirumiru, tick 1500 shows other background art when the ticks before it are not drawn.
 - The movie starts at its first frame to play, as in the pve players. In the copy of an AS1/AS2 movie, frame 0 gets `gotoAndPlay` to that frame and that frame gets `play()`, so a preloader and a title frame that waits for a click do not stop it. The harness sends an AS3 movie there with `gotoAndStop` when it loads and `play()` on the first tick. A preloader of an AS3 movie can fail inside the harness (it expects to be the main movie).
 - A tick is a pve tick: tick 0 is the first frame to play. `--from` and `--to` select the ticks to write (default: every frame to play). `--step n` writes only the ticks `from`, `from + n`, `from + 2n` and so on (default 1). All other ticks play too, so a late range or a big step takes as long as the frames that play. With `--step 10`, a movie of 3584 frames takes about 66 s. The browser window shows while it plays. The command stops the browser at the end.
-- The output goes to `<project>/out/swf-oracle/<name>/`: `<tick>.png` at stage size and `oracle.json` (`SwfOracle` of `swfkit/format/oracle`). Each frame has the clock of Flash Player (`ms`) and the root frame of an AS3 movie (`frame`; AS3 cannot read the frame of an AS1/AS2 movie, so it is -1). The capture code is `swfkit/node/oracle`. The pve command gives it the profile folder `out/cache/palemoon-profile` and the output folder.
+- The output goes to `<project>/out/swf-oracle/<name>/`: `<tick>.png` at stage size and `oracle.json` (`SwfOracle` of `swfkit/format/oracle`). Each frame has the clock of Flash Player (`ms`) and the root frame of an AS3 movie (`frame`, but AS3 cannot read the frame of an AS1/AS2 movie, so it is -1). The capture code is `swfkit/node/oracle`. The pve command gives it the profile folder `out/cache/palemoon-profile` and the output folder.
 - The command prints the missing ticks and `late`: the steps between two written frames that took more than `step + 0.5` frame times at 60 fps. Flash Player is often late at this rate. A late step does not change the frames.
 
 `bun run pve swf parity <movie> -p <id>` compares the pve frames with the Flash Player frames, tick by tick. It draws each tick at stage size with the renderer of the movie page (`--renderer gpu`, the default, or `2d`).
@@ -109,7 +109,7 @@ A converted movie is source material, as the scenes of other projects are. The s
 1. **Look.** `bun run pve swf probe -p <id> <time|a..b>` prints the display list as JSON lines: the depth path (`root/12/3`), the character, its kind, the instance name, the symbol name, the box on the 1920x1080 frame, the mask, alpha and filters, the fill colours and the text of static text. It runs in Bun, without a browser. `--at x,y` keeps only the objects whose box holds that point of the frame, the top one first. `--shapes` adds the contours of each shape: its fill or line style (`solid #rrggbb`, a gradient, `bitmap <id>`), its box in the shape's own px and its points.
 2. **Name.** `bun run pve swf symbols -p <id> [--kinds sprite] [--page n]` renders a contact sheet of the symbols (40 a page), each with its id. Write the names in `video/swf/<movie>.names.json` (`{ "cirno_body": 517 }`). The probe, the shots, the sheets and the ejected scenes use them. AS3 class names of the movie are names too.
 3. **Cut.** `bun run pve swf shots -p <id>` lists the shots: a cut is a frame where most objects of the display list are new. `--write` replaces the one swf clip of `video.json` with one clip per shot. Each brief names the symbols and the text of the shot. All `swf` clips of one movie share the movie data, the meshes and the composition target, so the memory does not grow with the number of clips.
-4. **Eject.** `bun run pve swf eject <clip> -p <id>` writes `video/scenes/<clip>.ts` and points the clip at it. The scene extends `SwfShot` (`@pve/engine/swf/shot`). It has one layer per object, at its Flash depth, with keyframe tracks: `at` (x, y in stage px, sx, sy, rot and skew in degrees), `alpha`, `cx`, `ratio` and `filters`. Keys blend linearly; a key on the next frame is a jump. A sprite plays its own timeline from `age`. From then on the file is plain scene code: change keys, add or remove layers, override `layersAt(k)` to change any layer on any frame (for example on the beats of `this.ctx.audio`), or `drawOver()` to draw more. `--force` writes over the file.
+4. **Eject.** `bun run pve swf eject <clip> -p <id>` writes `video/scenes/<clip>.ts` and points the clip at it. The scene extends `SwfShot` (`@pve/engine/swf/shot`). It has one layer per object, at its Flash depth, with keyframe tracks: `at` (x, y in stage px, sx, sy, rot and skew in degrees), `alpha`, `cx`, `ratio` and `filters`. Keys blend linearly. A key on the next frame is a jump. A sprite plays its own timeline from `age`. From then on the file is plain scene code: change keys, add or remove layers, override `layersAt(k)` to change any layer on any frame (for example on the beats of `this.ctx.audio`), or `drawOver()` to draw more. `--force` writes over the file.
 
 ### The symbol library
 
@@ -118,7 +118,7 @@ A converted movie is source material, as the scenes of other projects are. The s
 - `SwfLibrary.load(renderer, w, h, url, names)` loads a movie folder (`${this.ctx.assets}swf/<movie>/`) for the engine renderer and a frame of `w` x `h` device px.
 - `draw(layers, view, px)` draws a list of layers: `{ sym, depth, at, alpha, cx, ratio, filters, blend, mask, tick }`. `tick` is the tick of a sprite's own timeline. The sprite plays as in Flash (its `stop()` and its loops). Call it between `lib.renderer.begin(bg)` and `lib.renderer.end(out)`. `lib.renderer.clip(rect)` clips what follows to a rectangle of device px, and `lib.renderer.fillRect(rect, colour)` fills one.
 - `clip(sym, tick)` gives a sprite on a tick of its own timeline.
-- The art is data. `shape(sym)` gives the fills, lines and paths of a shape or morph to change; call `changed(sym)` after the change. `warp(sym, fn)` moves every point of a shape. `recolor(from, to, syms?)` replaces a colour. `copy(sym, name)` makes a copy under a new id, so a change does not change the other uses. `define(char, name)` adds a new character (a shape or a sprite that code builds).
+- The art is data. `shape(sym)` gives the fills, lines and paths of a shape or morph to change. Call `changed(sym)` after the change. `warp(sym, fn)` moves every point of a shape. `recolor(from, to, syms?)` replaces a colour. `copy(sym, name)` makes a copy under a new id, so a change does not change the other uses. `define(char, name)` adds a new character (a shape or a sprite that code builds).
 
 `placeMatrix(place)` turns a place into a Flash matrix. `fitView(stage, w, h)` (`swfkit/geom`) is the view that fits the stage into the frame.
 
