@@ -28,7 +28,7 @@
         "marked": "^18.2.1",
         "opentype.js": "^2.0.0",
         "soulwindow": "github:FuouM/soulwindow#v1.1.0",
-        "swfkit": "github:FuouM/swfkit#ccf051d8c1998b6f6b227ac12a2234278469b57b",
+        "swfkit": "github:FuouM/swfkit#5b0054b3e28b0a34cb6c43f6a6b6cdb1e19a45d1",
         "three": "^0.186.0",
       },
       "devDependencies": {
@@ -67,7 +67,7 @@
         "@pve/mocap": "workspace:*",
         "lyricsync": "link:lyricsync",
         "playwright-core": "^1.63.0",
-        "swfkit": "github:FuouM/swfkit#ccf051d8c1998b6f6b227ac12a2234278469b57b",
+        "swfkit": "github:FuouM/swfkit#5b0054b3e28b0a34cb6c43f6a6b6cdb1e19a45d1",
       },
     },
     "packages/core": {
@@ -82,7 +82,7 @@
       "dependencies": {
         "@dimforge/rapier3d-deterministic-compat": "0.21",
         "opentype.js": "^2.0.0",
-        "swfkit": "github:FuouM/swfkit#ccf051d8c1998b6f6b227ac12a2234278469b57b",
+        "swfkit": "github:FuouM/swfkit#5b0054b3e28b0a34cb6c43f6a6b6cdb1e19a45d1",
         "three": "^0.186.0",
       },
       "devDependencies": {
@@ -349,7 +349,7 @@
 
     "style-mod": ["style-mod@4.1.4", "", {}, "sha512-XXWIQt633/EpAFx8aZDOTjBzrCaGmhvEQlQo6MVPfa2OzO2cWo+4hV9h+6UkHYlXGfy+ODXKUdP7Pthmcu5ATw=="],
 
-    "swfkit": ["swfkit@github:FuouM/swfkit#ccf051d", { "dependencies": { "mediabunny": "^1.66.8" }, "peerDependencies": { "three": "^0.186.0" } }, "FuouM-swfkit-ccf051d", "sha512-Emq6CDUChJKdZ/t4xFi8KyovK147oU19c9DXjilNKAS6x6aPjBY4odIoNskGDO0h2rIQ49UnHW0Epx8/uwhjDw=="],
+    "swfkit": ["swfkit@github:FuouM/swfkit#5b0054b", { "dependencies": { "mediabunny": "^1.66.8" }, "peerDependencies": { "three": "^0.186.0" } }, "FuouM-swfkit-5b0054b", "sha512-RT3lBo65ZT3/z1m8gP56AZY1mGuqBGtSDGe5xeqW+was7a9qnKrQe9c0XXkSGn2naqwz5DrTOiRTTVp3W4rQOg=="],
 
     "three": ["three@0.186.1", "", {}, "sha512-blFeqb49wRCSGUGj7gtpfnSGHy2lwDk94RhUmS1c/hTby70kvChbWpkJ4Pm1390LqzzvTmzgXKHPEafJwCb8jA=="],
 
@@ -365,13 +365,13 @@
 
     "w3c-keyname": ["w3c-keyname@2.2.8", "", {}, "sha512-dpojBhNsCNN7T82Tm7k26A6G9ML3NkhDsnw9n/eoxSRlVBB4CEtIQ/KTCLI2Fwf3ataSXRhYFkQi3SlnFwPvPQ=="],
 
-    "@pve/engine/swfkit": ["swfkit@github:FuouM/swfkit#ccf051d", { "dependencies": { "mediabunny": "^1.66.8" }, "peerDependencies": { "three": "^0.186.0" } }, "FuouM-swfkit-ccf051d", "sha512-Emq6CDUChJKdZ/t4xFi8KyovK147oU19c9DXjilNKAS6x6aPjBY4odIoNskGDO0h2rIQ49UnHW0Epx8/uwhjDw=="],
+    "@pve/engine/swfkit": ["swfkit@github:FuouM/swfkit#5b0054b", { "dependencies": { "mediabunny": "^1.66.8" }, "peerDependencies": { "three": "^0.186.0" } }, "FuouM-swfkit-5b0054b", "sha512-RT3lBo65ZT3/z1m8gP56AZY1mGuqBGtSDGe5xeqW+was7a9qnKrQe9c0XXkSGn2naqwz5DrTOiRTTVp3W4rQOg=="],
 
     "@types/node/undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
 
     "app/@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
 
-    "app/swfkit": ["swfkit@github:FuouM/swfkit#ccf051d", { "dependencies": { "mediabunny": "^1.66.8" }, "peerDependencies": { "three": "^0.186.0" } }, "FuouM-swfkit-ccf051d", "sha512-Emq6CDUChJKdZ/t4xFi8KyovK147oU19c9DXjilNKAS6x6aPjBY4odIoNskGDO0h2rIQ49UnHW0Epx8/uwhjDw=="],
+    "app/swfkit": ["swfkit@github:FuouM/swfkit#5b0054b", { "dependencies": { "mediabunny": "^1.66.8" }, "peerDependencies": { "three": "^0.186.0" } }, "FuouM-swfkit-5b0054b", "sha512-RT3lBo65ZT3/z1m8gP56AZY1mGuqBGtSDGe5xeqW+was7a9qnKrQe9c0XXkSGn2naqwz5DrTOiRTTVp3W4rQOg=="],
 
     "app/@types/bun/bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
   }
