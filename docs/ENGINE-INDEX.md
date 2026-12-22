@@ -36,8 +36,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:69
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:77 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:70
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:78 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -135,12 +135,15 @@ depthsort: the drawing order of cloth cells and limb pieces for a renderer witho
 
 The DOM interpreter: real interface code (HTML and CSS) as objects of a scene. `DomUi` holds the interface code in a hidden frame of the page. The browser parses it, applies the cascade and lays it out. A `Surface` reads one element and it…
 
-- class `class DomUi` dom.ts:40
-  - frame, doc, win, create(), preload(), image, unsized, metrics, width, $(), surface(), invalidate(), animate(), sync(), drop(), materialize(), dispose()
-- class `class Surface` dom.ts:272 — One element of the interface as an object: `object` has its origin at the top left of the border box, y down,…
+- class `class DomUi` dom.ts:45
+  - frame, doc, win, create(), preload(), image, unsized, metrics, width, $(), surface(), invalidate(), animate(), sync(), touched(), drop(), materialize(), dispose()
+- const `QUAD = (() => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THRE…` dom.ts:285 — The unit quad of a picture: x right, y down, from its top left corner.
+- fn `pictureTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture` dom.ts:298 — The texture of a canvas that holds an interface: sRGB values with premultiplied alpha.
+- fn `pictureMaterial(map: THREE.Texture | null): THREE.RawShaderMaterial` dom.ts:310 — The material that shows a `pictureTexture`.
+  - GLSL: `vec3 linear(vec3 c)` :319
+- class `class Surface` dom.ts:337 — One element of the interface as an object: `object` has its origin at the top left of the border box, y down,…
   - canvas, texture, material, object, node, x, y, w, h, dirty, restyle, cache, painted, update(), repaint(), box(), dispose()
-  - GLSL: `vec3 linear(vec3 c)` :315
-- fn `pixelCamera(): THREE.OrthographicCamera` dom.ts:429 — A camera for surfaces in the logical frame: x right, y down, 1 unit = 1 px of the 1920 x 1080 frame.
+- fn `pixelCamera(): THREE.OrthographicCamera` dom.ts:464 — A camera for surfaces in the logical frame: x right, y down, 1 unit = 1 px of the 1920 x 1080 frame.
 - types: `DomUiOptions` :15
 
 ## @pve/engine/domcss
@@ -154,6 +157,18 @@ Parsers for the computed CSS values that the DOM interpreter paints (dom.ts): sh
 - fn `resolve(v: string, of: number): number` domcss.ts:129 — A `%` or `px` value against the length `of`.
 - fn `placeStops(stops: Stop[], len: number): { color: string; at: number }[]` domcss.ts:135 — The stops as offsets 0..1 along a gradient line of `len` px: missing places are spread evenly, none goes back.
 - types: `Shadow` :25, `Stop` :43, `LinearGradient` :45, `RadialGradient` :54, `UrlImage` :63, `BgImage` :64
+
+## @pve/engine/domnative
+
+Interface code that Chrome itself paints (the HTML-in-Canvas API: `drawElementImage`), as objects of a scene. dom.ts reads the computed style and paints it again, so it draws the CSS that it knows. This module asks the browser for its own …
+
+- fn `hasNativeDom(): boolean` domnative.ts:50 — True when this browser has the HTML-in-Canvas API (Chrome 157 and later).
+- class `class NativeSurface` domnative.ts:61 — One element that Chrome paints: `object` has its origin at the top left of the border box, y down, 1 unit = 1…
+  - object, material, w, h, texture, put()
+- class `class NativeUi<K extends string = string>` domnative.ts:87
+  - fps, surfaces, prepare(), show(), dispose()
+- fn `nativeUi<K extends string>(ctx: Pick<SceneCtx, 'beforeFrame'>, o: NativeUiOptions<K>): Promise<NativeUi<K>>` domnative.ts:243 — Loads interface code that Chrome paints and registers its step of each frame.
+- types: `NativeSurfaceSpec` :27, `NativeUiOptions` :36
 
 ## @pve/engine/dompaint
 

@@ -716,6 +716,41 @@ Rules:
 
 Cost on the reference machine (`pve bench dom`, a window of about 60 elements at `res` 2): a frame with no change 0.2 ms, a frame with a text change 9 ms on the CPU (read, the tiles of the change and the upload with mipmaps), a full paint 6 to 9 ms. Keep an element that changes often in a small surface of its own.
 
+### Interface code that Chrome paints
+
+`nativeUi` of `@pve/engine/domnative` shows the picture that the browser itself makes of an element (the HTML-in-Canvas API, Chrome 157 and later). Every CSS property works, also those that the painter above refuses: `filter`, `backdrop-filter`, `clip-path`, masks, blend modes, CSS 3D on descendants, gradient text, `<svg>` and form controls. `projects/sardine/video/scenes/native-ui-board.ts` shows them.
+
+```ts
+import { nativeUi, type NativeUi } from '@pve/engine/domnative';
+
+async init() {
+  this.ui = await nativeUi(this.ctx, {
+    html, css: [css], width: 960, height: 480, fps: 30,
+    surfaces: { card: { el: '#card', res: 2, pad: 32 } },
+    set: (ui, t) => { ui.$('#clock').textContent = formatClock(t); },   // the state at song time t
+  });
+  this.stage.add(this.ui.surfaces.card.object);
+}
+render(f, out) {
+  this.ui.show(f.t);   // picks the picture of t
+  ...
+}
+```
+
+| Use | When |
+|---|---|
+| `DomUi` | Pixel type of a period interface, an interface that changes on every frame, or a video for the web player |
+| `nativeUi` | A modern look: glass, blur, masks, gradient text, SVG |
+
+- **The interface is held on a frame rate** (`fps`, default 30). Chrome gives a picture only after its next paint, so the engine makes the picture of each step before the frame (`ctx.beforeFrame`). The motion blur sub-frames of a frame share one step. Move the `object` for smooth motion.
+- **`set` gives the whole state from `t`.** The steps run in any order. Call `ui.invalidate()` in `set` after a write that is not a DOM mutation (`scrollTop`, `value`, `checked`).
+- **CSS animations** run on the song clock. A CSS transition jumps to its end.
+- **`pad`** is the room for the shadows outside the border box. The transform of the surface element itself does not show: move its `object`, or transform a child.
+- **A visitor of the web player can have a browser with no such API**: `nativeUi` throws there. `hasNativeDom()` tells.
+- **A hidden tab does not paint.** Keep the tab of the studio in front while it renders. The headless render has no such limit.
+
+Cost (`pve bench domnative`, the window of `pve bench dom`, software GPU): a step with a change 17 ms, of which most is the wait for the next frame of the browser. A step with no change 0.4 ms.
+
 ## Object marks and probing
 Scenes can annotate rendered objects with bounding boxes using `mark()` from `@pve/engine/marks`:
 ```ts
