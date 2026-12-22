@@ -19,10 +19,13 @@ import { Metronome } from './metronome';
 import { PerfGraph } from './perf-graph';
 import { NleFullscreenControls } from './fs-controls';
 import { StudioLoop } from './loop';
+import { PaeFollow } from './pae';
 import { barBeatAt, projectFps, stepFrames } from './timecode';
 export class NleStudio {
   private audio: StudioAudioEngine;
   private transport: NleTransport;
+  private pae: PaeFollow;
+  private following = false;
   private volume = new Volume();
   private fsControls: NleFullscreenControls;
   private timeline: NleTimeline;
@@ -100,6 +103,7 @@ export class NleStudio {
       onToggleFullscreen: () => this.toggleFullscreen(),
     }, this.volume);
     this.transport.setFrameRate(this.videoFps);
+    this.pae = new PaeFollow(project.id, this.transport.paeButton);
 
     // Mount Fullscreen Bottom Hover Player Controls
     const canvasFrame = document.getElementById('canvas-frame')!;
@@ -220,6 +224,9 @@ export class NleStudio {
 
   private toggle() {
     if (this.renderDialog.isWebCodecsRendering()) return;
+    const stops = this.following && this.playing;
+    this.releasePae();
+    if (stops) return;
     if (!this.playing && this.t >= this.engine.duration - 0.05) {
       this.seek(0);
     }
@@ -292,8 +299,22 @@ export class NleStudio {
   }
 
 
+  /** The user takes the playhead back from the audio editor: the studio goes on, paused, from the frame it shows. */
+  private releasePae() {
+    this.pae.release();
+    this.endFollow();
+  }
+
+  private endFollow() {
+    if (!this.following) return;
+    this.following = false;
+    this.playing = false;
+    this.audio.seek(this.t);
+  }
+
   private seek(targetT: number) {
     if (this.renderDialog.isWebCodecsRendering()) return;
+    this.releasePae();
     this.audio.seek(targetT);
     this.t = this.audio.currentTime;
     this.timeline.setTime(this.t);
@@ -498,8 +519,16 @@ export class NleStudio {
   private startTick() {
     const tick = () => {
       const tickT = performance.now();
+      const pae = this.renderDialog.isWebCodecsRendering() ? null : this.pae.position();
+      if (!pae) this.endFollow();
       this.playing = this.audio.playing;
-      if (this.playing) {
+      if (pae) {
+        // the audio editor makes the sound
+        if (this.playing) this.audio.pause();
+        this.following = true;
+        this.playing = pae.playing;
+        this.t = Math.min(pae.time, this.engine.duration - 0.001);
+      } else if (this.playing) {
         this.t = this.audio.currentTime;
         if (!this.loop.range && this.t >= this.engine.duration) {
           this.audio.pause();
@@ -529,6 +558,12 @@ export class NleStudio {
       if (!this.renderDialog.isWebCodecsRendering() && (this.playing || this.t !== this.drawnT || this.engine.generation !== this.drawnGen) && this.engine.liveReady(this.t, 1 / 60)) {
         this.perfGraph.beginFrame();
         const t0 = performance.now();
+        // async scene work (decoded video frames): playback does not wait; a paused frame draws again once it is ready
+        const want = this.t;
+        if (this.playing || want !== this.drawnT) this.preparedT = -1;
+        void this.engine.prepare(want, 1 / 60)?.then(() => {
+          if (!this.playing && this.t === want && this.preparedT !== want) { this.preparedT = want; this.drawnGen = -1; }
+        });
         this.engine.render(this.t, 1 / 60);
         renderMs = performance.now() - t0;
         rendered = true;
@@ -580,6 +615,8 @@ export class NleStudio {
   /** The time and the engine generation of the frame on the canvas (see startTick). */
   private drawnT = -1;
   private drawnGen = -1;
+  /** The paused time whose async scene work (Engine.prepare) already drew its frame again. */
+  private preparedT = -1;
   private reloadTimer = 0;
   private pumping = false;
   /** Resolves in the next tick that has time left after its frame (see frameBudget). */

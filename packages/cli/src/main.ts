@@ -2,28 +2,36 @@
 // pve: the command line of the editor (DESIGN 8.2). Exit 0 = success, 1 = error, 2 = usage error.
 // Every command except init works on one project: --project <id|path>, else PVE_PROJECT, else the folder
 // (or the nearest folder above it) that has video/video.json.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { runBench } from './bench';
-import { angleOf, readServe, ROOT, serveMatches, withPage, type FigureCallInfo, type ServeState } from './browser';
+import { angleOf, readServe, ROOT, serveMatches, useReviewAngle, withPage, type FigureCallInfo, type ServeState } from './browser';
 import { chromeId } from './chrome';
 import { addBoard, BOARD_T0, renderBoard } from './board';
 import { checkProject } from './check';
 import { importAup } from './aup';
+import { importMovie, readSwfNames, swfCli, swfInit } from './swf';
+import { swfAudio } from 'swfkit/node/audio';
+import { load, swfInfo, VIDEO_CRF } from 'swfkit/node/import';
+import { swfProbe } from './swf-probe';
+import { swfShots } from './swf-shots';
+import { swfEject } from './swf-eject';
+import { swfOracle } from './swf-oracle';
+import { parityDelta, parityMasks, readParity, swfParity } from './swf-parity';
 import { fetchAssets, MANIFEST_FILE, packAssets, readManifest } from './assets';
 import { addAssets, adoptAssets, assetUsage, deriveAsset, findAssets, isUsed, loadLibrary, rebakeAsset, refreshAssets, relinkAssets, removeAsset, renameAsset, setAsset, tagAsset, type AssetUsage, type SetFields } from './library';
 import { cacheAssets, CHEAP_ITEMS, pruneCache, type CacheProgress } from './assetcache';
 import { makeIntra } from './intra';
-import type { Asset, AssetUse } from '@pve/core/library';
+import { idFromName, type Asset, type AssetUse } from '@pve/core/library';
 import { initProject } from './init';
 import { at } from './locate';
 import { CliError, EXIT, fmtBarBeat, fmtCounts, fmtProblem, fmtTime, table, UsageError } from './out';
 import { find, focusOutline, formatFind, formatOutline, outline } from './outline';
 import { appendRecords, gitState, machine } from './records';
 import { clipAt, expandTimes, findProject, openProject, openView, servedId, SONG_FILE, timeOf, transitionTimes, type Project, type ProjectRef } from './project';
-import { PROJECTS } from '@pve/core/projects';
+import { listProjects, PROJECTS } from '@pve/core/projects';
 import { renderName } from '@pve/core';
 import { runPerf } from './perf';
 import { formatLive, liveAngle, runLive } from './live';
@@ -37,21 +45,25 @@ import { newScene } from './scene';
 import { doctor } from './doctor';
 import { formatNotes, noteRows, readProjectNotes, resolveNote } from './notes';
 import { formatGate, porcelain, runGate, type GateOptions, type GateResult, type GoldenMode } from './gate';
-import { commitMessage, commitPaths } from './commit';
+import { commitMessage, commitPatch, commitPaths } from './commit';
 import { cues, languages, render, type Format } from './subs';
 import { SUB_FORMATS } from 'lyricsync/formats';
-import { replaceFirstFrame } from './first-frame';
+import { probeVideo, replaceFirstFrame } from './first-frame';
+import { framesSheet } from './frames';
+import { CLEAN_KINDS, cleanItems, DEFAULT_KINDS, recycle } from './clean';
+import { publish } from './publish';
+import { changedDocs, lintDocs, writeDossier } from './docs';
 import { KIT_FILE, kitIndex } from './kit';
 import { engineIndex, INDEX_FILE, readIndex, REPO } from './engine-index';
 import { findDupes, formatDupe, IGNORE_FILE, IGNORE_MARK, MIN_SCORE } from './dupes';
-import { findJob, logPath, MAX_WAIT_S, startJob, waitJob, type WaitResult } from './jobs';
+import { findJob, listJobs, logPath, MAX_WAIT_S, startJob, tailLog, waitJob, type WaitResult } from './jobs';
 import { CHAT_DIR, clearRoom, formatMessage, openRoom, readMessages, roomStatus, sendMessage, takeUnread, waitUnread, type ChatMsg } from './chat';
-import { decodePng, diffImages, type Image } from './png';
+import { decodePng, diffImages, diffPicture, encodePng, type Image, type ImageDiff } from './png';
 import { figureChanges, figureLine, figurePx, figureTag, readRecord, recordFile, type FigureRecord } from './figures';
 import { findCulprit, runOrder } from './order';
 import { runNan } from './nan';
-import { runServe, servePages, startServe, stopServe } from './serve';
-import { runDeterminism, seededTimes } from './determinism';
+import { runServe, servePages, startServe, stopServe, vram } from './serve';
+import { changedClips, runDeterminism, seededTimes } from './determinism';
 import { GOLDEN_PROJECT, runGolden } from './golden';
 import { verifyExport } from './verify-export';
 import type { Subtitles } from '../../../app/src/subtitles';
@@ -82,6 +94,11 @@ interface Command {
   options?: Opts;
   /** Take the arguments as they are, with no option parsing (`job` passes them on to another command). The options are for the help text only. */
   raw?: boolean;
+  /**
+   * A review command: it shows pictures and compares no stored pixels, so it runs on the fast ANGLE backend of the platform
+   * (REVIEW_ANGLE: gl on Windows) unless PVE_ANGLE names one. A function decides per call (rig regress compares stored pixels).
+   */
+  review?: boolean | ((a: Args) => boolean);
   run(a: Args): Promise<number>;
 }
 
@@ -99,6 +116,9 @@ const SAMPLE_OPT: Opts = {
   scale: sOpt('output scale, a whole number (default 1: 1920x1080; 2: 3840x2160)'),
 };
 const PRECISION_OPT: Opts = { precision: sOpt('half (16-bit HDR targets, as the renders; default) or float (32-bit: free of the 16-bit blend rounding of the GPU, for pixel compares; docs/ENGINE.md)') };
+const CONSOLE_OPT: Opts = { console: bOpt('print every console line of the page (console.log, info, debug) with the time of the frame it rendered: diagnostics of a scene need no console.warn') };
+/** --console: the pages of this command print their console lines (browser.ts listen). */
+const useConsole = (a: Args) => { if (a.values.console === true) process.env.PVE_CONSOLE = '1'; };
 const projectOf = (a: Args) => (typeof a.values.project === 'string' ? a.values.project : undefined);
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
@@ -173,10 +193,24 @@ function cropRect(s: string): [number, number, number, number] {
   return [x!, y!, w!, h!];
 }
 
+/** The --mask option of swf parity: boxes x,y,w,h in stage px, with `;` between two boxes. */
+function maskRects(s: string): [number, number, number, number][] {
+  return s.split(';').map((box) => {
+    const [x, y, w, h, ...rest] = box.split(',').map((v) => (v.trim() === '' ? NaN : Number(v)));
+    if (rest.length || [x, y, w, h].some((v) => !Number.isFinite(v)) || !(w! > 0) || !(h! > 0)) throw new UsageError('parity: --mask takes x,y,w,h in stage px, with ; between two boxes');
+    return [x!, y!, w!, h!];
+  });
+}
+
 /** Prints the log of a waited job and returns its exit code. A job that still runs: the last `tail` lines, EXIT.running. */
-function reportJob(r: WaitResult, tail: number): number {
+function reportJob(r: WaitResult & { file?: boolean }, tail: number, untilFile?: string): number {
   const secs = ((Date.now() - r.job.start) / 1000).toFixed(1);
   const lines = r.log.trimEnd().split('\n');
+  if (r.file) {
+    console.log(lines.slice(-tail).join('\n'));
+    console.log(`job ${r.job.id}: ${path.relative(process.cwd(), untilFile!)} is ready after ${secs} s (the job still runs, pid ${r.job.pid})`);
+    return EXIT.ok;
+  }
   if (r.code === undefined && !r.lost) {
     console.log(lines.slice(-tail).join('\n'));
     console.log(`job ${r.job.id}: still running after ${secs} s (pid ${r.job.pid})`);
@@ -191,12 +225,146 @@ function reportJob(r: WaitResult, tail: number): number {
   return r.code!;
 }
 
+/**
+ * Calls `fn` 150 ms after the last change of a file in `dirs` (not a temporary file), one call at a time (a change during a call
+ * calls it once more after it), until the process is killed.
+ */
+async function watchSources(dirs: string[], fn: (why: string) => Promise<void>): Promise<never> {
+  let timer: NodeJS.Timeout | undefined;
+  let running = false, again: string | null = null;
+  const rerun = async (why: string) => {
+    if (running) { again = why; return; }
+    running = true;
+    let next: string | null = why;
+    while (next !== null) {
+      again = null;
+      await fn(next);
+      next = again;
+    }
+    running = false;
+  };
+  const roots = dirs.filter((d) => existsSync(d));
+  for (const root of roots) {
+    watch(root, { recursive: true }, (_event, file) => {
+      if (!file || /(\.part|\.tmp|~)$/.test(String(file)) || /(^|[\\/])(out|node_modules)[\\/]/.test(String(file))) return;
+      clearTimeout(timer);
+      const rel = path.relative(ROOT, path.join(root, String(file))).replaceAll('\\', '/');
+      timer = setTimeout(() => void rerun(`changed ${rel}`), 150);
+    });
+  }
+  console.error(`watching ${roots.map((d) => path.relative(ROOT, d).replaceAll('\\', '/')).join(', ')} (Ctrl-C stops)`);
+  return new Promise<never>(() => {});
+}
+
+/** One tile of `still --note`: the time of a note, the part of the frame to show and the area to outline. */
+interface NoteTile { id: string; t: number; crop?: [number, number, number, number]; box?: [number, number, number, number] }
+
+/**
+ * The notes that `sel` names (comma-separated ids, note file ids such as `e866` for each note of video/notes/e866.md, or globs), each
+ * with the area of the note and `pad` px of frame around it (clamped to the frame). A note with a point only shows 480x270 px around it.
+ */
+function noteTiles(p: Project, sel: string, pad: number): NoteTile[] {
+  const all = readProjectNotes(p);
+  const picks = sel.split(',').map((s) => s.trim()).filter(Boolean);
+  const notes = all.filter((n) => picks.some((s) => (s.includes('*') ? nameMatcher(s)(n.id) : n.id === s || n.id.startsWith(`${s}#`))));
+  if (!notes.length) throw new CliError({ rule: 'note', message: `no note matches '${sel}'`, fix: `pve notes --all lists the ids (${all.map((n) => n.id).slice(0, 12).join(', ') || 'no notes'})` });
+  const clamp = (x: number, y: number, w: number, h: number): [number, number, number, number] => {
+    const cw = Math.min(1920, Math.max(32, w)), ch = Math.min(1080, Math.max(18, h));
+    return [Math.round(Math.max(0, Math.min(1920 - cw, x))), Math.round(Math.max(0, Math.min(1080 - ch, y))), Math.round(cw), Math.round(ch)];
+  };
+  return [...notes].sort((x, y) => x.t - y.t).map((n): NoteTile => {
+    if (n.rect) {
+      const [x, y, w, h] = n.rect;
+      return { id: n.id, t: n.t, crop: clamp(x - pad, y - pad, w + 2 * pad, h + 2 * pad), box: n.rect };
+    }
+    if (n.at) return { id: n.id, t: n.t, crop: clamp(n.at[0] - 240, n.at[1] - 135, 480, 270), box: [n.at[0] - 12, n.at[1] - 12, 24, 24] };
+    return { id: n.id, t: n.t };
+  });
+}
+
 /** Compares two pictures for `diff` and `seam`: ok when the mean channel diff is at most `tol`, and the line that says so. */
-function diffLine(a: Image, b: Image, tol: number, figures = false): { ok: boolean; line: string } {
+function diffLine(a: Image, b: Image, tol: number, figures = false): { ok: boolean; line: string; d: ImageDiff } {
   const d = diffImages(a, b, figures);
   const ok = d.meanDiff <= tol;
   const of = figures ? (d.mask ? `, over the ${d.mask} px of the figures` : ', no figure in either picture') : '';
-  return { ok, line: `mean ${d.meanDiff.toFixed(4)} (tol ${tol}${of})  max ${d.maxDiff}  differing ${d.pixels} px${d.box ? `  box ${d.box[0]},${d.box[1]}-${d.box[2]},${d.box[3]}` : ''}${ok ? '  ok' : '  FAIL'}` };
+  return { ok, d, line: `mean ${d.meanDiff.toFixed(4)} (tol ${tol}${of})  max ${d.maxDiff}  differing ${d.pixels} px${d.box ? `  box ${d.box[0]},${d.box[1]}-${d.box[2]},${d.box[3]}` : ''}${ok ? '  ok' : '  FAIL'}` };
+}
+
+/**
+ * `pve diff <folderA> <folderB>`: compares the PNG files of the same name. Prints one line per pair (or JSON lines) and a total, and
+ * writes a sheet of the differing boxes. Returns the exit code: an error when a pair differs or a file is in one folder only.
+ */
+function diffFolders(dirA: string, dirB: string, o: { tol: number; figures: boolean; json: boolean; sheet?: string }): number {
+  const pngs = (d: string) => new Set(readdirSync(d).filter((f) => f.toLowerCase().endsWith('.png') && !f.endsWith('.diff.png')));
+  const inA = pngs(dirA), inB = pngs(dirB);
+  const names = [...new Set([...inA, ...inB])].sort();
+  const tiles: Image[] = [];
+  let failed = 0;
+  for (const name of names) {
+    if (!inA.has(name) || !inB.has(name)) {
+      failed++;
+      const where = inA.has(name) ? dirA : dirB;
+      console.log(o.json ? JSON.stringify({ file: name, only: path.relative(process.cwd(), where) }) : `${name}  only in ${path.relative(process.cwd(), where)}  FAIL`);
+      continue;
+    }
+    const imA = decodePng(readFileSync(path.join(dirA, name))), imB = decodePng(readFileSync(path.join(dirB, name)));
+    const { ok, line, d } = diffLine(imA, imB, o.tol, o.figures);
+    if (!ok) {
+      failed++;
+      if (o.sheet && d.box) tiles.push(cropImage(diffPicture(imA, imB), d.box));
+    }
+    console.log(o.json ? JSON.stringify({ file: name, ok, meanDiff: d.meanDiff, maxDiff: d.maxDiff, pixels: d.pixels, box: d.box }) : `${name}  ${line}`);
+  }
+  if (o.sheet && tiles.length) {
+    writeFileSync(o.sheet, encodePng(tileSheet(tiles, 480, 270, 3)));
+    console.error(`${path.relative(process.cwd(), o.sheet)}  (${tiles.length} tiles)`);
+  }
+  if (!o.json) console.log(`${failed ? 'FAIL' : 'ok'}  ${names.length} files, ${failed} differ or are in one folder only`);
+  return failed ? EXIT.error : EXIT.ok;
+}
+
+/** The box [x0, y0, x1, y1] (inclusive) of `img`, with 16 px around it (clamped to the picture). */
+function cropImage(img: Image, box: [number, number, number, number]): Image {
+  const x0 = Math.max(0, box[0] - 16), y0 = Math.max(0, box[1] - 16), x1 = Math.min(img.width - 1, box[2] + 16), y1 = Math.min(img.height - 1, box[3] + 16);
+  const w = x1 - x0 + 1, h = y1 - y0 + 1;
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) data.set(img.data.subarray(((y0 + y) * img.width + x0) * 4, ((y0 + y) * img.width + x1 + 1) * 4), y * w * 4);
+  return { width: w, height: h, data };
+}
+
+/** A grid of `cols` cells of `cw` x `ch` px with 4 px gaps: each picture fitted into its cell (nearest pixel), on dark grey. */
+function tileSheet(imgs: Image[], cw: number, ch: number, cols: number): Image {
+  const gap = 4, c = Math.min(cols, imgs.length), rows = Math.ceil(imgs.length / c);
+  const width = c * (cw + gap) + gap, height = rows * (ch + gap) + gap;
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < data.length; i += 4) { data[i] = data[i + 1] = data[i + 2] = 34; data[i + 3] = 255; }
+  imgs.forEach((img, k) => {
+    const s = Math.min(cw / img.width, ch / img.height);
+    const w = Math.max(1, Math.floor(img.width * s)), h = Math.max(1, Math.floor(img.height * s));
+    const ox = gap + (k % c) * (cw + gap), oy = gap + Math.floor(k / c) * (ch + gap);
+    for (let y = 0; y < h; y++) {
+      const sy = Math.min(img.height - 1, Math.floor(y / s));
+      for (let x = 0; x < w; x++) {
+        const si = (sy * img.width + Math.min(img.width - 1, Math.floor(x / s))) * 4, di = ((oy + y) * width + ox + x) * 4;
+        data.set(img.data.subarray(si, si + 4), di);
+      }
+    }
+  });
+  return { width, height, data };
+}
+
+/**
+ * The clips of --clips or --changed (determinism, order --seed), with their ranges; undefined without either. Uses the same rule
+ * as the determinism run, so `pve order --seed` finds the times that the run printed.
+ */
+async function clipSelection(project: string, a: Args): Promise<{ ids: string[]; ranges: [number, number][] } | undefined> {
+  if (typeof a.values.clips !== 'string' && a.values.changed !== true) return undefined;
+  const p = await openProject(project);
+  const ids = typeof a.values.clips === 'string' ? a.values.clips.split(',').map((s) => s.trim()).filter(Boolean) : changedClips(p);
+  const unknown = ids.filter((id) => !p.resolved.clips.some((c) => c.id === id));
+  if (unknown.length) throw new UsageError(`no clip ${unknown.join(', ')}. Clips: ${p.resolved.clips.map((c) => c.id).join(', ')}`);
+  const picked = p.resolved.clips.filter((c) => ids.includes(c.id));
+  return { ids: picked.map((c) => c.id), ranges: picked.map((c) => [c.start, c.end]) };
 }
 
 /** One `pve check` run: prints the report and returns the number of errors. `compact`: one JSON line. */
@@ -220,7 +388,7 @@ async function runCheck(ref: ProjectRef, json: boolean, compact: boolean): Promi
 
 /** One line of `serve start` and `serve status`. */
 function serveLine(s: ServeState): string {
-  return `render server pid ${s.pid}: ${s.url}, Chrome ${s.cdp} (${s.angle}, ${s.chrome ?? 'chrome'}), since ${s.since}, stops after ${s.idleMin} min idle`;
+  return `render server pid ${s.pid}: ${s.url}, Chrome ${s.cdp} (${s.angle}, ${s.chrome ?? 'chrome'}), since ${s.since}, stops after ${s.idleMin} min idle${s.owner ? ` or when pid ${s.owner} ends` : ''}`;
 }
 
 /** --golden, --skip, --only, --quick and --keep-going of `gate` and `commit`. */
@@ -235,14 +403,21 @@ function gateOptions(a: Args): GateOptions {
   }
   const onlyRaw = str(a, 'only', '').split(',').map((s) => s.trim()).filter(Boolean);
   const only = onlyRaw.length ? onlyRaw : undefined;
-  const known = ['typecheck', 'check', 'test', 'golden'];
+  const known = ['typecheck', 'check', 'test', 'golden', 'determinism'];
   const badSkip = skip.filter((s) => !known.includes(s) && !s.startsWith('typecheck:'));
   if (badSkip.length) throw new UsageError(`--skip takes ${known.join(', ')} (got ${badSkip.join(', ')})`);
   if (only) {
     const badOnly = only.filter((s) => !known.includes(s) && !s.startsWith('typecheck:'));
     if (badOnly.length) throw new UsageError(`--only takes ${known.join(', ')} (got ${badOnly.join(', ')})`);
   }
-  return { golden: mode, failFast: a.values['keep-going'] !== true, skip, only };
+  return { golden: mode, failFast: a.values['keep-going'] !== true, skip, only, determinism: a.values.determinism === true };
+}
+
+/** The project of `gate` and `commit`, or null with --no-project (work outside a project: engine, app, CLI, docs). */
+function gateProject(a: Args): ProjectRef | null {
+  if (a.values['no-project'] !== true) return findProject(projectOf(a));
+  if (projectOf(a)) throw new UsageError('give -p or --no-project, not both');
+  return null;
 }
 
 /** The options of `gate` that `commit` passes on to its gate. */
@@ -251,7 +426,10 @@ const GATE_OPT: Opts = {
   skip: sOpt('leave these steps out: typecheck (or one typecheck:<project>), check, test, golden'),
   only: sOpt('run only these steps (names as --skip)'),
   quick: bOpt('skip test and golden'),
+  determinism: bOpt('add the step determinism: pve determinism --changed (the clips that the changes of the work tree can touch)'),
 };
+/** --no-project of `gate` and `commit`. */
+const NO_PROJECT_OPT: Opts = { 'no-project': bOpt('work outside a project (the engine, the app, the CLI, docs): no check step and no determinism step; commit takes --paths only') };
 
 const COMMANDS: Record<string, Command> = {
   init: {
@@ -282,6 +460,174 @@ const COMMANDS: Record<string, Command> = {
         texts: t.texts.length, groups: t.groups.length, buffers: t.buffers.length, audio: t.audio.length, skipped: t.skipped,
       }));
       return EXIT.ok;
+    },
+  },
+  swf: {
+    args: 'init <file.swf> | info <file.swf> | import <file.swf> | audio <file.swf> <out.wav> | probe <time|a..b>... | symbols | shots | eject <clip> | oracle <file.swf> | parity <movie>',
+    summary: 'read a Flash movie as data: no ActionScript runs and the engine never sees the SWF. init: make projects/<id>/ from the movie: a song folder (the sound stream as the mix, a fixed beat grid at --bpm, no lyrics), the movie folder and one clip that plays it (scene swf, at the movie frame rate). Run Lyric-Sync beatsync on the mix after it for tracked beats and audio features. info: print a JSON summary (stage, fps, frames, characters, sound, the frames to play, the frame scripts read statically). import: write the movie folder video/assets/swf/<name>/ (movie.json, PNG bitmaps, stream.mp3) for the engine player (@pve/engine/swf). audio: write the streamed sound so that it starts at frame --from (default: the first frame to play). probe: the display list of the swf clip at song times as JSON lines, without a browser: depth path (root/12/3), character, kind, name, symbol name, box on the 1920x1080 frame, mask, alpha, filters, fill colours, the text of static text (--depth n opens sprites n levels deep, --step s for ranges). symbols: a contact sheet of the symbols (40 a page, --kinds, --page, --tick) to name them in video/swf/<movie>.names.json. shots: the shots of the one swf clip (cuts where most objects change); --write makes one clip per shot. eject <clip>: write video/scenes/<clip>.ts, a scene that rebuilds the clip from the symbol library with keyframe tracks (plain code to edit), and point the clip at it. oracle <file.swf>: play the movie with the NPAPI Flash plugin in Pale Moon (--browser/PVE_FLASH_BROWSER, --plugins/PVE_FLASH_PLUGINS, outside pve) and write the stage of each tick --from..--to (every --step ticks; every frame still plays) as out/swf-oracle/<name>/<tick>.png with oracle.json; the movie page (swf.html) shows them next to the pve frame. parity <movie>: compare the pve frames with the oracle frames tick by tick (out/swf-parity/: JSON lines and a sheet of the worst ticks; use the --step of the capture). See docs/SWF.md',
+    options: {
+      ...PROJECT_OPT,
+      id: sOpt('init: the project id (default: the file name in lower case)'),
+      bpm: sOpt('init: the tempo of the fixed beat grid (default 120)'),
+      'first-downbeat': sOpt('init: seconds of bar 1 (default 0)'),
+      name: sOpt('import, oracle: the movie folder name (default: the file name in lower case)'),
+      from: sOpt('audio, init: the 0-based root frame where the video and the audio start (default: the first frame to play). oracle, parity: the first tick (default 0)'),
+      depth: sOpt('probe: how many levels of sprites to open (default: all)'),
+      step: sOpt('probe: seconds between the times of a range (default 1). oracle: ticks between captured ticks (default 1; every frame still plays). parity: ticks between compared ticks (default 1)'),
+      movie: sOpt('symbols: the movie folder (default: the movie of the first swf clip)'),
+      kinds: sOpt('symbols: the kinds to show, a list of sprite,shape,morph,text (default all four)'),
+      page: sOpt('symbols: the page, 0-based (default 0; 40 tiles a page)'),
+      tick: sOpt("symbols: the tick of each sprite's own timeline (default 0)"),
+      sheet: sOpt('symbols: PNG file (default <project>/out/swf/<movie>-symbols-<page>.png)'),
+      share: sOpt('shots: a frame is a cut when less than this part of the objects stays (default 0.4). parity: a tick is wrong when more than this part of its pixels differ (default 0.002)'),
+      'min-frames': sOpt('shots: the shortest shot in frames (default 8)'),
+      write: bOpt('shots: replace the one swf clip of video.json with one clip per shot'),
+      force: bOpt('eject: write over an existing scene file'),
+      'video-crf': sOpt('init, import: VP9 quality of embedded video (default 36; lower: better and larger)'),
+      to: sOpt('init: the last root frame to play (0-based; with --from it replaces the detected play range). oracle, parity: the last tick (default: the last frame to play)'),
+      renderer: sOpt('parity: gpu (default) or 2d'),
+      against: sOpt('parity: an earlier record (a .jsonl of parity) or a folder of them (<movie>-<renderer>.jsonl): print the change per movie (ticks changed, worse, better, newly wrong, fixed, mean delta) and exit 1 when a tick got worse'),
+      at: sOpt('probe: x,y in 1920x1080 px: only the objects whose box holds this point, the top one first'),
+      shapes: bOpt('probe: add the contours of each shape: fill or line style (solid #rrggbb, gradient, bitmap id) and box in the shape\'s own px'),
+      worst: sOpt('parity: ticks on the sheet of the worst ticks (default 8)'),
+      ticks: sOpt('parity: a comma list of ticks to compare and show on the sheet (replaces --from/--to/--step)'),
+      crop: sOpt('parity: x,y,w,h in stage px: the sheet shows only this part'),
+      zoom: sOpt('parity: whole-number zoom of the sheet tiles (default 1)'),
+      mask: sOpt('parity: x,y,w,h in stage px: the comparison leaves out this box, and the sheet marks it. Put ; between two boxes (in quotes). Default: the masks of video/swf/<movie>.parity.json ({"masks": [[x,y,w,h]]})'),
+      browser: sOpt('oracle: the browser program with NPAPI plugins (Pale Moon: Palemoon.exe; default: env PVE_FLASH_BROWSER)'),
+      plugins: sOpt('oracle: the folder of the Flash plugin NPSWF64_*.dll (default: env PVE_FLASH_PLUGINS)'),
+      quality: sOpt('oracle: the quality of Flash Player: low, medium, high or best (default high, as the pve renderers draw)'),
+      frames: sOpt('init: the frames of the video (default: to - from + 1; more holds the root on --to while its clips play)'),
+      ...SAMPLE_OPT,
+    },
+    async run(a) {
+      const [sub, file, out] = a.positionals;
+      if (sub === 'init' && file && a.positionals.length === 2) {
+        const range = { ...(a.values.from !== undefined ? { from: num(a, 'from', 0) } : {}), ...(a.values.to !== undefined ? { to: num(a, 'to', 0) } : {}), ...(a.values.frames !== undefined ? { frames: num(a, 'frames', 1) } : {}) };
+        const r = await swfCli(() => swfInit(file, PROJECTS, { id: a.values.id as string | undefined, bpm: num(a, 'bpm', 120), firstDownbeat: num(a, 'first-downbeat', 0), crf: num(a, 'video-crf', VIDEO_CRF), range }));
+        console.log(JSON.stringify({
+          project: `projects/${r.id}`, frames: [r.from, r.to], seconds: r.seconds, bitmaps: r.movie.bitmaps, videos: r.movie.videos,
+          ...(r.video ? { video: 'the movie shows embedded video: those parts are pixels, not editable art' } : {}),
+          sound: { streams: r.audio.streams, events: r.audio.events }, warnings: [...r.movie.doc.warnings, ...r.audio.warnings],
+          next: `bun run pve still -p ${r.id} 1 10 30 --sheet projects/${r.id}/out/first.png`,
+        }));
+        return EXIT.ok;
+      }
+      if (sub === 'probe' && a.positionals.length >= 2) {
+        const p = await openProject(projectOf(a));
+        const times = expandTimes(p, a.positionals.slice(1), num(a, 'step', 1), 600);
+        let at: [number, number] | undefined;
+        if (typeof a.values.at === 'string') {
+          const v = a.values.at.split(',').map(Number);
+          if (v.length !== 2 || v.some((x) => !Number.isFinite(x))) throw new UsageError('probe: --at takes x,y in 1920x1080 px');
+          at = [v[0]!, v[1]!];
+        }
+        const rows = swfProbe(p, times, { maxDepth: a.values.depth === undefined ? Infinity : num(a, 'depth', 1), ...(at ? { at } : {}), shapes: a.values.shapes === true });
+        for (const row of rows) console.log(JSON.stringify(row));
+        return EXIT.ok;
+      }
+      if (sub === 'symbols' && a.positionals.length === 1) {
+        const p = await openProject(projectOf(a));
+        const movie = str(a, 'movie', String(p.resolved.clips.find((c) => c.scene === 'swf')?.params?.movie ?? ''));
+        if (!movie) throw new UsageError('symbols: the project has no swf clip; pass --movie');
+        const page = num(a, 'page', 0);
+        const params = { movie, page, tick: num(a, 'tick', 0), kinds: str(a, 'kinds', 'sprite,shape,morph,text'), names: readSwfNames(p.dir, movie) };
+        const o = { ...sampling(a, '1'), fps: p.resolved.fps };
+        const file = path.resolve(str(a, 'sheet', path.join(p.dir, 'out/swf', `${movie}-symbols-${page}.png`)));
+        mkdirSync(path.dirname(file), { recursive: true });
+        const info = await withPage(servedId(p), { scale: o.scale, only: 'none' }, async (page) => {
+          // an engine module: Vite serves it under /@fs/ (the repository is in its fs.allow), as it serves @pve/engine
+          await addBoard(page, `/@fs/${encodeURI(ROOT.replaceAll('\\', '/'))}/packages/engine/src/swf/symbols.ts`, `swf-symbols-${movie}`, BOARD_T0, 1, params);
+          await stills(page, [{ t: BOARD_T0 + 0.5, file }], o);
+          return page.evaluate(() => Reflect.get(globalThis, '__pveSwfSymbols') as { total: number; page: number; shown: number[] });
+        });
+        console.log(JSON.stringify({ sheet: path.relative(ROOT, file).replaceAll('\\', '/'), page: info.page, pages: Math.ceil(info.total / 40), symbols: info.total, shown: info.shown }));
+        return EXIT.ok;
+      }
+      if (sub === 'shots' && a.positionals.length === 1) {
+        const p = await openProject(projectOf(a));
+        const shots = swfShots(p, { share: num(a, 'share', 0.4), minFrames: num(a, 'min-frames', 8), write: a.values.write === true });
+        for (const s of shots) console.log(JSON.stringify(s));
+        if (a.values.write === true) console.log(`wrote video/video.json: ${shots.length} clips`);
+        return EXIT.ok;
+      }
+      if (sub === 'eject' && file && a.positionals.length === 2) {
+        const p = await openProject(projectOf(a));
+        const r = swfEject(p, file, a.values.force === true);
+        console.log(JSON.stringify({ scene: path.relative(ROOT, r.file).replaceAll('\\', '/'), layers: r.layers, frames: r.frames, clip: file, ...(r.video ? { video: 'a layer is embedded video: pixels, its picture cannot change' } : {}) }));
+        return EXIT.ok;
+      }
+      if (sub === 'info' && file && a.positionals.length === 2) {
+        console.log(JSON.stringify(await swfCli(() => swfInfo(file)), null, 1));
+        return EXIT.ok;
+      }
+      if (sub === 'import' && file && a.positionals.length === 2) {
+        const ref = findProject(projectOf(a), undefined, undefined, SONG_FILE);
+        const name = str(a, 'name', idFromName(path.basename(file)));
+        const r = await swfCli(() => importMovie(ref, file, name, num(a, 'video-crf', VIDEO_CRF)));
+        console.log(JSON.stringify({
+          out: path.relative(ROOT, r.dir).replaceAll('\\', '/'), stage: [r.doc.stage.width / 20, r.doc.stage.height / 20], fps: r.doc.fps,
+          frames: r.doc.root.frames.length, characters: Object.keys(r.doc.characters).length, bitmaps: r.bitmaps, videos: r.videos, bytes: r.bytes,
+          stream: !!r.doc.stream, sound: r.sound, ...(r.doc.video ? { video: true } : {}), warnings: r.doc.warnings,
+        }));
+        return EXIT.ok;
+      }
+      if (sub === 'audio' && file && out && a.positionals.length === 3) {
+        const from = a.values.from === undefined ? undefined : num(a, 'from', 0);
+        const r = await swfCli(() => swfAudio(load(file).movie, out, from));
+        console.log(JSON.stringify({ out: path.relative(ROOT, r.out).replaceAll('\\', '/'), fromFrame: r.from, frames: r.frames, streams: r.streams, events: r.events, warnings: r.warnings }));
+        return EXIT.ok;
+      }
+      if (sub === 'oracle' && file && a.positionals.length === 2) {
+        const ref = findProject(projectOf(a), undefined, undefined, SONG_FILE);
+        const name = str(a, 'name', idFromName(path.basename(file)));
+        const browser = str(a, 'browser', process.env.PVE_FLASH_BROWSER ?? '');
+        const plugins = str(a, 'plugins', process.env.PVE_FLASH_PLUGINS ?? '');
+        if (!browser || !plugins) throw new UsageError('oracle: name the browser with --browser or PVE_FLASH_BROWSER and the Flash plugin folder with --plugins or PVE_FLASH_PLUGINS');
+        const r = await swfCli(() => swfOracle(ref, file, name, {
+          browser, plugins, ...(a.values.from !== undefined ? { from: num(a, 'from', 0) } : {}), ...(a.values.to !== undefined ? { to: num(a, 'to', 0) } : {}),
+          ...(a.values.step !== undefined ? { step: num(a, 'step', 1) } : {}), ...(a.values.quality !== undefined ? { quality: str(a, 'quality', 'high') } : {}),
+        }));
+        console.log(JSON.stringify({
+          out: path.relative(ROOT, r.dir).replaceAll('\\', '/'), ticks: [r.record.from, r.record.to], frames: r.record.frames.length,
+          missing: r.missing.length ? r.missing : undefined, late: r.late,
+          next: 'cd app && bunx --bun vite, then open /swf.html and pick View: Side by side',
+        }));
+        return r.missing.length ? EXIT.error : EXIT.ok;
+      }
+      if (sub === 'parity' && file) {
+        const p = await openProject(projectOf(a));
+        const renderer = str(a, 'renderer', 'gpu');
+        if (renderer !== 'gpu' && renderer !== '2d') throw new UsageError('parity: --renderer is gpu or 2d');
+        const movies = a.positionals.slice(1).flatMap((m) => m.split(',')).map((m) => m.trim()).filter(Boolean);
+        const against = typeof a.values.against === 'string' ? path.resolve(a.values.against) : undefined;
+        const againstDir = against && existsSync(against) && statSync(against).isDirectory();
+        if (against && movies.length > 1 && !againstDir) throw new UsageError('parity: with more than one movie, --against takes a folder (<folder>/<movie>-<renderer>.jsonl)');
+        const share = num(a, 'share', 0.002);
+        const rel = (f: string) => path.relative(ROOT, f).replaceAll('\\', '/');
+        let failed = false;
+        for (const movie of movies) {
+          const baseFile = against && (againstDir ? path.join(against, `${movie}-${renderer}.jsonl`) : against);
+          const base = baseFile ? readParity(baseFile) : undefined;
+          const r = await swfParity(p, movie, {
+            renderer, step: num(a, 'step', 1), share, worst: num(a, 'worst', 8),
+            ...(a.values.from !== undefined ? { from: num(a, 'from', 0) } : {}), ...(a.values.to !== undefined ? { to: num(a, 'to', 0) } : {}),
+            ...(a.values.ticks !== undefined ? { ticks: str(a, 'ticks', '').split(',').map(Number) } : {}),
+            ...(a.values.crop !== undefined ? { crop: str(a, 'crop', '').split(',').map(Number) as [number, number, number, number] } : {}),
+            zoom: num(a, 'zoom', 1), masks: a.values.mask !== undefined ? maskRects(str(a, 'mask', '')) : parityMasks(p, movie),
+          });
+          const delta = base && baseFile ? parityDelta(r.rows, base, baseFile, share) : undefined;
+          console.log(JSON.stringify({
+            movie: r.movie, renderer: r.renderer, ticks: r.ticks, missing: r.missing, wrong: r.wrong.length, mean: +r.mean.toFixed(3),
+            worst: r.worst.map((w) => ({ tick: w.tick, bad: +(w.bad * 100).toFixed(2), box: w.box })), ...(r.masks.length ? { masks: r.masks } : {}), sheet: r.sheet ? rel(r.sheet) : undefined, json: rel(r.json),
+            ...(delta ? { against: { file: rel(delta.against), ticks: delta.ticks, changed: delta.changed, worse: delta.worse.length, better: delta.better.length, newWrong: delta.newWrong, fixed: delta.fixed, meanDelta: +delta.meanDelta.toFixed(4), worseTicks: delta.worse.slice(0, 20) } } : {}),
+          }));
+          // against a baseline, a regression fails (the wrong ticks of the baseline are known); alone, any wrong tick fails
+          failed ||= delta ? delta.worse.length > 0 || delta.newWrong.length > 0 : r.wrong.length > 0;
+        }
+        return failed ? EXIT.error : EXIT.ok;
+      }
+      throw new UsageError('swf takes init <file.swf>, info <file.swf>, import <file.swf>, audio <file.swf> <out>, probe <times>, symbols, shots, eject <clip>, oracle <file.swf> or parity <movie>');
     },
   },
   assets: {
@@ -676,30 +1022,10 @@ const COMMANDS: Record<string, Command> = {
       if (!a.values.watch) return (await runCheck(ref, json, false)) ? EXIT.error : EXIT.ok;
       // --watch: check again 150 ms after the last change in video/ or user_input/, until the process is killed
       await runCheck(ref, json, true);
-      const roots = ['video', 'user_input'].map((d) => path.join(ref.dir, d)).filter((d) => existsSync(d));
-      let timer: NodeJS.Timeout | undefined;
-      let running = false, again = false;
-      const rerun = async (why: string) => {
-        if (running) { again = true; return; }
-        running = true;
-        do {
-          again = false;
-          if (!json) console.log(`\n${new Date().toTimeString().slice(0, 8)}  ${why}`);
-          await runCheck(ref, json, true);
-        } while (again);
-        running = false;
-      };
-      for (const root of roots) {
-        watch(root, { recursive: true }, (_event, file) => {
-          if (!file || /(\.part|\.tmp|~)$/.test(String(file))) return;
-          clearTimeout(timer);
-          const rel = path.relative(ref.dir, path.join(root, String(file))).replaceAll('\\', '/');
-          timer = setTimeout(() => void rerun(`changed ${rel}`), 150);
-        });
-      }
-      console.error(`watching ${roots.map((d) => path.relative(ref.dir, d)).join(', ')} (Ctrl-C stops)`);
-      await new Promise<never>(() => {});
-      return EXIT.ok;
+      return watchSources(['video', 'user_input'].map((d) => path.join(ref.dir, d)), async (why) => {
+        if (!json) console.log(`\n${new Date().toTimeString().slice(0, 8)}  ${why}`);
+        await runCheck(ref, json, true);
+      });
     },
   },
   outline: {
@@ -827,58 +1153,97 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   still: {
-    args: '<time|from..to...> | --transition <id>',
-    summary: 'PNG stills at times (seconds or expressions: @marker, lyric:text, clip:id.start, bar:12+2b) or over ranges from..to (at most 240 stills), or across an Over transition',
+    args: '<time|from..to...> | --transition <id> | --note <id...>',
+    summary: 'PNG stills at times (seconds or expressions: @marker, lyric:text, clip:id.start, bar:12+2b, f433) or over ranges from..to (at most 240 stills), across an Over transition, or at review notes',
+    review: true,
     options: {
-      ...PROJECT_OPT, ...SAMPLE_OPT, ...PRECISION_OPT,
+      ...PROJECT_OPT, ...SAMPLE_OPT, ...PRECISION_OPT, ...CONSOLE_OPT,
+      note: sOpt('review notes (pve notes lists them): ids, a note file id (e866: each of its notes) or globs, comma-separated. One still per note at its time, and a sheet (default <out>/notes_<ids>.png) with a tile per note: the area of the note with --pad px around it, outlined in red'),
+      pad: sOpt('with --note: px of the frame around the area of a note (default 64)'),
+      before: sOpt('a folder of earlier stills (such as a copy of out/stills): compare each still with the file of the same name there, print the diff line, and write <still>.diff.png (the difference in red). Exit 1 when a still differs'),
+      watch: bOpt('after the stills, render them again each time a file of the project video/, the engine or the app changes, until the process is killed (run it as a job: pve job still ... --watch)'),
       out: sOpt('folder of the PNG files (default <project>/out/stills)'),
       step: sOpt('seconds between the stills of a range (default 0.1)'),
       transition: sOpt('also n stills (--count) from the start to the end of this Over transition'),
       count: sOpt('stills of --transition (default 6)'),
       sheet: sOpt('also stitch the stills into a labeled contact sheet grid, this PNG file'),
       cols: sOpt('columns of the sheet (default: the number of stills up to 4, else 2)'),
-      crop: sOpt('x,y,w,h in 1920x1080 px: each sheet tile shows that part of the frame, zoomed in whole pixels (makes a sheet, default <out>/sheet.png)'),
+      crop: sOpt('x,y,w,h in 1920x1080 px: each sheet tile shows that part of the frame, zoomed in whole pixels (makes a sheet, default <out>/sheet_<first time>.png)'),
       figures: bOpt('the figures alone (the scene runs, its picture is not used; the figures it drew are drawn again clean: no post, no grain, one sample) on a transparent ground: still_<time>.figures.png; sheet tiles over a grey checker. docs/ENGINE.md "The figure pass"'),
     },
     async run(a) {
       const tr = typeof a.values.transition === 'string' ? a.values.transition : undefined;
-      if (!a.positionals.length && !tr) throw new UsageError('still needs at least one time (or --transition <id>)');
-      const p = await openProject(projectOf(a));
-      const o = { ...sampling(a, '1'), fps: p.resolved.fps };
-      const step = num(a, 'step', 0.1);
-      if (!(step > 0)) throw new UsageError('--step takes a positive number of seconds');
-      const dir = path.resolve(str(a, 'out', path.join(p.dir, 'out/stills')));
-      const times = [...expandTimes(p, a.positionals, step, 240), ...(tr ? transitionTimes(p, tr, num(a, 'count', 6)) : [])];
-      const figures = a.values.figures === true;
-      const items = times.map((t) => ({ t, file: figures ? stillFile(dir, t).replace(/\.png$/, '.figures.png') : stillFile(dir, t) }));
-      const crop = typeof a.values.crop === 'string' ? cropRect(a.values.crop) : undefined;
-      const sheetFile = typeof a.values.sheet === 'string' ? path.resolve(a.values.sheet) : crop ? path.join(dir, 'sheet.png') : undefined;
-      const cols = num(a, 'cols', times.length <= 4 ? times.length : 2);
-      const precision = hdrOf(a);
-      // a figure still also gets its record (the figures drawn, the pixels shown), so an empty still says why
-      const figs: FigureCallInfo[][] = [];
-      let recs: FigureRecord[] = [];
-      const counts = await withPage(servedId(p), { scale: o.scale, only: onlyOf(p, times), hdr: precision, figures, warm: true }, async (page) => {
-        const c = await stills(page, items, o, figs);
-        if (figures) {
-          recs = items.map((it, i) => ({ t: it.t, figures: figs[i]!, px: figurePx(it.file) }));
-          recs.forEach((r, i) => writeFileSync(recordFile(items[i]!.file), JSON.stringify(r) + '\n'));
-        }
-        if (sheetFile) {
-          const tiles: SheetTile[] = times.map((t, i) => {
-            const tag = figures ? figureTag(recs[i]!) : '';
-            return { t, label: frameLabel(p, t) + (tag ? `  ${tag}` : '') };
-          });
-          await sheet(page, tiles, cols, sheetFile, o, crop, figures);
-        }
-        return c;
+      const noteSel = typeof a.values.note === 'string' ? a.values.note : undefined;
+      if (!a.positionals.length && !tr && !noteSel) throw new UsageError('still needs at least one time (or --transition <id>, or --note <id>)');
+      useConsole(a);
+      const once = async (): Promise<boolean> => {
+        const p = await openProject(projectOf(a));
+        const o = { ...sampling(a, '1'), fps: p.resolved.fps };
+        const step = num(a, 'step', 0.1);
+        if (!(step > 0)) throw new UsageError('--step takes a positive number of seconds');
+        const dir = path.resolve(str(a, 'out', path.join(p.dir, 'out/stills')));
+        const notes = noteSel ? noteTiles(p, noteSel, num(a, 'pad', 64)) : [];
+        const times = [...expandTimes(p, a.positionals, step, 240), ...(tr ? transitionTimes(p, tr, num(a, 'count', 6)) : []), ...notes.map((n) => n.t)];
+        const figures = a.values.figures === true;
+        const items = times.map((t) => ({ t, file: figures ? stillFile(dir, t).replace(/\.png$/, '.figures.png') : stillFile(dir, t) }));
+        const crop = typeof a.values.crop === 'string' ? cropRect(a.values.crop) : undefined;
+        // a default sheet is named by its first time, so two runs at other times do not write the same file
+        const sheetFile = typeof a.values.sheet === 'string' ? path.resolve(a.values.sheet) : crop ? path.join(dir, `sheet_${fileTime(times[0]!)}.png`) : notes.length ? path.join(dir, `notes_${slug(noteSel!)}.png`) : undefined;
+        const cols = num(a, 'cols', notes.length ? Math.min(3, times.length) : times.length <= 4 ? times.length : 2);
+        const precision = hdrOf(a);
+        // a figure still also gets its record (the figures drawn, the pixels shown), so an empty still says why
+        const figs: FigureCallInfo[][] = [];
+        let recs: FigureRecord[] = [];
+        const counts = await withPage(servedId(p), { scale: o.scale, only: onlyOf(p, times), hdr: precision, figures, warm: true }, async (page) => {
+          const c = await stills(page, items, o, figs);
+          if (figures) {
+            recs = items.map((it, i) => ({ t: it.t, figures: figs[i]!, px: figurePx(it.file) }));
+            recs.forEach((r, i) => writeFileSync(recordFile(items[i]!.file), JSON.stringify(r) + '\n'));
+          }
+          if (sheetFile) {
+            const first = times.length - notes.length;
+            const tiles: SheetTile[] = times.map((t, i) => {
+              const tag = figures ? figureTag(recs[i]!) : '';
+              const n = i >= first ? notes[i - first]! : undefined;
+              return { t, label: (n ? `${n.id}  ` : '') + frameLabel(p, t) + (tag ? `  ${tag}` : ''), ...(n?.crop ? { crop: n.crop } : {}), ...(n?.box ? { box: n.box } : {}) };
+            });
+            await sheet(page, tiles, cols, sheetFile, o, crop, figures);
+          }
+          return c;
+        });
+        let same = true;
+        const before = typeof a.values.before === 'string' ? path.resolve(a.values.before) : undefined;
+        items.forEach((it, i) => {
+          let cmp = '';
+          if (before) {
+            const old = path.join(before, path.basename(it.file));
+            if (!existsSync(old)) cmp = `  before: no ${path.relative(process.cwd(), old)}`;
+            else {
+              const imA = decodePng(readFileSync(old)), imB = decodePng(readFileSync(it.file));
+              const { ok, line } = diffLine(imA, imB, 0, figures);
+              same &&= ok;
+              const diffFile = it.file.replace(/\.png$/, '.diff.png');
+              if (!ok) writeFileSync(diffFile, encodePng(diffPicture(imA, imB)));
+              cmp = `  before: ${line}${ok ? '' : `  ${path.relative(process.cwd(), diffFile)}`}`;
+            }
+          }
+          console.log(`${path.relative(process.cwd(), it.file)}  ${frameLabel(p, it.t)}  ${counts[i]} sub-frame${counts[i] === 1 ? '' : 's'}${figures ? `  ${figureLine(recs[i]!)}` : ''}${cmp}`);
+        });
+        if (sheetFile) console.log(`${path.relative(process.cwd(), sheetFile)}  (${times.length} tiles)`);
+        return same;
+      };
+      if (!a.values.watch) return (await once()) ? EXIT.ok : EXIT.error;
+      const ref = findProject(projectOf(a));
+      await once().catch((e) => console.log(`FAIL  ${e instanceof Error ? e.message : e}`));
+      await watchSources([path.join(ref.dir, 'video'), path.join(ROOT, 'packages/engine/src'), path.join(ROOT, 'app/src')], async (why) => {
+        console.log(`\n${new Date().toTimeString().slice(0, 8)}  ${why}`);
+        await once().catch((e) => console.log(`FAIL  ${e instanceof Error ? e.message : e}`));
       });
-      items.forEach((it, i) => console.log(`${path.relative(process.cwd(), it.file)}  ${frameLabel(p, it.t)}  ${counts[i]} sub-frame${counts[i] === 1 ? '' : 's'}${figures ? `  ${figureLine(recs[i]!)}` : ''}`));
-      if (sheetFile) console.log(`${path.relative(process.cwd(), sheetFile)}  (${times.length} tiles)`);
       return EXIT.ok;
     },
   },
   board: {
+    review: true,
     args: '<scene-file>',
     summary: 'one PNG of a scene file under the project folder that video.json does not name (e.g. video/scenes/script-board.ts), an exploratory board: type specimen, layout sketch, contact board of candidates. The scene is added to the page as a one-second clip long after the song. --video makes an MP4 of a board that moves (a lab that compares settings in motion)',
     options: {
@@ -937,6 +1302,7 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   props: {
+    review: true,
     args: '<props-file> [model...]',
     summary: 'a contact sheet of the models of a scene module: one row per model, one tile per view (front, back, side, top, wire) under a neutral studio light on a grid, each labelled with its size in metres and its triangles. The file exports a PropTable through propBoard() of @pve/engine/props as its default scene (see docs/ENGINE.md)',
     options: {
@@ -977,6 +1343,8 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   rig: {
+    // regress compares with approved PNGs made on the default backend
+    review: (a) => a.positionals[0] !== 'regress',
     args: '<list|show|sweep|matrix|film|check|cost|diff|regress> [pose[@t]...]',
     summary: 'the rig of a 2D figure, through its board (a project module whose default export is rigBoard() of @pve/engine/rig; default video/scenes/rig.ts). list: poses, settings, renderers and regression frames. show <pose[@t]...>: one tile each, bones, joints, body volumes, cloth grids (cloth that cuts a body as red dots) and layers drawn over the figure. sweep <pose[@t]> <key=a..b[:n] | key=a|b|c>: one tile per value. matrix <pose[@t]...> [--turns n] [--renderers a,b]: one sheet of poses x renderers (rows) x turns (columns: yaw 0, 4/n, ... wrapped to -2..2), the faults of each cell at its time ringed and counted. show, sweep and matrix work on the figure alone, outside the video: --set changes any setting (numbers or named choices such as eyes=wide), --focus <joints> zooms each tile on a part (a face, the hands), --renderer picks a renderer of the figure, --debug side|layer|part tints each draw piece by its tag. film --range a..b: the figure as the scenes of the video draw it, one tile per frame, at its place and size on the picture, the frames before it as bones (--onion n) and its faults ringed. check <pose[@t]> [--to t] or check --range a..b: the faults (over-stretched limb, bone length, hand in the body, sole under the ground, joint jump, planted sole that slides, layer flicker, cloth that cuts into a limb) of a pose over time, or of every figure the scenes of the video draw (rigCapture). A step where the whole figure switches (a cut of the shot, or a pose switch where a third of the joints or more jump in two limbs or more) gives no jump and no slide: the check counts these steps on a summary line (--json: switches). cost <pose[@t]>: ms of the draw, JS and raster, and of the parts in rigPart. diff <a> <b>: how far each joint moved. regress [--approve]: render the regression frames that the figure declares (RigFigure.regress) and compare each with <project>/video/rig/approved/<board>/<name>.png (max diff 0; exit 1 on a failure), or write them (--approve). Approve and compare on the same GPU backend (run regress without PVE_ANGLE, as pve golden)',
     options: {
@@ -1020,6 +1388,8 @@ const COMMANDS: Record<string, Command> = {
         else {
           console.log(`height ${info.height} units\nposes: ${info.poses.join(', ')}\nrenderers: ${info.renderers.join(', ') || '(one)'}\nregression frames: ${info.regress.map((r) => r.name).join(', ') || 'none'}`);
           console.log(table(Object.entries(info.params).map(([k, v]) => [k, 'choices' in v ? v.choices.join(' | ') : `${v.min}..${v.max}`, v.doc]), ['setting', 'values', 'what']));
+          const tun = Object.entries(info.tunables ?? {}).flatMap(([n, o]) => Object.entries(o).filter(([, v]) => typeof v === 'number').map(([k, v]) => [`${n}.${k}`, String(v)]));
+          if (tun.length) console.log(`tunables (--set NAME.key=v, sweep NAME.key=a..b):\n${table(tun, ['tunable', 'value'])}`);
         }
         return EXIT.ok;
       }
@@ -1180,6 +1550,7 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   look: {
+    review: true,
     args: '[clip...|clips|cuts|from..to...] | --transition <id>',
     summary: 'contact sheet of real frames with time, clip and bar.beat on each tile: the whole song, the named clips, `clips` (one tile per clip), `cuts` (both sides of every cut), times and ranges from..to (a time gives one tile, a range gives tiles spread over it), or an Over transition',
     options: {
@@ -1234,10 +1605,11 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   probe: {
+    review: true,
     args: '<time|from..to...> | --lyrics <clip...>',
     summary: 'named objects (scenes call mark from @pve/engine/marks): list them at times, track one, or crop a fixed box; check that sung syllables are on screen; report cameras and metrics per frame',
     options: {
-      ...PROJECT_OPT, ...SAMPLE_OPT, ...JSON_OPT,
+      ...PROJECT_OPT, ...SAMPLE_OPT, ...JSON_OPT, ...CONSOLE_OPT,
       target: { type: 'string', short: 't', desc: 'mark name or glob to track (box, move, zoomed crop strip); with --metrics: the metric names to show' },
       rect: sOpt('x,y,w,h in frame px: crop this fixed box instead'),
       pad: sOpt('px around the box in the crop strip (default 24)'),
@@ -1251,6 +1623,7 @@ const COMMANDS: Record<string, Command> = {
       jumps: bOpt('with --cams/--metrics: only the frames where a step stands out of its neighbours (a cut, a pop, a jerk)'),
     },
     async run(a) {
+      useConsole(a);
       const p = await openProject(projectOf(a));
       const o = { ...sampling(a, '1'), fps: p.resolved.fps };
       if (!a.positionals.length) throw new UsageError(a.values.lyrics ? 'probe --lyrics needs clip ids' : 'probe needs at least one time (or from..to)');
@@ -1353,7 +1726,8 @@ const COMMANDS: Record<string, Command> = {
           if (a.values.json) { print(times.map((t, i) => ({ t, marks: ms[i] }))); return; }
           times.forEach((t, i) => {
             console.log(`${frameLabel(p, t)}  (${ms[i]!.length} marks)`);
-            if (ms[i]!.length) console.log(table(ms[i]!.map((m) => [m.name, m.clip, ...[m.x, m.y, m.w, m.h].map((v) => v.toFixed(1)), frameState([m.x, m.y, m.w, m.h])]), ['name', 'entry', 'x', 'y', 'w', 'h', 'frame']));
+            // marks come in the order the scenes call mark(): a scene marks a thing as it draws it, so a later mark lies over an earlier one
+            if (ms[i]!.length) console.log(table(ms[i]!.map((m, k) => [String(k), m.name, m.clip, ...[m.x, m.y, m.w, m.h].map((v) => v.toFixed(1)), frameState([m.x, m.y, m.w, m.h])]), ['order', 'name', 'entry', 'x', 'y', 'w', 'h', 'frame']));
           });
           return;
         }
@@ -1384,6 +1758,7 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   motion: {
+    review: true,
     args: '<from..to...>',
     summary: 'motion graphs: render each frame of a range and draw how one thing moves, under the music. Without --of: list the things that move in the range (the camera of the picture, each camera, each marked object, each metric) and what each stem of the song does there. With --of: one PNG with a panel per channel: the value (left axis), its rate of change per second (right axis), the clips, the bars, camera switches and jumps (a step that stands out of its neighbours); audio lanes (env:, onset:, stems) on the same time axis. Read the PNG to judge easing, overshoot, stops and pops, and whether the picture moves with the music',
     options: {
@@ -1480,7 +1855,7 @@ const COMMANDS: Record<string, Command> = {
   },
   bench: {
     args: '[clip...|effect...]',
-    summary: `GPU benchmarks: every effect and clip, or the named clips and effects; prints scene cost against the ${(1000 / 60).toFixed(1)} ms preview budget; appends to bench/results.jsonl`,
+    summary: `GPU benchmarks: every effect and clip, or the named clips and effects; prints scene cost against the ${(1000 / 60).toFixed(1)} ms preview budget; appends to out/bench/results.jsonl (local), or with --record to the tracked bench/results.jsonl`,
     options: {
       ...PROJECT_OPT,
       compare: sOpt('compare with the records of this commit (or `last`: the newest earlier run) of the same machine, scale and project; marks changes over 10 % and over the spread'),
@@ -1488,7 +1863,8 @@ const COMMANDS: Record<string, Command> = {
       'no-scenes': bOpt('effects only: no scene benchmarks'),
       scale: sOpt('output scale (default 1; the budget table shows at scale 1 only)'),
       dry: bOpt('print the results, append nothing'),
-      out: sOpt('JSONL file to append to (default bench/results.jsonl)'),
+      out: sOpt('JSONL file to append to (default out/bench/results.jsonl; with --record bench/results.jsonl)'),
+      record: bOpt('a reference run: append to the tracked bench/results.jsonl (one run at the end of each phase, and the entry of a new effect)'),
       board: sOpt('file,file[#Class]: also benchmark scene files that video.json does not name (as pve board; each exported scene class, or the named one), and only those when no other name is given'),
     },
     async run(a) {
@@ -1517,6 +1893,7 @@ const COMMANDS: Record<string, Command> = {
         dry: a.values.dry === true,
         compareRef: typeof a.values.compare === 'string' ? a.values.compare : undefined,
         out: typeof a.values.out === 'string' ? path.resolve(a.values.out) : undefined,
+        record: a.values.record === true,
         boards,
       });
       // (a scene over the budget is not an error: the table says OVER BUDGET, the agent decides)
@@ -1600,8 +1977,10 @@ const COMMANDS: Record<string, Command> = {
       trace: bOpt('add a pass with a Chrome trace: busy time of the Chrome threads and the top events of the GPU process (Canvas2D and DOM raster, WebGL) and of the renderer main thread'),
       paint: bOpt('add a pass with invalidation tracking: layouts and paints per frame and the page elements that invalidate them (a readout or a pane that changes the DOM every frame)'),
       ops: bOpt('add a pass that counts the Canvas2D calls per frame on the engine canvases, by method and by calling source line'),
+      flags: sOpt('more Chrome flags, separated by spaces, in quotes (such as "--enable-gpu-rasterization --use-skia-graphite"): to compare a Chrome setting. Also PVE_CHROME_FLAGS for every command'),
     },
     async run(a) {
+      if (typeof a.values.flags === 'string') process.env.PVE_CHROME_FLAGS = a.values.flags;
       const p = await openProject(projectOf(a));
       const times = a.positionals.length ? a.positionals.map((s) => timeOf(p, s)) : p.resolved.clips.map((c) => c.start + 0.5);
       const seconds = num(a, 'seconds', 5);
@@ -1618,7 +1997,7 @@ const COMMANDS: Record<string, Command> = {
   },
   render: {
     args: '',
-    summary: 'MP4 of a range or the whole video: lossless segments per clip first, then one encode (NVENC on the GPU by default); writes frames.jsonl and a render record (bench/results.jsonl)',
+    summary: 'MP4 of a range or the whole video: lossless segments per clip first, then one encode (NVENC on the GPU by default); writes frames.jsonl and a render record (out/bench/results.jsonl)',
     options: {
       ...PROJECT_OPT, ...SAMPLE_OPT,
       from: sOpt('start: seconds or a time expression (default 0)'),
@@ -1721,7 +2100,7 @@ const COMMANDS: Record<string, Command> = {
           // a part of a render is its own workload: `render.<name>.<clips>` or `render.<name>.resume`
           if (mode !== 'new') rec.id = `${rec.id}.${redo ? redo.join('+') : 'resume'}`;
           appendRecords([rec]);
-          console.log(`render record ${rec.id}: GPU median ${rec.medianMs} ms, p90 ${rec.p90Ms} ms over ${rec.n} of ${rec.frames} frames, ${rec.wallS} s wall (appended to bench/results.jsonl)`);
+          console.log(`render record ${rec.id}: GPU median ${rec.medianMs} ms, p90 ${rec.p90Ms} ms over ${rec.n} of ${rec.frames} frames, ${rec.wallS} s wall (appended to out/bench/results.jsonl)`);
         }
       }
       if (a.values['no-encode']) return EXIT.ok;
@@ -1744,12 +2123,19 @@ const COMMANDS: Record<string, Command> = {
       encoder: sOpt('nvenc (default) or x264'),
       crf: sOpt('constant quality: NVENC -cq (default 16), x264 -crf (default 14)'),
       preset: sOpt('NVENC p1..p7 (default p7), x264 preset (default slow)'),
+      scale: sOpt('WxH: scale the video (and the image) to this size, such as 1920x1080 for a 1080p file of a 4K render'),
     },
     async run(a) {
       if (a.positionals.length !== 2) throw new UsageError('first-frame takes <video> <image>');
       const [video, image] = a.positionals as [string, string];
       const encoder = str(a, 'encoder', 'nvenc');
       if (encoder !== 'nvenc' && encoder !== 'x264') throw new UsageError('--encoder takes nvenc or x264');
+      let scale: [number, number] | undefined;
+      if (typeof a.values.scale === 'string') {
+        const m = /^(\d+)x(\d+)$/.exec(a.values.scale);
+        if (!m || Number(m[1]) % 2 || Number(m[2]) % 2) throw new UsageError('--scale takes WxH with even numbers, such as 1920x1080');
+        scale = [Number(m[1]), Number(m[2])];
+      }
       const out = replaceFirstFrame({
         video,
         image,
@@ -1757,8 +2143,131 @@ const COMMANDS: Record<string, Command> = {
         encoder,
         crf: typeof a.values.crf === 'string' ? a.values.crf : undefined,
         preset: typeof a.values.preset === 'string' ? a.values.preset : undefined,
+        ...(scale ? { scale } : {}),
       });
-      console.log(`wrote ${path.relative(process.cwd(), out)}`);
+      // the check: size, duration against the input, the codecs
+      const src = probeVideo(video), got = probeVideo(out);
+      const ok = Math.abs(got.duration - src.duration) <= 0.05 && (!scale || (got.width === scale[0] && got.height === scale[1])) && got.audio === src.audio;
+      console.log(`wrote ${path.relative(process.cwd(), out)}: ${got.width}x${got.height} ${got.video}, ${got.duration.toFixed(3)} s (input ${src.duration.toFixed(3)} s), audio ${got.audio ?? 'none'}${ok ? '  ok' : '  FAIL'}`);
+      return ok ? EXIT.ok : EXIT.error;
+    },
+  },
+  publish: {
+    args: '',
+    summary: 'put a video on the web player (docs/SITE.md): the site data, the gate, the MP3 of the release site-audio (--upload, then a download that must match the SHA-256 of site/manifest.json), and one squash commit (the tree of HEAD on origin/<base>) for a pull request. Without --push it pushes nothing. It never pushes the working branch: a pull request shows every commit of its branch for good',
+    options: {
+      ...PROJECT_OPT, ...GATE_OPT,
+      'no-data': bOpt('do not run the site data first'),
+      'keep-audio': bOpt('the site data keeps the MP3 (site-data --keep-audio)'),
+      upload: bOpt('upload the MP3 to the release (gh release upload --clobber)'),
+      push: bOpt('push the squash commit to --branch'),
+      pr: bOpt('push, then open the pull request into --base (gh pr create)'),
+      base: sOpt('the branch the pull request goes into (default main)'),
+      branch: sOpt('the branch of the squash commit (default release/<id>)'),
+      force: bOpt('push over an existing --branch'),
+      title: sOpt('the commit and pull request title (default "<id>: publish")'),
+      'no-gate': bOpt('skip the gate'),
+    },
+    async run(a) {
+      if (a.positionals.length) throw new UsageError('publish takes no arguments');
+      const ref = findProject(projectOf(a));
+      if (!a.values['no-gate']) {
+        const report = await runGate(ref, gateOptions(a), porcelain());
+        console.log(formatGate(ref, report));
+        if (!report.ok) return EXIT.error;
+      }
+      publish(ref, {
+        data: a.values['no-data'] !== true, keepAudio: a.values['keep-audio'] === true, upload: a.values.upload === true,
+        push: a.values.push === true, pr: a.values.pr === true, base: str(a, 'base', 'main'), branch: str(a, 'branch', `release/${ref.id}`),
+        force: a.values.force === true, title: str(a, 'title', `${ref.id}: publish`), log: (l) => console.log(l),
+      });
+      return EXIT.ok;
+    },
+  },
+  doc: {
+    args: 'lint [file.md...] | dossier',
+    summary: 'lint: check markdown docs for the rules they break most: dollar signs and LaTeX (the doc renderer reads them as math: write money as USD 134), curly quotes, semicolons in prose, machine paths. Code spans and fences are left out. Default: the .md files that the work tree changes. Exit 1 on a finding. dossier: the evidence of a project for a making-of paper as small markdown files (commits by week, review notes, benchmark and render records, modules, the edit), in .scratch/<id>/making-of/ (--out)',
+    options: { ...PROJECT_OPT, ...JSON_OPT, out: sOpt('dossier: the folder (default .scratch/<id>/making-of)') },
+    async run(a) {
+      const [sub, ...files] = a.positionals;
+      if (sub === 'lint') {
+        const list = files.length ? files.map((f) => path.resolve(f)) : changedDocs();
+        const missing = list.filter((f) => !existsSync(f));
+        if (missing.length) throw new UsageError(`file not found: ${missing.join(', ')}`);
+        const found = lintDocs(list);
+        for (const f of found) console.log(a.values.json ? JSON.stringify(f) : `${f.file}:${f.line}  ${f.rule}  ${f.text}`);
+        if (!a.values.json) console.log(`${found.length ? 'FAIL' : 'ok'}  ${list.length} file(s), ${found.length} finding(s)`);
+        return found.length ? EXIT.error : EXIT.ok;
+      }
+      if (sub === 'dossier' && !files.length) {
+        const p = await openProject(projectOf(a));
+        const dir = path.resolve(str(a, 'out', path.join(ROOT, '.scratch', p.id, 'making-of')));
+        for (const f of writeDossier(p, dir)) console.log(`${path.relative(process.cwd(), f)}  ${readFileSync(f, 'utf8').split('\n').length} lines`);
+        return EXIT.ok;
+      }
+      throw new UsageError('doc takes lint [file.md...] or dossier');
+    },
+  },
+  clean: {
+    args: '',
+    summary: `move old command output to the Recycle Bin of Windows (nothing is deleted for good): prints the size of each folder first. Kinds: ${Object.entries(CLEAN_KINDS).map(([k, v]) => `${k} (${v.doc})`).join(', ')}. Never out/cache, sources or assets`,
+    options: {
+      ...PROJECT_OPT, ...JSON_OPT,
+      'all-projects': bOpt('every project of projects/, not one'),
+      kinds: sOpt(`the kinds, comma-separated (default ${DEFAULT_KINDS.join(',')})`),
+      older: sOpt('only items last changed more than this long ago: 7d, 12h (default 0: all)'),
+      dry: bOpt('print what would move, move nothing'),
+    },
+    async run(a) {
+      if (a.positionals.length) throw new UsageError('clean takes no arguments');
+      const dirs = a.values['all-projects'] ? listProjects(SONG_FILE).map((id) => path.join(PROJECTS, id)) : [findProject(projectOf(a), undefined, undefined, SONG_FILE).dir];
+      const older = str(a, 'older', '0d');
+      const m = /^(\d+(?:\.\d+)?)([dh])$/.exec(older);
+      if (!m) throw new UsageError('--older takes a number with d (days) or h (hours), such as 7d');
+      const before = Date.now() - Number(m[1]) * (m[2] === 'd' ? 86_400_000 : 3_600_000);
+      const kinds = str(a, 'kinds', DEFAULT_KINDS.join(',')).split(',').map((s) => s.trim()).filter(Boolean);
+      const items = cleanItems(dirs, kinds, before);
+      const mb = (b: number) => `${(b / 2 ** 20).toFixed(1)} MB`;
+      const groups = new Map<string, { n: number; bytes: number }>();
+      for (const it of items) {
+        const key = path.relative(ROOT, path.dirname(it.path)).replaceAll('\\', '/');
+        const g = groups.get(key) ?? { n: 0, bytes: 0 };
+        g.n++; g.bytes += it.bytes;
+        groups.set(key, g);
+      }
+      const total = items.reduce((n, i) => n + i.bytes, 0);
+      if (a.values.json) for (const it of items) console.log(JSON.stringify({ ...it, path: path.relative(ROOT, it.path).replaceAll('\\', '/') }));
+      else if (items.length) console.log(table([...groups].sort((x, y) => y[1].bytes - x[1].bytes).map(([k, g]) => [k, String(g.n), mb(g.bytes)]), ['folder', 'items', 'size']));
+      if (a.values.dry || !items.length) { console.log(`${a.values.dry ? 'dry run: would move' : 'nothing to move:'} ${items.length} items, ${mb(total)}`); return EXIT.ok; }
+      const failed = recycle(items);
+      for (const f of failed) console.log(`FAILED  ${f}`);
+      console.log(`moved ${items.length - failed.length} items (${mb(total)}) to the Recycle Bin${failed.length ? `, ${failed.length} failed` : ''}`);
+      return failed.length ? EXIT.error : EXIT.ok;
+    },
+  },
+  frames: {
+    args: '<video>',
+    summary: 'a contact sheet of any video file (a reference video, an earlier export) with ffmpeg alone: one tile every --every seconds or --n tiles over the range, each with its time in the video. No project, no browser',
+    options: {
+      out: { type: 'string', short: 'o', desc: 'PNG file (default out/frames/<video name>.png)' },
+      every: sOpt('seconds between two tiles'),
+      n: sOpt('tiles over the range (default 12; --every wins)'),
+      from: sOpt('seconds of the video where the sheet starts (default 0)'),
+      to: sOpt('seconds of the video where the sheet ends (default the end)'),
+      cols: sOpt('columns (default 4)'),
+      width: sOpt('width of a tile in px (default 480)'),
+    },
+    async run(a) {
+      if (a.positionals.length !== 1) throw new UsageError('frames takes one video file');
+      const video = path.resolve(a.positionals[0]!);
+      if (!existsSync(video)) throw new UsageError(`file not found: ${a.positionals[0]}`);
+      const out = path.resolve(str(a, 'out', path.join(ROOT, 'out/frames', `${slug(path.basename(video, path.extname(video)))}.png`)));
+      const r = framesSheet({
+        video, out, cols: num(a, 'cols', 4), width: num(a, 'width', 480),
+        ...(a.values.from !== undefined ? { from: num(a, 'from', 0) } : {}), ...(a.values.to !== undefined ? { to: num(a, 'to', 0) } : {}),
+        ...(a.values.every !== undefined ? { every: num(a, 'every', 1) } : {}), ...(a.values.n !== undefined ? { n: num(a, 'n', 12) } : {}),
+      });
+      console.log(`${path.relative(process.cwd(), out)}  (${r.tiles} tiles, one every ${+r.every.toFixed(3)} s, ${fmtTime(r.from)}..${fmtTime(r.to)})`);
       return EXIT.ok;
     },
   },
@@ -1788,23 +2297,26 @@ const COMMANDS: Record<string, Command> = {
   },
   gate: {
     args: '',
-    summary: 'every pre-commit check at once: tsc of each project of `bun run typecheck`, pve check, bun test, and the golden stills when the work tree changes the engine or pdoom_original. Stops at the first failure and prints its first lines',
-    options: { ...PROJECT_OPT, ...JSON_OPT, ...GATE_OPT, 'keep-going': bOpt('run every step to its end after a failure') },
+    summary: 'every pre-commit check at once: tsc of each project of `bun run typecheck`, pve check, bun test, and the golden stills when the work tree changes the engine or pdoom_original. Stops at the first failure and prints its first lines. The whole output of each step goes to out/gate/<step>.log',
+    options: { ...PROJECT_OPT, ...JSON_OPT, ...GATE_OPT, ...NO_PROJECT_OPT, 'keep-going': bOpt('run every step to its end after a failure') },
     async run(a) {
-      const ref = findProject(projectOf(a));
+      const ref = gateProject(a);
       const report = await runGate(ref, gateOptions(a), porcelain());
-      if (a.values.json) print({ project: ref.id, ...report });
+      if (a.values.json) print({ project: ref?.id ?? null, ...report });
       else console.log(formatGate(ref, report));
       return report.ok ? EXIT.ok : EXIT.error;
     },
   },
   commit: {
     args: '-m "<summary>"',
-    summary: 'run the gate, then commit projects/<id>/ and the --paths and nothing else, with a Ran: list of the steps that passed. Run it only when the human asks for a commit',
+    summary: 'run the gate, then commit projects/<id>/ and the --paths and nothing else, with a Ran: list of the steps that passed. --files narrows the project to some of its paths, --exclude leaves files out, --patch commits hunks only, --no-project commits --paths without a project. The rest of the work tree and of the index stays as it is (other agents can work in it). Run it only when the human asks for a commit',
     options: {
-      ...PROJECT_OPT, ...GATE_OPT,
+      ...PROJECT_OPT, ...GATE_OPT, ...NO_PROJECT_OPT,
       message: { type: 'string', short: 'm', desc: 'the summary line of the commit (required)' },
       paths: sOpt('more paths to commit, comma-separated'),
+      files: sOpt('commit only these paths, comma-separated, in place of projects/<id>/ (the --paths stay): the files of your work when another agent works in the same project'),
+      exclude: sOpt('leave out these files, folders or globs, comma-separated (such as projects/igaku/video/scenes/hands.ts)'),
+      patch: sOpt('commit only the hunks of this unified diff (git diff of the files against HEAD, cut to your hunks); the project and --paths are not used'),
       dry: bOpt('print the files, commit nothing'),
       'no-gate': bOpt('skip the gate'),
       push: bOpt('push to origin after the commit'),
@@ -1812,10 +2324,21 @@ const COMMANDS: Record<string, Command> = {
     async run(a) {
       const summary = typeof a.values.message === 'string' ? a.values.message.trim() : '';
       if (!summary) throw new UsageError('commit needs -m "<summary>"');
-      const ref = findProject(projectOf(a));
-      const own = path.relative(ROOT, ref.dir).replaceAll('\\', '/');
-      if (own.startsWith('..') || path.isAbsolute(own)) throw new UsageError(`${ref.dir} is not inside the repository`);
-      const extra = typeof a.values.paths === 'string' ? a.values.paths.split(',').map((s) => s.trim()).filter(Boolean) : [];
+      const ref = gateProject(a);
+      const list = (key: string) => (typeof a.values[key] === 'string' ? (a.values[key] as string).split(',').map((s) => s.trim()).filter(Boolean) : []);
+      const extra = list('paths'), only = list('files'), exclude = list('exclude');
+      if (ref && !only.length) {
+        const own = path.relative(ROOT, ref.dir).replaceAll('\\', '/');
+        if (own.startsWith('..') || path.isAbsolute(own)) throw new UsageError(`${ref.dir} is not inside the repository`);
+        only.push(own);
+      }
+      const paths = [...only, ...extra];
+      const patch = typeof a.values.patch === 'string' ? a.values.patch : undefined;
+      if (!patch && !paths.length) throw new UsageError('commit --no-project needs --paths');
+      if (patch && (paths.length > (ref ? 1 : 0) || exclude.length)) throw new UsageError('--patch takes no --paths, --files or --exclude: the patch names its files');
+      if (ref && existsSync(path.join(ref.dir, KIT_FILE)) && readFileSync(path.join(ref.dir, KIT_FILE), 'utf8').replaceAll('\r\n', '\n') !== kitIndex(ref)) {
+        console.log(`warning: ${KIT_FILE} is out of date: run pve kit -p ${ref.id} and commit it too`);
+      }
       let ran: GateResult[] = [];
       if (!a.values['no-gate']) {
         const report = await runGate(ref, gateOptions(a), porcelain());
@@ -1824,12 +2347,14 @@ const COMMANDS: Record<string, Command> = {
         ran = report.steps;
       }
       const isDry = a.values.dry === true;
-      const r = commitPaths(ROOT, commitMessage(summary, ran, a.values['no-gate'] ? ['gate skipped (--no-gate)'] : []), [own, ...extra], isDry);
+      const message = commitMessage(summary, ran, a.values['no-gate'] ? ['gate skipped (--no-gate)'] : []);
+      const r = patch ? commitPatch(ROOT, message, patch, isDry) : commitPaths(ROOT, message, paths, isDry, exclude);
+      const where = patch ? `the hunks of ${patch}` : paths.join(', ');
       if (isDry) {
-        console.log(`dry run: would commit ${r.files.length} file${r.files.length === 1 ? '' : 's'} in ${[own, ...extra].join(', ')}:\n${r.files.map((f) => `  ${f}`).join('\n')}`);
+        console.log(`dry run: would commit ${r.files.length} file${r.files.length === 1 ? '' : 's'} (${where}):\n${r.files.map((f) => `  ${f}`).join('\n')}`);
         return EXIT.ok;
       }
-      console.log(`committed ${r.commit}: ${r.files.length} file${r.files.length === 1 ? '' : 's'} in ${[own, ...extra].join(', ')}`);
+      console.log(`committed ${r.commit}: ${r.files.length} file${r.files.length === 1 ? '' : 's'} (${where}):\n${r.files.map((f) => `  ${f}`).join('\n')}`);
       if (a.values.push) {
         const branchProc = Bun.spawnSync(['git', 'branch', '--show-current'], { cwd: ROOT });
         const branch = branchProc.stdout.toString().trim() || 'main';
@@ -1858,38 +2383,74 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   job: {
-    args: '<command> [args] [--wait]',
-    summary: `start a pve command in the background and return at once: prints the job id, the pid and the log (out/jobs/<id>.log). Use it for each command that can take longer than about a minute (look, render, bench, perf, gate)`,
-    options: { wait: bOpt(`block until the job ends (at most ${MAX_WAIT_S} s), print the log and exit with the job's exit code`) },
+    args: '<command> [args] [--wait] [--until-file <file>] | list [--json] [--all] | tail [id] [-n <lines>]',
+    summary: `start a pve command in the background and return at once: prints the job id, the pid and the log (out/jobs/<id>.log). Use it for each command that can take longer than about a minute (look, render, bench, perf, gate). list: the jobs of the last day (state, exit code, seconds, the last log line; --all: every job). tail: the last lines of the log of a job (default: the newest)`,
+    options: {
+      wait: bOpt(`block until the job ends (at most ${MAX_WAIT_S} s), print the log and exit with the job's exit code`),
+      'until-file': sOpt('with --wait: also return (exit 0) when this file exists and is newer than the start of the job, such as the sheet of a still'),
+      json: bOpt('list: one JSON line per job'),
+      all: bOpt('list: every job in out/jobs/'),
+      n: sOpt('tail: the number of lines (default 20)'),
+    },
     raw: true,
     async run(a) {
-      let wait = false;
-      const pos = a.positionals.filter((arg) => {
-        if (arg === '--wait') { wait = true; return false; }
-        return true;
-      });
-      const [name] = pos;
+      let wait = false, untilFile: string | undefined;
+      const pos: string[] = [];
+      for (let i = 0; i < a.positionals.length; i++) {
+        const arg = a.positionals[i]!;
+        if (arg === '--wait') wait = true;
+        else if (arg === '--until-file') untilFile = path.resolve(a.positionals[++i] ?? '');
+        else pos.push(arg);
+      }
+      const [name, ...rest] = pos;
+      if (name === 'list') {
+        const all = rest.includes('--all'), json = rest.includes('--json');
+        // (a pid alone does not tell an old job from a new process: Windows gives pids out again)
+        const { jobs, broken } = listJobs((j) => all || Date.now() - j.start < 86_400_000);
+        if (json) { for (const j of jobs) console.log(JSON.stringify(j)); return EXIT.ok; }
+        if (jobs.length) console.log(table(jobs.map((j) => [j.id, j.state === 'done' ? `exit ${j.code}` : j.state, `${j.seconds} s`, String(j.pid), j.args.join(' ').slice(0, 60), j.last.slice(0, 80)]), ['id', 'state', 'time', 'pid', 'command', 'last line']));
+        else console.log(all ? 'no jobs' : 'no job started in the last day (--all lists every job)');
+        if (broken.length) console.log(`${broken.length} job record(s) do not parse (a crash cut the write): ${broken.slice(0, 5).join(', ')}`);
+        return EXIT.ok;
+      }
+      if (name === 'tail') {
+        const ni = rest.indexOf('-n');
+        const n = ni >= 0 ? Number(rest[ni + 1]) : 20;
+        if (!(Number.isInteger(n) && n > 0)) throw new UsageError('tail: -n takes a whole number of lines');
+        const id = rest.filter((x, i) => x !== '-n' && i !== ni + 1)[0];
+        const job = findJob(id);
+        const st = listJobs((j) => j.id === job.id).jobs[0]!;
+        console.log(tailLog(job.id, n).join('\n'));
+        console.log(`job ${job.id}: ${st.state === 'done' ? `exit ${st.code}` : st.state} after ${st.seconds} s`);
+        return EXIT.ok;
+      }
       if (!name || !COMMANDS[name] || name === 'job' || name === 'wait') throw new UsageError('job needs a pve command, for example: pve job look -p sardine chorus_1');
       const job = startJob(pos);
       if (!wait) {
         console.log(`job ${job.id}  pid ${job.pid}  log ${path.relative(process.cwd(), logPath(job.id))}`);
         return EXIT.ok;
       }
-      return reportJob(await waitJob(job, MAX_WAIT_S), 15);
+      return reportJob(await waitJob(job, MAX_WAIT_S, untilFile), 15, untilFile);
     },
   },
   diff: {
-    args: '<imageA.png> <imageB.png>',
-    summary: 'compare two PNG files: prints mean channel diff, max diff, differing pixels and their box (x0,y0-x1,y1). Exit 0 when the mean diff is at most --tol, else exit 1',
+    args: '<imageA.png> <imageB.png> | <folderA> <folderB>',
+    summary: 'compare two PNG files: prints mean channel diff, max diff, differing pixels and their box (x0,y0-x1,y1). Exit 0 when the mean diff is at most --tol, else exit 1. Two folders: compare the PNG files of the same name, one line per pair and a total; a file in one folder only fails',
     options: {
       tol: sOpt('largest mean channel diff that passes (default 0)'),
       figures: bOpt('figure stills (pve still --figures): the mean is over the pixels inside either figure (alpha > 0 in either file), not over the whole frame. The count, max and box always cover only differing pixels, and the transparent ground is 0 in every channel'),
+      json: bOpt('folders: one JSON line per pair'),
+      sheet: sOpt('folders: a PNG with one tile per pair that differs (in the order of the lines): the box of the difference of the pair, the differing pixels in red'),
     },
     async run(a) {
-      if (a.positionals.length !== 2) throw new UsageError('diff takes <imageA.png> <imageB.png>');
+      if (a.positionals.length !== 2) throw new UsageError('diff takes <imageA.png> <imageB.png> or two folders');
       const [pA, pB] = a.positionals as [string, string];
       if (!existsSync(pA)) throw new UsageError(`file not found: ${pA}`);
       if (!existsSync(pB)) throw new UsageError(`file not found: ${pB}`);
+      if (statSync(pA).isDirectory() || statSync(pB).isDirectory()) {
+        if (!statSync(pA).isDirectory() || !statSync(pB).isDirectory()) throw new UsageError('diff takes two files or two folders');
+        return diffFolders(pA, pB, { tol: num(a, 'tol', 0), figures: a.values.figures === true, json: a.values.json === true, sheet: typeof a.values.sheet === 'string' ? path.resolve(a.values.sheet) : undefined });
+      }
       const imA = decodePng(readFileSync(pA));
       const imB = decodePng(readFileSync(pB));
       const figures = a.values.figures === true;
@@ -1904,6 +2465,7 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   seam: {
+    review: true,
     args: '',
     summary: 'render the first frame (t = 0) and the last frame (t = duration - 1/fps) and compare them (loop seam check). Exit 0 when the mean diff is at most --tol, else exit 1',
     options: { ...PROJECT_OPT, ...SAMPLE_OPT, tol: sOpt('largest mean channel diff that passes (default 0.28; with --samples auto also the sampling tolerance)') },
@@ -1934,6 +2496,8 @@ const COMMANDS: Record<string, Command> = {
       bisect: bOpt('as --chain, then drop times while the target still differs (prints a short list that is enough)'),
       seed: sOpt('add the frames before the target in the shuffled order of pve determinism with this seed (use with --chain or --bisect)'),
       n: sOpt('with --seed: the number of times of the determinism run (default 400)'),
+      clips: sOpt('with --seed: the --clips of the determinism run'),
+      changed: bOpt('with --seed: the determinism run had --changed (the work tree must not have changed since)'),
       last: sOpt('keep only the last k times'),
       step: sOpt('seconds between the times of a range (default 1)'),
       draws: bOpt('when the target differs, compare its draw calls with the reference (what three drew, in which order, and the calls whose inputs differ: matrices, vertex and instance data, uniforms, data textures, GL state)'),
@@ -1950,7 +2514,8 @@ const COMMANDS: Record<string, Command> = {
       const target = timeOf(p, a.positionals[0]!);
       let after = expandTimes(p, a.positionals.slice(1), num(a, 'step', 1), 400);
       if (typeof a.values.seed === 'string') {
-        const { shuffled } = seededTimes(num(a, 'seed', 0), num(a, 'n', 400), p.resolved.duration);
+        const sel = await clipSelection(p.id, a);
+        const { shuffled } = seededTimes(num(a, 'seed', 0), num(a, 'n', 400), p.resolved.duration, sel?.ranges);
         const i = shuffled.indexOf(target);
         if (i < 0) throw new UsageError(`--seed: ${target} is not one of the seeded times (take the time from the determinism output)`);
         after = [...after, ...shuffled.slice(0, i)];
@@ -2011,20 +2576,25 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   serve: {
+    // the server serves the review commands, so it runs their backend
+    review: true,
     args: 'start | stop | status | run',
     summary: 'the render server: keeps a dev server and a headless Chrome running between commands. While it runs, every command opens its pages in that Chrome (no start of Vite and Chrome), and still, look, probe, seam and nan reuse a warm page of the same clips (no page boot). A warm page with older sources than the files closes and boots again. start: in the background, prints the state (and returns at once when one runs); stop; status: the state and the pages; run: in this process. It serves the commands of its ANGLE backend (PVE_ANGLE) and Chrome binary (PVE_CHROME) only. PVE_NO_SERVE=1 makes a command start its own',
     options: {
       ...JSON_OPT,
-      idle: sOpt('minutes without a command, then the server stops (default 30)'),
+      idle: sOpt('minutes without a command, then the server stops (default 30). A warm page that no command used for 5 min closes earlier (it holds GPU memory)'),
+      owner: sOpt('start, run: a process id; the server stops when that process ends (a subagent session that starts its own server)'),
     },
     async run(a) {
       const [sub, ...rest] = a.positionals;
       if (rest.length) throw new UsageError('serve takes one of start, stop, status, run');
       const idle = num(a, 'idle', 30);
       if (!(idle > 0)) throw new UsageError('--idle takes a positive number of minutes');
-      if (sub === 'run') { await runServe(idle); return EXIT.ok; }
+      const owner = a.values.owner === undefined ? undefined : num(a, 'owner', 0);
+      if (owner !== undefined && !(Number.isInteger(owner) && owner > 0)) throw new UsageError('--owner takes a process id');
+      if (sub === 'run') { await runServe(idle, owner); return EXIT.ok; }
       if (sub === 'start') {
-        const s = await startServe(idle);
+        const s = await startServe(idle, owner);
         console.log(a.values.json ? JSON.stringify(s) : serveLine(s));
         if (!a.values.json && !serveMatches(s)) console.error(`note: the render server runs ${s.chrome ?? 'chrome'} (${s.angle}), this shell selects ${chromeId()} (${angleOf()}): commands of this shell start their own Chrome. Stop the server with pve serve stop, then start it again`);
         return EXIT.ok;
@@ -2038,9 +2608,11 @@ const COMMANDS: Record<string, Command> = {
         const s = readServe();
         if (!s) { console.log(a.values.json ? 'null' : 'no render server runs (start one with pve serve start)'); return EXIT.ok; }
         const ps = await servePages(s);
-        if (a.values.json) { console.log(JSON.stringify({ ...s, pages: ps })); return EXIT.ok; }
+        const gpu = vram();
+        if (a.values.json) { console.log(JSON.stringify({ ...s, pages: ps, vram: gpu })); return EXIT.ok; }
         console.log(serveLine(s));
         for (const pg of ps) console.log(`  ${pg.project}  clips ${pg.only}  ${pg.leased ? `in use by pid ${pg.leased}` : pg.warm ? `warm, idle ${pg.idleS} s` : 'in use (not warm)'}`);
+        if (gpu) console.log(`GPU memory: ${gpu.used} of ${gpu.total} MiB in use (all processes; each warm page holds one engine)`);
         return EXIT.ok;
       }
       throw new UsageError('serve takes one of start, stop, status, run');
@@ -2052,12 +2624,14 @@ const COMMANDS: Record<string, Command> = {
     options: {
       timeout: sOpt(`seconds to wait (default and maximum ${MAX_WAIT_S})`),
       tail: sOpt('log lines to print when the job still runs (default 15)'),
+      'until-file': sOpt('also return (exit 0) when this file exists and is newer than the start of the job, such as the sheet of a still'),
     },
     async run(a) {
       if (a.positionals.length > 1) throw new UsageError('wait takes at most one job id');
       const timeout = num(a, 'timeout', MAX_WAIT_S);
       if (!(timeout > 0)) throw new UsageError('--timeout takes a positive number of seconds');
-      return reportJob(await waitJob(findJob(a.positionals[0]), timeout), num(a, 'tail', 15));
+      const untilFile = typeof a.values['until-file'] === 'string' ? path.resolve(a.values['until-file']) : undefined;
+      return reportJob(await waitJob(findJob(a.positionals[0]), timeout, untilFile), num(a, 'tail', 15), untilFile);
     },
   },
   chat: {
@@ -2173,12 +2747,17 @@ const COMMANDS: Record<string, Command> = {
       n: sOpt('number of times (default 100)'),
       seed: sOpt('seed of the times and of the shuffle (default 1337)'),
       precision: sOpt('both (32 bits, then 16 bits; default), float (32 bits only) or half (16 bits only: a difference fails)'),
+      clips: sOpt('only these clips, comma-separated: the page loads only them and the times fall in their ranges'),
+      changed: bOpt('only the clips that the changes of the work tree can touch (git status: the scenes that import a changed module; a change in the engine, the app, video.json or the song data: every clip). No such clip: exit 0 at once'),
     },
     async run(a) {
       if (a.positionals.length) throw new UsageError('determinism takes no arguments');
       const precision = str(a, 'precision', 'both');
       if (precision !== 'both' && precision !== 'float' && precision !== 'half') throw new UsageError('--precision takes both, float or half');
-      const ok = await runDeterminism({ project: str(a, 'project', 'pdoom_original'), n: num(a, 'n', 100), seed: num(a, 'seed', 1337), precision });
+      const project = str(a, 'project', 'pdoom_original');
+      const clips = await clipSelection(project, a);
+      if (clips && !clips.ids.length) { console.log('determinism: no clip that the changes touch, nothing to check'); return EXIT.ok; }
+      const ok = await runDeterminism({ project, n: num(a, 'n', 100), seed: num(a, 'seed', 1337), precision, ...(clips ? { clips } : {}) });
       return ok ? EXIT.ok : EXIT.error;
     },
   },
@@ -2254,6 +2833,7 @@ async function main(argv: string[]): Promise<number> {
     return EXIT.usage;
   }
   try {
+    if (typeof cmd.review === 'function' ? cmd.review(args) : cmd.review) useReviewAngle();
     return await cmd.run(args);
   } catch (e) {
     if (e instanceof UsageError) {

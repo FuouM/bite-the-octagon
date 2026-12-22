@@ -56,6 +56,7 @@ export function readMarkdownNotes(ref: ProjectRef): Note[] {
           note?: string;
           time?: string;
           seconds?: number;
+          frame?: number;
           clip?: string;
           rect?: [number, number, number, number];
         };
@@ -70,6 +71,7 @@ export function readMarkdownNotes(ref: ProjectRef): Note[] {
           t,
           clip: meta.clip || 'unknown',
           at: meta.rect ? [meta.rect[0], meta.rect[1]] : undefined,
+          rect: meta.rect && meta.rect[2] > 0 && meta.rect[3] > 0 ? meta.rect : undefined,
           text,
           created: new Date().toISOString(),
         });
@@ -103,10 +105,10 @@ export function formatNotes(rows: NoteRow[]): string {
       fmtTime(n.t),
       n.barBeat,
       n.clipNow === n.clip ? n.clip : `${n.clipNow} (made on ${n.clip})`,
-      n.at ? `${Math.round(n.at[0])},${Math.round(n.at[1])}` : 'frame',
+      n.rect ? n.rect.map(Math.round).join(',') : n.at ? `${Math.round(n.at[0])},${Math.round(n.at[1])}` : 'frame',
       n.resolved ? 'resolved' : 'open',
       n.text,
     ]),
-    ['id', 'time', 'bar', 'clip', 'x,y', 'state', 'text'],
+    ['id', 'time', 'bar', 'clip', 'where', 'state', 'text'],
   );
 }

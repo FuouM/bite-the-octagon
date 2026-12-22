@@ -1,0 +1,8 @@
+project_code: chirumiru
+song_name: "chirumiru"
+timing_mode: ai
+nearest_bpm: 175
+grid: fixed
+first_downbeat_s: 0
+files:
+  song: "chirumiru.wav"

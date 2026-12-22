@@ -133,6 +133,8 @@ To change the audio, run `bun run site:data -- <project>`, then upload the new f
 gh release upload site-audio projects/<id>/site/<id>.mp3 --clobber
 ```
 
+`bun run pve publish -p <id> --upload` does these steps in one command: it runs `site:data`, the gate and the upload, then downloads the release asset again and checks its SHA-256 against `manifest.json`. `--pr` then opens a pull request from one squash commit: the tree of HEAD on `origin/main`, pushed to `release/<id>`. It never pushes the working branch, because a pull request shows every commit of its branch and GitHub keeps the pull request.
+
 A new video needs its MP3 in the release before the CI can build the site. A project whose `video/assets/` is not in git (it has `video/assets.json`, see `docs/AVIUTL.md`) needs those files in its release too: the CI downloads them with `pve assets fetch` before the build.
 
 ## Build and preview on your machine

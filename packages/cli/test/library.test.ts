@@ -4,9 +4,11 @@ import path from 'node:path';
 import { searchAssets, validateLibrary, idFromName, type Library } from '@pve/core/library';
 import { clipParamAssets, sceneVersions } from '@pve/core/versions';
 import { Assets } from '@pve/engine/assets';
+import type { SceneCtx } from '@pve/engine/scene';
+import { movieUrl } from '@pve/engine/swf/movie';
 import { packAssets } from '../src/assets';
 import { checkProject } from '../src/check';
-import { adoptAssets, assetUsage, loadLibrary, removeAsset, renameAsset, setAsset } from '../src/library';
+import { adoptAssets, assetUsage, loadLibrary, registerSet, removeAsset, renameAsset, setAsset } from '../src/library';
 import { makeProject, VIDEO } from './fixture';
 
 let cleanup = () => {};
@@ -207,5 +209,34 @@ describe('Assets (the page side)', () => {
   test('with the ids that the scene code names, another id throws (the studio memo could not see it)', () => {
     expect(assets.url('midi', undefined, ['midi'])).toBe('/p/video/assets/midi.json');
     expect(() => assets.url('midi', undefined, ['glyphs'])).toThrow('is not a string in the code of this scene');
+  });
+});
+
+describe('a Flash movie as an asset', () => {
+  const movie = (dir: string, text: string) => {
+    const folder = path.join(dir, 'video/assets/swf/clip-a');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, 'movie.json'), text);
+  };
+
+  test('registerSet adds only the folder, and a second import changes the hash of the clip that plays the movie', () => {
+    const ref = project();
+    movie(ref.dir, '{"v":1}');
+    registerSet(ref, 'swf/clip-a', 'clip-a');
+    const lib = loadLibrary(ref);
+    expect(lib.assets.map((a) => [a.id, a.kind, a.file])).toEqual([['clip-a', 'set', 'swf/clip-a']]);
+    const before = lib.assets[0]!.sha256;
+    movie(ref.dir, '{"v":2,"x":1}');
+    registerSet(ref, 'swf/clip-a', 'clip-a');
+    const after = loadLibrary(ref);
+    expect(after.assets).toHaveLength(1);
+    expect(after.assets[0]!.sha256).not.toBe(before);
+  });
+
+  test('movieUrl gives the folder, and names the fix when the movie is no asset', () => {
+    const assets = new Assets('/a/', { 'clip-a': { kind: 'set', path: 'swf/clip-a', files: ['movie.json'] } });
+    const ctx = { asset: (id: string, file?: string) => assets.url(id, file) } as unknown as SceneCtx;
+    expect(movieUrl(ctx, 'clip-a')).toBe('/a/swf/clip-a/');
+    expect(() => movieUrl(ctx, 'old')).toThrow('pve assets adopt --set swf/old');
   });
 });

@@ -9,13 +9,57 @@
 //          is right at 32 bits, is reported as a precision difference and does not fail the check. With `--precision half` alone it fails
 //          (the command cannot tell it from an order fault).
 // To find the cause of a difference: pve order -p <id> <time> --seed <seed> --chain [--precision float] (see `pve order --help`).
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { closure } from '@pve/core/versions';
 import { mulberry32 } from '@pve/engine/util';
-import { withPages, type Pages, type PveWindow } from './browser';
+import { ROOT, withPages, type Pages, type PveWindow } from './browser';
+import { changedPaths } from './commit';
+import type { Project } from './project';
 
-/** The times of the determinism check: `n` seeded random times in time order, and the same times shuffled. */
-export function seededTimes(seed: number, n: number, duration: number): { times: number[]; shuffled: number[] } {
+/** Sources that every clip runs: a change in them touches every clip. */
+const SHARED = ['packages/engine/', 'packages/core/', 'app/src/', 'app/index.html'];
+
+/**
+ * The clips that the changes of the work tree (git status, without .pveignore) can touch. A change in the engine, the core or
+ * the app, in a project file that is not a module or a markdown file (video.json, the song data, an asset), or in the overlay
+ * scene touches every clip. A change in a project module touches the clips whose scene imports it (directly or through other
+ * modules), and the clips under an Over transition whose scene imports it.
+ */
+export function changedClips(p: Project): string[] {
+  const own = path.relative(ROOT, p.dir).replaceAll('\\', '/');
+  const files = changedPaths(ROOT, ['.']);
+  const all = p.resolved.clips.map((c) => c.id);
+  if (files.some((f) => SHARED.some((s) => f.startsWith(s)))) return all;
+  const mine = new Set(files.filter((f) => f.startsWith(`${own}/`)).map((f) => path.resolve(ROOT, f)));
+  if ([...mine].some((f) => !/\.(ts|md)$/.test(f))) return all;
+  // a scene that is not a project file (an engine scene such as swf) changes with the engine only
+  const touched = (scene: string | undefined) => {
+    const file = scene && path.join(p.dir, 'video/scenes', `${scene}.ts`);
+    return !!file && existsSync(file) && closure(file).some((f) => mine.has(f));
+  };
+  if (touched(p.resolved.overlay)) return all;
+  const over = p.resolved.transitions.filter((t) => touched(t.scene));
+  return p.resolved.clips.filter((c) => touched(c.scene) || over.some((t) => t.end > c.start && t.start < c.end)).map((c) => c.id);
+}
+
+/**
+ * The times of the determinism check: `n` seeded random times in time order, and the same times shuffled. With `ranges`
+ * ([start, end) of clips) the times fall in those ranges only, spread over their total length.
+ */
+export function seededTimes(seed: number, n: number, duration: number, ranges?: [number, number][]): { times: number[]; shuffled: number[] } {
   const rand = mulberry32(seed);
-  const times = Array.from({ length: n }, () => Math.round(rand() * duration * 1000) / 1000).sort((a, b) => a - b);
+  const spans = ranges?.length ? ranges : [[0, duration] as [number, number]];
+  const total = spans.reduce((s, [a, b]) => s + (b - a), 0);
+  const at = (u: number) => {
+    let x = u * total;
+    for (const [a, b] of spans) {
+      if (x < b - a) return a + x;
+      x -= b - a;
+    }
+    return spans[spans.length - 1]![0];
+  };
+  const times = Array.from({ length: n }, () => Math.round(at(rand()) * 1000) / 1000).sort((a, b) => a - b);
   const shuffled = [...times];
   for (let i = shuffled.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
@@ -33,6 +77,8 @@ export interface DeterminismOptions {
   n: number;
   seed: number;
   precision: Precision;
+  /** The clips of the check: the page loads only these, and the times fall in their ranges. Absent: every clip. */
+  clips?: { ids: string[]; ranges: [number, number][] };
 }
 
 /** The times whose picture differs by more than 1 level between the two orders, at one precision. */
@@ -40,7 +86,7 @@ async function check(pages: Pages, o: DeterminismOptions, hdr: Hdr): Promise<Dif
   const first = await pages.open({ hdr });
   const { page } = first;
   const duration = await page.evaluate(() => (window as unknown as PveWindow).__pve!.duration);
-  const { times, shuffled } = seededTimes(o.seed, o.n, duration);
+  const { times, shuffled } = seededTimes(o.seed, o.n, duration, o.clips?.ranges);
   const renderPass = (order: number[]) => page.evaluate(async (order) => {
     const p = (window as unknown as PveWindow).__pve!;
     const hashes: string[] = [];
@@ -84,10 +130,12 @@ async function check(pages: Pages, o: DeterminismOptions, hdr: Hdr): Promise<Dif
         }
         return out;
       }, { suspects, shuffled });
-      for (const d of diffs.sort((a, b) => a.t - b.t)) {
-        if (d.maxDiff <= 1) console.log(`${hdr}  t=${d.t.toFixed(3)}  hash mismatch due to GPU float rounding (maxDiff=${d.maxDiff}, ${d.count} px)`);
-        else { bad.push(d); console.log(`${hdr}  t=${d.t.toFixed(3)}  differs: maxDiff=${d.maxDiff}, differing px=${d.count}`); }
+      diffs.sort((a, b) => a.t - b.t);
+      const rounding = diffs.filter((d) => d.maxDiff <= 1);
+      for (const d of diffs) {
+        if (d.maxDiff > 1) { bad.push(d); console.log(`${hdr}  t=${d.t.toFixed(3)}  differs: maxDiff=${d.maxDiff}, differing px=${d.count}`); }
       }
+      if (rounding.length) console.log(`${hdr}  ${rounding.length} times differ by 1 level only (GPU float rounding, at most ${Math.max(...rounding.map((d) => d.count))} px): ${rounding.slice(0, 8).map((d) => d.t.toFixed(3)).join(' ')}${rounding.length > 8 ? ' ...' : ''}`);
     } finally {
       await pages.close(second);
     }
@@ -99,7 +147,8 @@ async function check(pages: Pages, o: DeterminismOptions, hdr: Hdr): Promise<Dif
 
 /** Runs the check and prints the report. Returns true when no frame depends on the frames before it. */
 export async function runDeterminism(o: DeterminismOptions): Promise<boolean> {
-  const failed = await withPages(o.project, {}, async (pages) => {
+  if (o.clips) console.log(`clips ${o.clips.ids.join(', ')}`);
+  const failed = await withPages(o.project, o.clips ? { only: o.clips.ids.join(',') } : {}, async (pages) => {
     const float = o.precision === 'half' ? [] : await check(pages, o, 'float');
     const half = o.precision === 'float' ? [] : await check(pages, o, 'half');
     // a difference at 32 bits is an order fault. A difference at 16 bits only is the blend rounding of the GPU, when the 32-bit pass ran

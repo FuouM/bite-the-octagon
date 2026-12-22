@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "id": "chirumiru",
+  "engine": "0.1",
+  "fps": 30,
+  "output": {
+    "size": [
+      1920,
+      1080
+    ],
+    "fit": "contain"
+  },
+  "assets": {
+    "song": {
+      "kind": "audio",
+      "src": "user_input/chirumiru.wav"
+    }
+  },
+  "markers": {},
+  "tracks": []
+}

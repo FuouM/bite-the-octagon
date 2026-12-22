@@ -4,7 +4,8 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import { APP, CHROME_ARGS, gpuInfo, ROOT, VITE_CMD } from './browser';
+import { ANGLE, angleOf, APP, chromeArgs, gpuInfo, REVIEW_ANGLE, ROOT, VITE_CMD } from './browser';
+import { vram } from './serve';
 import { chromeLaunch, launchExcerpt } from './chrome';
 import { probeEncoder, type Encoder } from './render';
 
@@ -54,11 +55,11 @@ export async function doctor(o: DoctorOptions = {}): Promise<Finding[]> {
   }
   if (launch) {
     try {
-      const browser = await chromium.launch({ ...launch, headless: true, args: CHROME_ARGS });
+      const browser = await chromium.launch({ ...launch, headless: true, args: chromeArgs() });
       try {
         const page = await browser.newPage();
         const g = await gpuInfo(page);
-        out.push({ name: 'chrome', ok: true, detail: `${browser.version()} headless, ${CHROME_ARGS[0]}${'executablePath' in launch ? `, PVE_CHROME ${launch.executablePath}` : ''}` });
+        out.push({ name: 'chrome', ok: true, detail: `${browser.version()} headless, ${chromeArgs()[0]}${'executablePath' in launch ? `, PVE_CHROME ${launch.executablePath}` : ''}` });
         out.push({ name: 'gpu', ok: true, detail: g.gpu });
         out.push({ name: 'timer query', ok: g.timerQuery, detail: g.timerQuery ? 'EXT_disjoint_timer_query_webgl2: benchmarks measure GPU time (timer-query)' : 'no EXT_disjoint_timer_query_webgl2: pve bench and pve render cannot measure GPU time' });
       } finally {
@@ -70,6 +71,10 @@ export async function doctor(o: DoctorOptions = {}): Promise<Finding[]> {
       out.push({ name: 'chrome', ok: false, detail: `Chrome does not start: ${why}. ${fix}` });
     }
   }
+
+  out.push(angleFinding());
+  const v = vram();
+  if (v) out.push({ name: 'vram', ok: v.used < 0.9 * v.total, detail: `${v.used} of ${v.total} MiB in use${v.used < 0.9 * v.total ? '' : ': the GPU is almost full. pve serve status lists the warm pages; pve serve stop frees them'}` });
 
   const link = path.join(ROOT, 'packages/core/node_modules/lyricsync');
   try {
@@ -94,6 +99,14 @@ export async function doctor(o: DoctorOptions = {}): Promise<Finding[]> {
     out.push({ name: 'vite', ok: false, detail: 'vite does not resolve from app/: run bun install' });
   }
   return out;
+}
+
+/** The ANGLE backends of the commands: the review commands, and the goldens, benchmarks and renders. */
+export function angleFinding(): Finding {
+  const review = process.env.PVE_ANGLE ?? REVIEW_ANGLE[process.platform] ?? angleOf();
+  const exact = process.env.PVE_ANGLE ?? ANGLE[process.platform] ?? 'default';
+  const slow = exact === 'd3d11' ? '. D3D11 compiles large shaders through FXC (minutes on a first run, then cached in the profile)' : '';
+  return { name: 'angle', ok: true, detail: `review commands (still, look, probe, board, rig, ...): ${review}; golden, bench, perf, render, rig regress: ${exact}${slow}` };
 }
 
 /** The short encode of `encoder` (`probeEncoder`). When it fails, the detail names the other encoder if that one encodes. */

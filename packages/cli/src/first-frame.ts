@@ -14,6 +14,21 @@ export interface FirstFrameOptions {
   crf?: string;
   /** NVENC `p1`..`p7` (default p7), x264 preset name (default slow). */
   preset?: string;
+  /** Scale the video to this size [w, h] (such as a 1080p file from a 4K render), the image too. */
+  scale?: [number, number];
+}
+
+/** What ffprobe reads from a video file: size, duration and the codecs. */
+export interface VideoInfo { width: number; height: number; duration: number; video: string; audio: string | null }
+
+/** Reads `file` with ffprobe. */
+export function probeVideo(file: string): VideoInfo {
+  const r = Bun.spawnSync(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height:format=duration', '-of', 'json', file], { stdout: 'pipe', stderr: 'pipe' });
+  if (r.exitCode !== 0) throw new CliError({ rule: 'first-frame', message: `ffprobe failed on ${path.basename(file)}: ${r.stderr.toString().trim()}` });
+  const j = JSON.parse(r.stdout.toString()) as { streams: { codec_type: string; codec_name: string; width?: number; height?: number }[]; format: { duration: string } };
+  const v = j.streams.find((s) => s.codec_type === 'video'), a = j.streams.find((s) => s.codec_type === 'audio');
+  if (!v) throw new CliError({ rule: 'first-frame', message: `${path.basename(file)} has no video stream` });
+  return { width: v.width!, height: v.height!, duration: Number(j.format.duration), video: v.codec_name, audio: a?.codec_name ?? null };
 }
 
 export function replaceFirstFrame(opts: FirstFrameOptions): string {
@@ -38,12 +53,14 @@ export function replaceFirstFrame(opts: FirstFrameOptions): string {
   const stream = (JSON.parse(probe.stdout.toString()) as { streams: Array<{ width: number; height: number; pix_fmt: string; color_space?: string }> }).streams[0];
   if (!stream) throw new CliError({ rule: 'first-frame', message: `${path.basename(video)} has no video stream` });
 
-  const { width: w, height: h } = stream;
+  const [w, h] = opts.scale ?? [stream.width, stream.height];
   const matrix = stream.color_space && /^(bt470bg|smpte170m)$/.test(stream.color_space) ? 'bt601' : 'bt709';
 
+  const main = opts.scale ? `[0:v]scale=${w}:${h}:flags=lanczos[main];` : '';
   const filter =
+    main +
     `[1:v]scale=${w}:${h}:force_original_aspect_ratio=increase:flags=lanczos,crop=${w}:${h},scale=out_color_matrix=${matrix}:out_range=tv,format=${stream.pix_fmt}[img];` +
-    `[0:v][img]overlay=enable='eq(n\\,0)':eof_action=repeat,format=${stream.pix_fmt}[v]`;
+    `[${opts.scale ? 'main' : '0:v'}][img]overlay=enable='eq(n\\,0)':eof_action=repeat,format=${stream.pix_fmt}[v]`;
 
   const encoder = opts.encoder ?? 'nvenc';
   const video_codec = encoder === 'nvenc'
