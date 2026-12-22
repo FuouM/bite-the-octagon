@@ -142,6 +142,19 @@ export function adoptAssets(ref: ProjectRef, sets: string[]): Asset[] {
   return added;
 }
 
+/** Registers the folder `folder` of video/assets/ as the set `id`, or hashes it again when it is that set already. */
+export function registerSet(ref: ProjectRef, folder: string, id: string): void {
+  const lib = loadLibrary(ref);
+  const known = lib.assets.find((a) => a.file === folder);
+  if (known) {
+    refreshAssets(ref, [known.id]);
+    return;
+  }
+  if (lib.assets.some((a) => a.id === id)) throw new CliError({ rule: 'library', message: `the id '${id}' is an asset already: pass another name` });
+  lib.assets.push(entry(ref, id, folder, true));
+  saveLibrary(ref, lib);
+}
+
 /** The id of the bin with `binPath`, made when the library has none. */
 function binId(lib: Library, binPath: string): string {
   const found = lib.bins.find((b) => b.path === binPath);
