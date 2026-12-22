@@ -1,5 +1,5 @@
-/* HarfBuzz configuration for the igaku wasm build (projects/igaku/video/hb).
- * Lean like HB_TINY, but keeps what the video needs: hb-gpu, variable fonts
+/* HarfBuzz configuration for the wasm of the engine (packages/engine/hb).
+ * Lean like HB_TINY, but keeps what a video needs: hb-gpu, variable fonts
  * (HB_NO_VAR off), metrics, vertical layout (vert/vrt2 and vertical
  * advances for 'ttb' text) and the draw/paint pipeline. */
 
