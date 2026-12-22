@@ -73,13 +73,18 @@ export async function loadFonts(urls: Record<string, string> = {}): Promise<void
   await document.fonts.ready;
 }
 
+/** The bytes of the font file of an engine family. */
+export function fontData(family: string): ArrayBuffer {
+  const buf = bufCache.get(family);
+  if (!buf) throw new Error(`font not loaded: ${family}`);
+  return buf;
+}
+
 /** opentype.js Font for outline work (lazy-parsed). */
 export function ot(family: string): opentype.Font {
   let f = otCache.get(family);
   if (!f) {
-    const buf = bufCache.get(family);
-    if (!buf) throw new Error(`font not loaded: ${family}`);
-    f = opentype.parse(buf);
+    f = opentype.parse(fontData(family));
     otCache.set(family, f);
   }
   return f;

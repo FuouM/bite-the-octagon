@@ -10,7 +10,7 @@ import { Scene, type Frame, type PostOverrides } from '@pve/engine/scene';
 import { clearRT, W, H } from '@pve/engine/gl';
 import { LineBatch } from '@pve/engine/lines';
 import { LIN } from '@pve/engine/palette';
-import { GlyphAtlas, GlyphBatch, loadHb, type GlyphRef, type HbFont, type PathCmd } from './_hb';
+import { GlyphAtlas, GlyphBatch, loadHb, type GlyphRef, type HbFont, type PathCmd } from '@pve/engine/hbtext';
 import { layout, pose, SANS_ID, type Placed } from './_hbtest';
 
 const ZOOM_MAX = 400;
@@ -31,7 +31,7 @@ export default class HbTest extends Scene {
   protected T(f: Frame) { return 3 * f.lt; }
 
   override async init() {
-    const hb = await loadHb(this.ctx.asset);
+    const hb = await loadHb(this.ctx.asset('igaku-hb'));
     this.font = await hb.font(this.ctx.asset(SANS_ID));
     this.atlas = new GlyphAtlas(this.ctx.renderer);
     this.batch = new GlyphBatch(this.atlas, 4000);

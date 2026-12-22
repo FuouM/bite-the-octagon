@@ -36,8 +36,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:70
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:78 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:74
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:82 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -122,6 +122,17 @@ The glass of a 4:3 CRT in a lit room (see `litview.ts`): - `CrtTube`: it shows t
   - screen, draw(), dispose()
 - types: `TubeOpts` :94
 
+## @pve/engine/cursor
+
+A mouse cursor that moves as a hand moves it. `cursorTrack` takes a list of acts (go there and click at this time, drag this for so long) and gives the cursor at any time, as a pure function of it. A move takes the time that a hand needs f…
+
+- fn `travelTime(dist: number)` cursor.ts:61 — The time a hand takes for a move of `dist` px when nothing hurries it (s).
+- class `class CursorTrack` cursor.ts:101
+  - at()
+- fn `cursorTrack(acts: readonly CursorAct[], o: CursorOpts)` cursor.ts:165 — The cursor of a list of acts, sorted by time.
+- fn `drawCursor(c: CanvasRenderingContext2D, s: CursorState, o: CursorLook = {})` cursor.ts:186 — Draws the cursor `s` with its hot spot at its place.
+- types: `Vec2` :10, `CursorAct` :12, `CursorOpts` :27, `CursorState` :38, `CursorLook` :167
+
 ## @pve/engine/depthsort
 
 depthsort: the drawing order of cloth cells and limb pieces for a renderer without a depth buffer (Canvas2D). A plain sort by depth fails where cloth lies on a limb: a limb piece sorts by its axis, so a thigh that points at the camera draw…
@@ -135,12 +146,15 @@ depthsort: the drawing order of cloth cells and limb pieces for a renderer witho
 
 The DOM interpreter: real interface code (HTML and CSS) as objects of a scene. `DomUi` holds the interface code in a hidden frame of the page. The browser parses it, applies the cascade and lays it out. A `Surface` reads one element and it…
 
-- class `class DomUi` dom.ts:40
-  - frame, doc, win, create(), preload(), image, unsized, metrics, width, $(), surface(), invalidate(), animate(), sync(), drop(), materialize(), dispose()
-- class `class Surface` dom.ts:272 — One element of the interface as an object: `object` has its origin at the top left of the border box, y down,…
+- class `class DomUi` dom.ts:45
+  - frame, doc, win, create(), preload(), image, unsized, metrics, width, $(), surface(), invalidate(), animate(), sync(), touched(), drop(), materialize(), dispose()
+- const `QUAD = (() => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THRE…` dom.ts:285 — The unit quad of a picture: x right, y down, from its top left corner.
+- fn `pictureTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture` dom.ts:298 — The texture of a canvas that holds an interface: sRGB values with premultiplied alpha.
+- fn `pictureMaterial(map: THREE.Texture | null): THREE.RawShaderMaterial` dom.ts:310 — The material that shows a `pictureTexture`.
+  - GLSL: `vec3 linear(vec3 c)` :319
+- class `class Surface` dom.ts:337 — One element of the interface as an object: `object` has its origin at the top left of the border box, y down,…
   - canvas, texture, material, object, node, x, y, w, h, dirty, restyle, cache, painted, update(), repaint(), box(), dispose()
-  - GLSL: `vec3 linear(vec3 c)` :315
-- fn `pixelCamera(): THREE.OrthographicCamera` dom.ts:429 — A camera for surfaces in the logical frame: x right, y down, 1 unit = 1 px of the 1920 x 1080 frame.
+- fn `pixelCamera(): THREE.OrthographicCamera` dom.ts:464 — A camera for surfaces in the logical frame: x right, y down, 1 unit = 1 px of the 1920 x 1080 frame.
 - types: `DomUiOptions` :15
 
 ## @pve/engine/domcss
@@ -154,6 +168,18 @@ Parsers for the computed CSS values that the DOM interpreter paints (dom.ts): sh
 - fn `resolve(v: string, of: number): number` domcss.ts:129 — A `%` or `px` value against the length `of`.
 - fn `placeStops(stops: Stop[], len: number): { color: string; at: number }[]` domcss.ts:135 — The stops as offsets 0..1 along a gradient line of `len` px: missing places are spread evenly, none goes back.
 - types: `Shadow` :25, `Stop` :43, `LinearGradient` :45, `RadialGradient` :54, `UrlImage` :63, `BgImage` :64
+
+## @pve/engine/domnative
+
+Interface code that Chrome itself paints (the HTML-in-Canvas API: `drawElementImage`), as objects of a scene. dom.ts reads the computed style and paints it again, so it draws the CSS that it knows. This module asks the browser for its own …
+
+- fn `hasNativeDom(): boolean` domnative.ts:50 — True when this browser has the HTML-in-Canvas API (Chrome 157 and later).
+- class `class NativeSurface` domnative.ts:61 — One element that Chrome paints: `object` has its origin at the top left of the border box, y down, 1 unit = 1…
+  - object, material, w, h, texture, put()
+- class `class NativeUi<K extends string = string>` domnative.ts:87
+  - fps, surfaces, prepare(), show(), dispose()
+- fn `nativeUi<K extends string>(ctx: Pick<SceneCtx, 'beforeFrame'>, o: NativeUiOptions<K>): Promise<NativeUi<K>>` domnative.ts:243 — Loads interface code that Chrome paints and registers its step of each frame.
+- types: `NativeSurfaceSpec` :27, `NativeUiOptions` :36
 
 ## @pve/engine/dompaint
 
@@ -756,6 +782,23 @@ The print look in GLSL: the parts that a picture needs to read as ink on paper. 
 - const `PRINT_GLSL = '…'` glsl/print.ts:30 — One black plate and spot inks on bone paper.
   - GLSL: `float printL(float lum)` :33, `float printTone(float lum, vec2 px, float cell)` :34, `float printInk(vec4 v)` :38, `float printThin(vec2 uv, float k, float r)` :42, `float printToneAt(vec2 uv, vec4 v, vec2 px, float cell)` :53, `vec3 printPaper(vec2 px)` :59, `vec4 printSpot(vec3 raw, vec2 px)` :65, `float printSpotCov(vec3 raw, float a, vec2 px, float cell)` :73, `vec3 printText(vec3 lin, vec2 px, vec3 paperCol, float canvas)` :84, `float printSpeck(vec2 px, float grainF, float noise, float amount)` :94
 
+## @pve/engine/hbtext
+
+GPU text: HarfBuzz shaping, variable fonts, outlines and glyphs that the fragment shader draws from their curves (hb-gpu, the Slug algorithm). Use it for type that moves, zooms or changes its axes: 1500 moving glyphs cost about as much as …
+
+- class `class Hb` hbtext.ts:95
+  - glsl, buf(), font(), family(), open(), readExt(), blob(), encodePath()
+- class `class HbFont` hbtext.ts:174
+  - upem, id, setVars(), shape(), outline(), contours(), extents(), encode()
+- fn `loadHb(url = 'hb/pve-hb.wasm'): Promise<Hb>` hbtext.ts:264 — HarfBuzz, one instance per page and address.
+- class `class GlyphAtlas` hbtext.ts:289 — RGBA16I texture of hb-gpu blobs (HB_GPU_ATLAS_2D layout: texel i at (i % 4096, i / 4096)).
+  - texture, used, varStep, encoded, onGrow, rows, bytes, ref(), refPath()
+- class `class GlyphBatch` hbtext.ts:449 — Instanced glyph quads with hb-gpu coverage (see the header).
+  - mesh, scene, cam2D, count, stemDarken, gamma, depth, world, clear(), add(), render(), dispose()
+- const `CANVAS_GAMMA = 0.45` hbtext.ts:575 — `batch.gamma` for type that must weigh the same as Canvas2D type next to it (24 px and more, see docs/HARFBUZ…
+- fn `addText(batch: GlyphBatch, font: HbFont, text: string, o: TextOpts): number` hbtext.ts:590 — Shapes `text` and adds its glyphs to a 2D batch (logical px, y down) with the baseline at (x, y).
+- types: `PathCmd` :52, `ShapedGlyph` :59, `ShapeOpts` :60, `Extents` :61, `GlyphRef` :62, `GlyphOpts` :63, `TextOpts` :577
+
 ## @pve/engine/hud
 
 Global HUD layer, composited by the post chain over the graded frame: the crop-mark frame and the project overlay (video.json "overlay"). The frame only appears when a scene asks for it (post `frame`).
@@ -1107,6 +1150,18 @@ The board of `pve swf symbols`: a page of a movie's symbols, one tile each, fitt
 - class `class SwfSymbols extends Scene` swf/symbols.ts:13
   - init(), render(), dispose()
 
+## @pve/engine/textblock
+
+Text over several lines: where the lines break, and a block that shows its words on their times. A greedy wrap fills each line and leaves what is left: often one short word alone under a full line. `breakLines` looks at all the breaks of t…
+
+- fn `atoms(text: string): Atom[]` textblock.ts:39 — The parts of `text` between its possible breaks: Latin words, and Japanese characters with the marks that mus…
+- fn `breakLines(text: string, width: Measure, max: number, o: BreakOpts = {}): string[]` textblock.ts:153 — `text` in lines of at most `max` px (`width` measures a string).
+- fn `glossParts(L: Line): TimedText[]` textblock.ts:161 — The English of a line as timed parts, phrase by phrase.
+- fn `writtenParts(L: Line): TimedText[]` textblock.ts:163 — The line as written as timed parts, unit by unit.
+- fn `textBlock(text: string | readonly TimedText[], width: Measure, o: BlockOpts): TextBlock` textblock.ts:198 — Lays a text out with every word at its last place.
+- fn `drawBlock(c: CanvasRenderingContext2D, b: TextBlock, x: number, y: number, t = Infinity, each?: (w: BlockWord, i: number) => boolean | void)` textblock.ts:228 — Draws the words of a block that show at `t` (default: all), with the origin at (x, y): the baseline of the fi…
+- types: `Measure` :11, `BreakMode` :14, `BreakOpts` :16, `Atom` :24, `TimedText` :158, `BlockWord` :166, `TextBlock` :177, `BlockOpts` :185
+
 ## @pve/engine/textlayer
 
 An RGBA pixel layer as a DataTexture: text and interface over a lit view, or text painted on a 3D object.
@@ -1153,25 +1208,35 @@ Typography: font registry (Canvas2D via FontFace + outlines via opentype.js), gl
 - const `F = { archivo, archivoItalic, serif, mono }` type.ts:27 — Convenience family names.
 - fn `font(family: string, sizePx: number, weight?: number | string)` type.ts:53 — CSS font string for Canvas2D.
 - fn `loadFonts(urls: Record<string, string> = {}): Promise<void>` type.ts:63 — Load the engine fonts.
-- fn `ot(family: string): opentype.Font` type.ts:77 — opentype.js Font for outline work (lazy-parsed).
-- fn `layout(text: string, family: string, size: number, tracking = 0): TextLayout` type.ts:119 — Per-glyph horizontal layout with the font's kerning, for drawing glyphs one by one.
-- fn `glyphX(text: string, index: number, family: string, size: number, tracking = 0): number` type.ts:152 — x (px) of glyph `index` in `text` set as one kerned run — where to start drawing text[index..] when a word is…
-- fn `smart(s: string): string` type.ts:168 — Typographic punctuation for display text: curly apostrophes and quotes, the ellipsis character.
-- fn `plain(s: string)` type.ts:179 — Typewriter quotes back (mono UI text that shows a lyric as typed input or code).
-- fn `measure(text: string, family: string, size: number, tracking = 0)` type.ts:181
-- fn `fitSize(text: string, family: string, maxWidth: number, max = 400, tracking = 0)` type.ts:188 — Largest font size (<= max) at which text fits in maxWidth.
-- fn `textPathCommands(text: string, family: string, size: number, x = 0, y = 0, tracking = 0)` type.ts:198 — Outline of text as opentype commands at (x, baselineY).
-- fn `textPath2D(text: string, family: string, size: number, x = 0, y = 0, tracking = 0): Path2D` type.ts:207 — Outline of text as a Path2D at (x, baselineY).
-- fn `textPoints(text: string, family: string, size: number, step = 6, seed = 1): { x: number; y: number }[]` type.ts:217 — Sample points inside the filled text (rasterized at `size`) on a jittered grid with spacing `step`.
-- fn `vcells(text: string, measure: (s: string) => number): VCell[]` type.ts:268 — The cells of `text` set vertically.
-- fn `drawV(c: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, family: string, weight: number | string = 400, each?: (i: number…` type.ts:296 — Draw `text` as one vertical column centred on x, starting at y (top).
-- class `class PixelFont` type.ts:337 — Pixel fonts: a face is drawn once per glyph with Canvas2D at its design pixel size and cut at half coverage i…
+- fn `fontData(family: string): ArrayBuffer` type.ts:77 — The bytes of the font file of an engine family.
+- fn `ot(family: string): opentype.Font` type.ts:84 — opentype.js Font for outline work (lazy-parsed).
+- fn `layout(text: string, family: string, size: number, tracking = 0): TextLayout` type.ts:124 — Per-glyph horizontal layout with the font's kerning, for drawing glyphs one by one.
+- fn `glyphX(text: string, index: number, family: string, size: number, tracking = 0): number` type.ts:157 — x (px) of glyph `index` in `text` set as one kerned run — where to start drawing text[index..] when a word is…
+- fn `smart(s: string): string` type.ts:173 — Typographic punctuation for display text: curly apostrophes and quotes, the ellipsis character.
+- fn `plain(s: string)` type.ts:184 — Typewriter quotes back (mono UI text that shows a lyric as typed input or code).
+- fn `measure(text: string, family: string, size: number, tracking = 0)` type.ts:186
+- fn `fitSize(text: string, family: string, maxWidth: number, max = 400, tracking = 0)` type.ts:193 — Largest font size (<= max) at which text fits in maxWidth.
+- fn `textPathCommands(text: string, family: string, size: number, x = 0, y = 0, tracking = 0)` type.ts:203 — Outline of text as opentype commands at (x, baselineY).
+- fn `textPath2D(text: string, family: string, size: number, x = 0, y = 0, tracking = 0): Path2D` type.ts:212 — Outline of text as a Path2D at (x, baselineY).
+- fn `textPoints(text: string, family: string, size: number, step = 6, seed = 1): { x: number; y: number }[]` type.ts:222 — Sample points inside the filled text (rasterized at `size`) on a jittered grid with spacing `step`.
+- fn `vcells(text: string, measure: (s: string) => number): VCell[]` type.ts:273 — The cells of `text` set vertically.
+- fn `drawV(c: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, family: string, weight: number | string = 400, each?: (i: number…` type.ts:301 — Draw `text` as one vertical column centred on x, starting at y (top).
+- class `class PixelFont` type.ts:342 — Pixel fonts: a face is drawn once per glyph with Canvas2D at its design pixel size and cut at half coverage i…
   - from(), load(), glyph(), width(), draw()
-- fn `outlined(out: Pixels, f: PixelFont, text: string, x: number, y: number, ink: number, edge: number, tracking = 0): number` type.ts:441 — Draws text with a one-pixel outline in index `edge` (the 8 neighbours of every ink pixel that are not ink).
-- class `class Mask` type.ts:461 — A 1-bit pixel shape with its origin at the pen position on the baseline: text scaled up by a whole number for…
+- fn `outlined(out: Pixels, f: PixelFont, text: string, x: number, y: number, ink: number, edge: number, tracking = 0): number` type.ts:446 — Draws text with a one-pixel outline in index `edge` (the 8 neighbours of every ink pixel that are not ink).
+- class `class Mask` type.ts:466 — A 1-bit pixel shape with its origin at the pen position on the baseline: text scaled up by a whole number for…
   - text(), has(), grow(), draw()
-- fn `bigText(f: PixelFont, text: string, n: number, r1: number, r2 = 0): { ink: Mask; edge: Mask; outer: Mask | null }` type.ts:520 — Big type: `text` scaled n times, an inner outline of r1 px in `edge` and an outer one of r2 px in `outer`.
-- types: `Glyph` :88, `TextLayout` :94, `VCell` :254, `Pixels` :328, `PixelGlyph` :330
+- fn `bigText(f: PixelFont, text: string, n: number, r1: number, r2 = 0): { ink: Mask; edge: Mask; outer: Mask | null }` type.ts:525 — Big type: `text` scaled n times, an inner outline of r1 px in `edge` and an outer one of r2 px in `outer`.
+- types: `Glyph` :93, `TextLayout` :99, `VCell` :259, `Pixels` :333, `PixelGlyph` :335
+
+## @pve/engine/typing
+
+Text that a person types: `typing` gives each key its time, and the text at any time as a pure function of it. The gaps between the keys are uneven: a pause before a word and after a mark, a fast second key of a pair. With `mistakes`, a fi…
+
+- class `class Typing` typing.ts:48
+  - keys, end, at()
+- fn `typing(text: string, o: TypingOpts)` typing.ts:98 — The keys of `text`.
+- types: `TypingOpts` :7, `Key` :19, `TypedState` :28
 
 ## @pve/engine/ui
 

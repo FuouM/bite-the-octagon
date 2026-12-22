@@ -167,28 +167,6 @@ Imported by: _chorus2.
 - const `HATS` (_hats.ts:7) — The hits: [time s, strength 0..1], sorted by time.
 - `hatAt(t, decay)` (_hats.ts:20) — How strong the hats ring at time `t`: the largest strength × exp(-age / `decay`) of the hits up to `t` (0..1).
 
-### _hb.ts (557 lines)
-
-HarfBuzz for igaku: shaping, variable fonts, outlines and GPU glyphs (hb-gpu, the Slug algorithm).
-
-Imported by: _hbtest, _rig3d, _stage, _type, hbtest-board, hbtest-canvas-board.
-
-- type `PathCmd` (_hb.ts:47)
-- type `ShapedGlyph` (_hb.ts:54)
-- type `ShapeOpts` (_hb.ts:55)
-- type `Extents` (_hb.ts:56)
-- type `GlyphRef` (_hb.ts:57)
-- type `GlyphOpts` (_hb.ts:58)
-- class `Hb` (_hb.ts:90)
-  - glsl, buf(n), font(url), readExt(p), blob(len), encodePath(cmds, upem)
-- class `HbFont` (_hb.ts:157)
-  - upem, id, setVars(vars), shape(text, opts), outline(gid, vars), contours(gid, vars), extents(gid, vars), encode(gid, vars)
-- `loadHb(asset)` (_hb.ts:247) — HarfBuzz from the asset igaku-hb (video/assets/hb/igaku-hb.wasm), one instance per page.
-- class `GlyphAtlas` (_hb.ts:273) — RGBA16I texture of hb-gpu blobs (HB_GPU_ATLAS_2D layout: texel i at (i % 4096, i / 4096)).
-  - texture, used, varStep, encoded, onGrow, rows(), bytes(), ref(font, gid, vars), refPath(key, cmds, upem)
-- class `GlyphBatch` (_hb.ts:433) — Instanced glyph quads with hb-gpu coverage (see the header).
-  - mesh, scene, cam2D, count, stemDarken, gamma, override, depth, world, clear(), add(ref, o), render(renderer, target, camera), dispose()
-
 ### _hbtest.ts (63 lines)
 
 Shared layout and motion of the hb-gpu test boards (hbtest-board.ts, hbtest-glyphs-board.ts, hbtest-canvas-board.ts): ~1500 lyric glyphs in rows, each with its own rotation, scale and wght step. Both renderers place the same glyphs at the same spots, so their costs compare.
@@ -433,7 +411,7 @@ Imported by: **nothing**.
 
 ## Boards
 
-`arm-board.ts`, `boot-board.ts`, `cloth-board.ts`, `hand-board.ts`, `hbtest-board.ts`, `hbtest-canvas-board.ts`, `hbtest-glyphs-board.ts`, `head-board.ts`, `mannequin-board.ts`, `rigboard.ts`, `teto-proof-board.ts`, `teto2d-board.ts`, `tetogl-board.ts`, `torso-board.ts`
+`arm-board.ts`, `boot-board.ts`, `cloth-board.ts`, `hand-board.ts`, `hbtest-board.ts`, `hbtest-canvas-board.ts`, `hbtest-glyphs-board.ts`, `head-board.ts`, `mannequin-board.ts`, `rigboard.ts`, `teto-proof-board.ts`, `teto2d-board.ts`, `tetogl-board.ts`, `textblock-board.ts`, `torso-board.ts`
 
 ## Benchmarks
 

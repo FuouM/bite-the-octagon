@@ -1,19 +1,19 @@
-// Build video/assets/hb/igaku-hb.wasm: HarfBuzz (shaping, variations,
+// Build app/public/hb/pve-hb.wasm: HarfBuzz (shaping, variations,
 // outlines, hb-gpu Slug encoder and its GLSL) plus glue.cc.
 //
-//   bun projects/igaku/video/hb/build.ts
+//   bun packages/engine/hb/build.ts
 //
 // Needs zig from .scratch/tools/py (pip install --target .scratch/tools/py
 // ziglang) and the HarfBuzz checkout in .scratch/harfbuzz. The target is a
-// wasi reactor: _hb.ts gives it no-op stubs for the few wasi imports.
+// wasi reactor: hbtext.ts gives it no-op stubs for the few wasi imports.
 import { mkdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const HERE = import.meta.dir;
-const ROOT = resolve(HERE, '../../../..');
+const ROOT = resolve(HERE, '../../..');
 const HB = join(ROOT, '.scratch/harfbuzz');
-const OUT_DIR = join(HERE, '../assets/hb');
-const OUT = join(OUT_DIR, 'igaku-hb.wasm');
+const OUT_DIR = join(ROOT, 'app/public/hb');
+const OUT = join(OUT_DIR, 'pve-hb.wasm');
 const TMP = join(ROOT, '.scratch/tmp/t');
 
 const EXPORTS = [

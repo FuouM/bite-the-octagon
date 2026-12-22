@@ -5,7 +5,7 @@ import type * as THREE from 'three';
 import { Scene, type Frame, type PostOverrides } from '@pve/engine/scene';
 import { clearRT, Layer2D } from '@pve/engine/gl';
 import { LIN, rgba } from '@pve/engine/palette';
-import { loadHb } from './_hb';
+import { loadHb } from '@pve/engine/hbtext';
 import { layout, pose, SANS_ID, type Placed } from './_hbtest';
 
 const FAMILY = 'HbTestSans';
@@ -18,7 +18,7 @@ export default class HbTestCanvas extends Scene {
     const face = new FontFace(FAMILY, `url(${this.ctx.asset(SANS_ID)})`, { weight: '100 900' });
     await face.load();
     document.fonts.add(face);
-    const hb = await loadHb(this.ctx.asset);
+    const hb = await loadHb(this.ctx.asset('igaku-hb'));
     this.placed = layout(await hb.font(this.ctx.asset(SANS_ID)), this.ctx.lyrics);
   }
 
