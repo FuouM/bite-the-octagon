@@ -160,6 +160,14 @@ export function publicAssetFiles(dir: string): string[] {
   return out.sort();
 }
 
+/** The picture cuts of an audio editor session, relative to the project folder. They name their movies by hash. */
+export const PAE_CUTS = 'pae/cuts.json';
+
+/** True when a scene with these files shows the cuts of an audio editor session (engine pae/scene.ts). */
+export function showsPaeCuts(files: string[]): boolean {
+  return files.some((f) => /\.[cm]?[jt]s$/.test(f) && codeStrings(f).some((s) => s.text === '@pve/engine/pae/scene'));
+}
+
 /** Asset ids that the strings of `files` name. */
 export function namedIds(files: string[], ids: ReadonlySet<string>): string[] {
   const out = new Set<string>();
@@ -193,6 +201,10 @@ export function sceneVersions(dir: string, inputs: string, only?: string[]): Rec
     try {
       const deps = closure(path.join(scenesDir, `${name}.ts`));
       for (const f of deps) h.update(path.relative(dir, f)).update(fileInfo(f).hash);
+      if (showsPaeCuts(deps)) {
+        const cuts = path.join(dir, PAE_CUTS);
+        h.update(existsSync(cuts) ? fileInfo(cuts).hash : 'no cuts');
+      }
       assets = lib.withParts(namedIds(deps, lib.ids));
       for (const id of assets) h.update(lib.line(id));
     } catch {

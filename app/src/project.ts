@@ -91,6 +91,8 @@ export async function loadProject(): Promise<EngineProject> {
     lyrics,
     timeline,
     assets: new Assets(DATA === undefined ? `/projects/${inputs.id}/video/assets/` : `${DATA}${inputs.id}/assets/`, inputs.library),
+    fps: video.fps,
+    ...(DATA === undefined ? { url: `/projects/${inputs.id}/` } : {}),
     fonts: inputs.assets.fonts,
     ...(video.overlay ? { overlay: scene<OverlayClass>(video.overlay), overlayScene: video.overlay } : {}),
   };

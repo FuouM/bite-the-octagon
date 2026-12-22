@@ -18,6 +18,10 @@ export interface SceneCtx {
   /** Timeline entry id and its free-form params (lets one scene module serve several entries). */
   id: string;
   params: Record<string, any>;
+  /** Frames per second of the video: output frame n shows song time n / fps. */
+  fps: number;
+  /** URL of the project folder, with a trailing slash. Undefined on the static site, which has only published files. */
+  projectUrl?: string;
   /** Entry window (song seconds). */
   start: number;
   end: number;

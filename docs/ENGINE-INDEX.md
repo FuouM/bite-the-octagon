@@ -36,8 +36,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:74
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:82 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:75
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:84 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -236,9 +236,9 @@ Canvas2D drawing helpers with no story content: paths, edged boxes, a graph grid
 
 The engine: owns the renderer, loads scenes for the timeline, renders any song time deterministically (with preroll for stateful scenes), composites transitions, HUD, post.
 
-- class `class Engine` engine.ts:88
+- class `class Engine` engine.ts:92
   - renderer, ctx, assets, audio, lyrics, hud, post, comp, loaded, mixRT, sumRT, newRT, avgRT, tiles, lastSamples, lastErrors, lastShaded, finalRT, readback, blit, xfade, accum, generation, lastPost, errors, hudOff, overlayLoader, overlayScene, timeline, init(), paceLoads(), ensureClip(), renderClip(), reload(), reloadOverlay(), duration, prepare(), liveReady(), frameFor(), render(), composite(), readPixels(), readPixelsAsync(), RGB_BYTES, readStart(), readFinish(), dispose()
-- types: `TimelineEntry` :20, `EngineProject` :46, `InitProgress` :64, `AdaptiveSampling` :72
+- types: `TimelineEntry` :20, `EngineProject` :46, `InitProgress` :68, `AdaptiveSampling` :76
 
 ## @pve/engine/figure/bake
 
@@ -940,6 +940,34 @@ A choice a project offers to the viewer of the web player, such as the face of i
 
 - types: `PlayerOption` :7, `SubtitleStyle` :21
 
+## @pve/engine/pae/cuts
+
+The picture cuts of Probable Audio Editor (PAE): projects/<id>/pae/cuts.json, which `pae open` and `pae cuts` write. It says which part of which movie shows at each sample of the song. The first cut in the list that covers a sample is the …
+
+- const `PAE_CUTS_FILE = 'pae/cuts.json'` pae/cuts.ts:6 — The file, relative to the project folder.
+- fn `parsePaeCuts(value: unknown): PaeCuts` pae/cuts.ts:37 — Checks a cuts.json.
+- fn `paeCutTime(c: PaeCut, at: number, sampleRate: number): number` pae/cuts.ts:56 — The movie time (s) of cut `c` at sample `at`.
+- class `class PaeCutPicker` pae/cuts.ts:72 — Finds the cut at a song time.
+  - at()
+- types: `PaeRun` :9, `PaeCut` :11, `PaeCuts` :23, `PaePicture` :65
+
+## @pve/engine/pae/movies
+
+The pictures of the movies that a PAE session cuts from. A movie is any file that the browser can play, so a picture comes from a video element: seek, wait, copy. An export awaits each picture. Playback shows the newest one that is ready, …
+
+- class `class PaeMovie` pae/movies.ts:17
+  - duration, users, error, get(), ready(), load(), close()
+- fn `movieOpen(url: string)` pae/movies.ts:112 — True when a clip of the page has the movie at `url` open.
+- fn `shareMovie(url: string, name: string): PaeMovie` pae/movies.ts:115 — The movie at `url`, shared by all clips of the page.
+- fn `releaseMovie(m: PaeMovie)` pae/movies.ts:122
+
+## @pve/engine/pae/scene
+
+The arrangement of a Probable Audio Editor session as a picture: at each frame, the movie picture of the visible cut (pae/cuts.json, see cuts.ts). Nothing is rendered in the audio editor, so a saved edit there shows here at once. Clip para…
+
+- class `class PaeScene extends Scene` pae/scene.ts:15
+  - init(), prepare(), render(), dispose()
+
 ## @pve/engine/palette
 
 - const `DEFAULT_HEX = { ink, ink2, graphite, ash, bone, signal, ember, blood, acid }` palette.ts:6 — The default palette: ink, bone, and one signal colour, plus one rare accent (acid).
@@ -1082,12 +1110,12 @@ Output resolution multiplier, read once from the page URL (`?scale=2` renders 38
 
 Scene API. A scene owns a time window of the song and renders HDR linear colour into the render target it is given. Everything must be a deterministic function of time (plus internal state advanced only through render() calls, see `statefu…
 
-- fn `perRenderer<T>(make: (ctx: SceneCtx) => Promise<T>): (ctx: SceneCtx) => Promise<T>` scene.ts:67 — A page singleton: the returned getter makes its value once per renderer with `make` and gives every clip of t…
-- class `class Scene` scene.ts:119
+- fn `perRenderer<T>(make: (ctx: SceneCtx) => Promise<T>): (ctx: SceneCtx) => Promise<T>` scene.ts:71 — A page singleton: the returned getter makes its value once per renderer with `make` and gives every clip of t…
+- class `class Scene` scene.ts:123
   - stateful, prerollMax, handlesTransition, tileMasked, init(), reset(), prepare(), render(), dispose()
-- class `class Overlay` scene.ts:169 — The project overlay (video.json `overlay`): 2D drawing over every clip, in the HUD layer that the post chain …
+- class `class Overlay` scene.ts:173 — The project overlay (video.json `overlay`): 2D drawing over every clip, in the HUD layer that the post chain …
   - init(), draw()
-- types: `SceneCtx` :11, `FrameHook` :80, `Frame` :82, `PostOverrides` :117, `SceneClass` :156, `OverlayState` :158, `OverlayClass` :179
+- types: `SceneCtx` :11, `FrameHook` :84, `Frame` :86, `PostOverrides` :121, `SceneClass` :160, `OverlayState` :162, `OverlayClass` :183
 
 ## @pve/engine/skew
 
