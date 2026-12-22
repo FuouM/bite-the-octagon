@@ -4,7 +4,8 @@
 // toward the camera keeps the scale. Each bone is then measured against its own longest length in the clip: how much
 // shorter it looks says how far it turns toward or away from the camera. The turn of the body comes from the width
 // of the shoulders and of the hips against their widest, its side from where the nose is.
-import { MOCAP_FACE, type Bone2D, type MocapBone, type MocapFace, type MocapRecord } from '@pve/engine/figure/mocap';
+import { type Bone2D, type MocapBone, type MocapFace, type MocapRecord } from '@pve/engine/figure/mocap';
+import type { FaceRows } from './face';
 import type { V3 } from '@pve/engine/puppet';
 import { quantile, rollingQuantile, smoothSeries } from './clean';
 import type { Fill } from './clean';
@@ -53,11 +54,11 @@ export interface ClipRecords {
 
 /**
  * The records of a clip. `kp`: n frames of 133 points (x, y, score), gaps filled and smoothed; `fill`: the fill state
- * of each point (`fillGaps`); `face`: the face rows (`faceFields`). `body`: a 3D body: where a frame has one, the
+ * of each point (`fillGaps`); `face`: the face rows and their columns (`faceFields`). `body`: a 3D body: where a frame has one, the
  * bones take its directions, the turn of the hips and of the shoulders comes from it, and the feet get their turn and
  * pitch.
  */
-export function clipRecords(kp: Float32Array, fill: Uint8Array, time: Float64Array, face: Float32Array, threshold: number, body?: Body3D): ClipRecords {
+export function clipRecords(kp: Float32Array, fill: Uint8Array, time: Float64Array, face: FaceRows, threshold: number, body?: Body3D): ClipRecords {
   const n = time.length;
   const X = (i: number, j: number) => kp[(i * K + j) * 3]!, Y = (i: number, j: number) => kp[(i * K + j) * 3 + 1]!, S = (i: number, j: number) => kp[(i * K + j) * 3 + 2]!;
   const has = (i: number, j: number) => (fill[i * K + j] as Fill) !== 3;
@@ -191,7 +192,7 @@ export function clipRecords(kp: Float32Array, fill: Uint8Array, time: Float64Arr
   };
 
   const records: MocapRecord[] = [];
-  const W = MOCAP_FACE.length;
+  const W = face.fields.length;
   // a hand that is not seen keeps its last curl
   let cR: number | null = null, cL: number | null = null;
   for (let i = 0; i < n; i++) {
@@ -216,7 +217,7 @@ export function clipRecords(kp: Float32Array, fill: Uint8Array, time: Float64Arr
     const hv = [X(i, J.hipL) - X(i, J.hipR), Y(i, J.hipL) - Y(i, J.hipR)];
     const front = Math.min(1, 2 * Math.abs(Math.cos(yH[i]!)));
     const lift = Number.isFinite(floor[i]!) && Number.isFinite(lowest[i]!) ? Math.max(0, (floor[i]! - lowest[i]!) / size[i]! - 0.03) : 0;
-    const f = Object.fromEntries(MOCAP_FACE.map((k, c) => [k, face[i * W + c]!])) as MocapFace;
+    const f = Object.fromEntries(face.fields.map((k, c) => [k, face.rows[i * W + c]!])) as MocapFace;
     records.push({
       bones, yaw: yH[i]! / TURN, twist: (yS[i]! - yH[i]!) / TURN,
       hipTilt: Math.max(-0.4, Math.min(0.4, Math.atan2(hv[1]!, Math.abs(hv[0]!) || 1e-6) * front)),

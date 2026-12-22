@@ -2,10 +2,10 @@
 // then the clean-up (gaps, two-sided smoothing), the records, the foot contacts, the face and the pose of each rig
 // with its planted feet held (`MocapRig.plant`).
 // Nothing here writes files: `pve track` writes the channels and the header (packages/cli/src/track.ts).
-import { encodePose, fadeGaps, MOCAP_FACE, unwrapRows, type MocapRig } from '@pve/engine/figure/mocap';
+import { encodePose, fadeGaps, unwrapRows, type MocapRig } from '@pve/engine/figure/mocap';
 import { fillGaps, fillRows, footContacts, smoothSeries } from './clean';
 import { decodeFrames, probeVideo, type VideoInfo } from './decode';
-import { blendshapeMeasure, faceFields, faceMeasure, NO_FACE, type FaceMeasure } from './face';
+import { blendshapeMeasure, faceFields, faceMeasure, NO_FACE, type FaceMeasure, type FaceRows } from './face';
 import { Follower } from './follow';
 import { BodyModel3D, Detector, FaceModel, KP, KP3D, PoseModel } from './infer';
 import type { InferenceDevice } from './onnx';
@@ -61,7 +61,7 @@ export interface Baked {
   fill: Uint8Array;
   root: Float32Array;
   contact: Uint8Array;
-  face: Float32Array;
+  face: FaceRows;
   poses: BakedPose[];
   /** Frames where the person was found by a box, by its last box, or not at all. */
   found: { box: number; memory: number; lost: number };
@@ -112,9 +112,8 @@ export async function bake(o: BakeOptions): Promise<Baked> {
   const kp2d = smoothSeries(raw, time, KP * 3, o.smooth, (i, c) => (c % 3 === 2 ? 1 : Math.max(0.05, Math.min(1, raw[i * KP * 3 + c - (c % 3) + 2]!))));
   for (let i = 0; i < n * KP; i++) kp2d[i * 3 + 2] = raw[i * 3 + 2]!;
   // the blendshapes of each frame stand alone: smoothed as the points are
-  const face = faceModel
-    ? smoothSeries(faceFields(faces, o.threshold), time, MOCAP_FACE.length, o.smooth)
-    : faceFields(Array.from({ length: n }, (_, i) => faceMeasure(kp2d, i * KP * 3)), o.threshold);
+  const face = faceFields(faceModel ? faces : Array.from({ length: n }, (_, i) => faceMeasure(kp2d, i * KP * 3)), o.threshold);
+  if (faceModel) face.rows = smoothSeries(face.rows, time, face.fields.length, o.smooth);
   const kp3d = body3d ? fillRows(rows3, time, KP3D * 3, o.smooth) : undefined;
   if (body3d && !kp3d) throw new Error(`${o.file}: ${o.body3d} found no body in the range`);
   const rec = clipRecords(kp2d, fill, time, face, o.threshold, kp3d ? { kp: kp3d, seen: new Uint8Array(n).fill(1) } : undefined);
@@ -123,15 +122,17 @@ export async function bake(o: BakeOptions): Promise<Baked> {
   const root = smoothSeries(rec.root, time, 3, ROOT_SMOOTH);
   for (let i = 0; i < n; i++) root[i * 3 + 2] = rec.root[i * 3 + 2]!;
   const lost = lostFrames(fill, n);
+  const gazed = rec.records[0]!.face.lookX !== undefined;
   const poses = o.rigs.map((rig): BakedPose => {
+    const fields = rig.fields.filter((f) => gazed || !f.gaze);
     const each = rec.records.map((r) => rig.pose(r));
     const posed = rig.plant ? rig.plant(each, { time, contact, root }) : each;
     // a long gap holds the last pose, then fades to the rig's base pose
-    const rowsOf = fadeGaps(unwrapRows(posed.map((p) => encodePose(p, rig.fields)), rig.fields), rig.fields, encodePose(rig.base ?? {}, rig.fields), time, lost);
-    const out = new Float32Array(n * rig.fields.length);
-    rowsOf.forEach((r, i) => out.set(r, i * rig.fields.length));
-    const choices = Object.fromEntries(rig.fields.filter((f) => f.choices).map((f) => [f.path, [...f.choices!]]));
-    return { rig: rig.rig, fields: rig.fields.map((f) => f.path), choices, rows: out };
+    const rowsOf = fadeGaps(unwrapRows(posed.map((p) => encodePose(p, fields)), fields), fields, encodePose(rig.base ?? {}, fields), time, lost);
+    const out = new Float32Array(n * fields.length);
+    rowsOf.forEach((r, i) => out.set(r, i * fields.length));
+    const choices = Object.fromEntries(fields.filter((f) => f.choices).map((f) => [f.path, [...f.choices!]]));
+    return { rig: rig.rig, fields: fields.map((f) => f.path), choices, rows: out };
   });
   return { info, personId: follow.id, time, kp2d, ...(kp3d ? { kp3d } : {}), fill, root, contact, face, poses, found, inferS, frameMs: Float64Array.from(ms), cleanS: (performance.now() - t1) / 1000 };
 }

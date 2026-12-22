@@ -2,9 +2,10 @@ import { describe, expect, it } from 'bun:test';
 import { deflateRawSync } from 'node:zlib';
 import { Body } from '@pve/engine/figure/body';
 import { MANNEQUIN_PROPORTIONS, NEUTRAL_BUILD, type MannequinPose } from '@pve/engine/figure/mannequin';
-import { plantTrack } from '@pve/engine/figure/mocap';
+import { MOCAP_FACE, MOCAP_GAZE, plantTrack } from '@pve/engine/figure/mocap';
 import { fillGaps, fillRows, footContacts } from '../src/clean.ts';
-import { decodeSimcc } from '../src/infer.ts';
+import { blendshapeMeasure, faceFields, faceMeasure, NO_FACE, type FaceMeasure } from '../src/face.ts';
+import { BLENDSHAPES, decodeSimcc } from '../src/infer.ts';
 import { unzipMember } from '../src/models.ts';
 
 /** One point over frames: x per frame, score per frame. */
@@ -140,6 +141,57 @@ describe('decodeSimcc', () => {
   it('marks a point with no positive maximum as missing', () => {
     const sx = Float32Array.from([-1, -0.5, -2]), sy = Float32Array.from([-3, -1]);
     expect(Array.from(decodeSimcc(sx, sy, 1, 3, 2, 2))).toEqual([-1, -1, -1]);
+  });
+});
+
+describe('gaze', () => {
+  // MediaPipe's blendshape numbers
+  const N = { blinkL: 9, blinkR: 10, downL: 11, downR: 12, inL: 13, inR: 14, outL: 15, outR: 16, upL: 17, upR: 18 };
+  const measure = (v: Partial<Record<keyof typeof N, number>>) => {
+    const s = new Float32Array(BLENDSHAPES);
+    for (const [k, x] of Object.entries(v)) s[N[k as keyof typeof N]] = x;
+    return blendshapeMeasure(s, 1);
+  };
+  const rows = (ms: FaceMeasure[]) => {
+    const f = faceFields(ms, 0.3), W = f.fields.length;
+    const col = (k: string) => ms.map((_, i) => f.rows[i * W + f.fields.indexOf(k)]!);
+    return { fields: f.fields, x: col('lookX'), y: col('lookY'), score: col('score') };
+  };
+  const ahead = measure({}), left = measure({ outL: 0.7, inR: 0.7 });
+
+  it("is + toward the performer's left and + down", () => {
+    expect(left.lookX).toBeCloseTo(0.7, 5);
+    expect(measure({ inL: 0.7, outR: 0.7 }).lookX).toBeCloseTo(-0.7, 5);
+    expect(measure({ downL: 0.4, downR: 0.4 }).lookY).toBeCloseTo(0.4, 5);
+    expect(measure({ upL: 0.4, upR: 0.4 }).lookY).toBeCloseTo(-0.4, 5);
+  });
+
+  it('takes the open eye of a wink, and none from two shut eyes', () => {
+    expect(measure({ blinkL: 1, downL: 0.9 }).lookY).toBeCloseTo(0, 5);
+    expect(measure({ blinkL: 0.8, blinkR: 0.8, downL: 0.9, downR: 0.9 }).lookY).toBeNaN();
+  });
+
+  it("is against the performer's usual gaze, and does not grow small moves", () => {
+    const off = (d: number) => measure({ outL: 0.2 + d, inR: 0.2 + d });
+    const r = rows([off(0), off(0), off(0.07), off(0), off(0), off(0.7)]);
+    expect(r.fields).toEqual([...MOCAP_FACE, ...MOCAP_GAZE]);
+    expect(r.x[0]).toBeCloseTo(0, 5);
+    expect(r.x[2]).toBeCloseTo(0.1, 5);
+    expect(r.x[5]).toBeCloseTo(1, 5);
+  });
+
+  it('moves on through a blink and holds while the face is lost', () => {
+    const shut = measure({ blinkL: 1, blinkR: 1, downL: 1, downR: 1 });
+    const r = rows([ahead, ahead, ahead, shut, left, NO_FACE, left]);
+    expect(r.x[3]).toBeCloseTo(0.5, 5);
+    expect(r.y[3]).toBeCloseTo(0, 5);
+    expect(r.x[5]).toBeCloseTo(1, 5);
+    expect(r.score[5]).toBe(0);
+  });
+
+  it('is left out when the face comes from the 68 points', () => {
+    const kp = Float32Array.from({ length: 133 * 3 }, (_, i) => (i % 3 === 2 ? 1 : (i * 7919) % 101));
+    expect(faceFields([faceMeasure(kp), faceMeasure(kp)], 0.3).fields).toEqual([...MOCAP_FACE]);
   });
 });
 

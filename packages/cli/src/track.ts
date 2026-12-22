@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { Page } from 'playwright-core';
 import type { Asset, AssetUse, Library } from '@pve/core/library';
 import { ID_RE } from '@pve/core/library';
-import { MOCAP_FACE, Mocap, validateTrack, type MocapRig, type TrackChannel, type TrackHeader } from '@pve/engine/figure/mocap';
+import { Mocap, validateTrack, type MocapRig, type TrackChannel, type TrackHeader } from '@pve/engine/figure/mocap';
 import { MANNEQUIN_MOCAP } from '@pve/engine/figure/mannequin';
 import { TETO_MOCAP } from '@pve/characters/teto/mocap';
 import { bake, type Baked } from '@pve/mocap/bake';
@@ -28,7 +28,7 @@ import type { ProjectRef } from './project';
 import { gitState, machine } from './records';
 
 /** The version of the recipe of `pve track`: a change of the bake that changes its output takes a new number. */
-export const TRACK_RECIPE = '2';
+export const TRACK_RECIPE = '3';
 
 /** The rigs that a bake retargets to. */
 export const MOCAP_RIGS: Record<string, MocapRig<unknown>> = { teto: TETO_MOCAP, mannequin: MANNEQUIN_MOCAP };
@@ -90,7 +90,7 @@ export async function trackBake(ref: ProjectRef, assetId: string, o: TrackOption
     ...(baked.kp3d ? { kp3d: { data: baked.kp3d, dims: [n, KP3D, 3], extra: { model: o.body3d! } } } : {}),
     root: { data: baked.root, dims: [n, 3] },
     contact: { data: baked.contact, dims: [n, 2] },
-    face: { data: baked.face, dims: [n, MOCAP_FACE.length], extra: { fields: [...MOCAP_FACE] } },
+    face: { data: baked.face.rows, dims: [n, baked.face.fields.length], extra: { fields: baked.face.fields } },
   };
   for (const p of baked.poses) ch[`pose.${p.rig}`] = { data: p.rows, dims: [n, p.fields.length], extra: { fields: p.fields, rig: p.rig, ...(Object.keys(p.choices).length ? { choices: p.choices } : {}) } };
   const ext = (k: string) => (k === 'time' ? 'f64' : k === 'contact' ? 'u8' : 'f32');
