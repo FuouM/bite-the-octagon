@@ -899,12 +899,14 @@ A choice a project offers to the viewer of the web player, such as the face of i
 
 ## @pve/engine/physics
 
-Baked rigid-body physics (Rapier, deterministic build). A scene calls `bake` once in init(): the world steps at a fixed rate, every pose goes into one Float32Array, and the world is freed. After that a frame is a pure function of song time…
+Baked physics (Rapier, deterministic build): rigid bodies, joints between them, and soft bodies (cloth and ropes). A scene calls `bake` once in init(): the world steps at a fixed rate, every pose and every particle goes into a Float32Array…
 
-- fn `bake(spec: BakeSpec): Promise<Baked>` physics.ts:99 — Simulate `spec` once and return the stored poses.
-- class `class Baked` physics.ts:247 — Stored result of `bake`.
-  - count, t0, t1, hz, steps, data, pose(), matrix(), instances(), hit()
-- types: `ShapeSpec` :12, `Pose` :23, `BodySpec` :28, `BakeSpec` :52
+- fn `bake(spec: BakeSpec): Promise<Baked>` physics.ts:238 — Simulate `spec` once and return the stored poses.
+- class `class BakedSoft` physics.ts:456 — The stored motion of one soft body.
+  - count, positions(), geometry(), update()
+- class `class Baked` physics.ts:504 — Stored result of `bake`.
+  - count, t0, t1, hz, steps, data, soft, pose(), matrix(), instances(), hit()
+- types: `ShapeSpec` :14, `Pose` :25, `BodySpec` :30, `BakeSpec` :54, `JointSpec` :69, `SoftSpec` :88
 
 ## @pve/engine/post
 
