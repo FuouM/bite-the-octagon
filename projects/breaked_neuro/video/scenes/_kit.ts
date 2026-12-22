@@ -3,6 +3,7 @@
 // paper / ink / grays with alpha, then runs Print over them.
 import * as THREE from 'three';
 import { FSPass, H, Layer2D, makeCanvas, SCALE, W } from '@pve/engine/gl';
+import { PRINT_SCREEN_GLSL } from '@pve/engine/glsl/print';
 import { stepN, stepT } from '@pve/engine/util';
 import { syllables, type Line, type Lyrics, type Syl } from '@pve/engine/lyrics';
 import { Scene, type Frame, type PostOverrides } from '@pve/engine/scene';
@@ -529,17 +530,12 @@ uniform float uBleed;    // px of ink-edge wander
 uniform vec4 uAmt;       // grain, plane, ships, scratches (each times the master amount)
 uniform float uClumpAmt;
 uniform float uClumpKill; // 0..1: how far the clumps' fade-out has come
-float screenAt(vec2 p, float cell, float ang) {
-  vec2 q = rot2(ang) * p / cell;
-  return 0.5 + 0.25 * (cos(6.2831853 * q.x) + cos(6.2831853 * q.y));
-}
+${PRINT_SCREEN_GLSL}
 void main() {
   vec2 px = FRAG_PX;
   vec2 sp = vec2(px.x, 1080.0 - px.y); // y down, as the canvas layers are drawn
   float s = uSeed;
-  vec2 w = vec2(fbm(px * 0.028 + vec2(s * 1.7, 3.1), 3), fbm(px * 0.028 + vec2(31.0, s * 1.3), 3));
-  vec2 w2 = vec2(snoise(px * 0.21 + s * 3.0), snoise(px * 0.21 + 9.0 - s * 3.0));
-  vec2 off = w * uBleed + w2 * 0.7;
+  vec2 off = printWander(px, s, uBleed);
   vec4 c = texture(src, vUv + off / vec2(1920.0, 1080.0));
   float cell = mix(4.0, 13.0, uCoarse);
   float soft = 0.06;

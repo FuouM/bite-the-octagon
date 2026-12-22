@@ -36,8 +36,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:72
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:80 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:74
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:82 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -773,6 +773,15 @@ GL plumbing on top of three.js: HDR render targets, fullscreen shader passes, a 
 - const `GLSL_COMMON = '…'` glsl/common.ts:10 — Shared GLSL (ES 3.0) prepended to every FSPass.
   - GLSL: `float pxLine(float d, float a, float b)` :254, `float rampLine(float d, float hw, float aa)` :256, `float aaStroke(float d, float wd)` :263, `vec2 rgss(int k)` :29, `float sat(float x)` :31, `vec3 sat(vec3 x)` :32, `float remap(float x, float a, float b, float c, float d)` :33, `mat2 rot2(float a)` :34, `float luma(vec3 c)` :35, `float hash11(float p)` :38, `float hash12(vec2 p)` :39, `vec2 hash22(vec2 p)` :40, `float hash13(vec3 p3)` :41, `vec3 hash33(vec3 p3)` :42, `vec3 _mod289(vec3 x)` :45, `vec4 _mod289(vec4 x)` :46, `vec2 _mod289(vec2 x)` :47, `vec3 _permute(vec3 x)` :48, `vec4 _permute(vec4 x)` :49, `vec4 _taylorInvSqrt(vec4 r)` :50, `float snoise(vec2 v)` :51, `float snoise(vec3 v)` :64, `float fbm(vec2 p, int oct)` :83, `float fbm(vec3 p, int oct)` :84, `vec2 curl2(vec2 p, float t)` :86, `float sdCircle(vec2 p, float r)` :94, `float sdBox(vec2 p, vec2 b)` :95, `float sdSegment(vec2 p, vec2 a, vec2 b)` :96, `float sdSphere(vec3 p, float r)` :98, `float sdBox3(vec3 p, vec3 b)` :99, `float sdCapsule(vec3 p, vec3 a, vec3 b, float r)` :100, `float sdTorus(vec3 p, vec2 t)` :101, `float smin(float a, float b, float k)` :102, `float smax(float a, float b, float k)` :103, `vec3 camRay(vec2 frag, vec3 ro, vec3 ta, float fov, float roll)` :107, `vec3 fogTo(vec3 c, vec3 col, float dist, float density)` :115, `bool raySphere(vec3 ro, vec3 rd, vec3 center, float radius, out float t0, out float t1)` :118, `bool rayAABB(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax, out float t0, out float t1)` :131, `float hitEps(float t, float focal, float baseEps)` :143, `float specularAA(vec3 n, float roughness, float strength)` :151, `float diffuseBurley(vec3 N, vec3 L, vec3 V, float roughness)` :163, `vec3 reconstructNormalZ(vec2 xy)` :176, `float bayer4(vec2 p)` :182, `float bayer8(vec2 p)` :194, `vec3 gtToneMap(vec3 x)` :213, `float _ss3(float t)` :242, `float _inkHalfWidth(float L, float R, float X)` :243, `float _boxLine(float x, float m, float r)` :247, `float aaFill(float d)` :261, `float hatchD(float u, float darkness, float du)` :271, `float hatch(float u, float darkness)` :279, `float engrave(vec2 uv, float darkness, float freq, float angle)` :281, `float halftoneDots(vec2 p, float cell, float ang, float dark)` :292, `vec3 toSRGB(vec3 c)` :299, `vec3 toLinear(vec3 c)` :300, `vec3 heat(float x)` :302
 
+## @pve/engine/glsl/print
+
+The print look in GLSL: the parts that a picture needs to read as ink on paper. `print.ts` has the pass that prints any picture with a set of inks. These chunks are for a scene that writes its own print shader. Both go after `GLSL_COMMON`,…
+
+- const `PRINT_SCREEN_GLSL = '…'` glsl/print.ts:10 — The screen and the edge of a print.
+  - GLSL: `float screenAt(vec2 p, float cell, float ang)` :12, `vec2 printWander(vec2 px, float s, float bleed)` :17
+- const `PRINT_GLSL = '…'` glsl/print.ts:30 — One black plate and spot inks on bone paper.
+  - GLSL: `float printL(float lum)` :33, `float printTone(float lum, vec2 px, float cell)` :34, `float printInk(vec4 v)` :38, `float printThin(vec2 uv, float k, float r)` :42, `float printToneAt(vec2 uv, vec4 v, vec2 px, float cell)` :53, `vec3 printPaper(vec2 px)` :59, `vec4 printSpot(vec3 raw, vec2 px)` :65, `float printSpotCov(vec3 raw, float a, vec2 px, float cell)` :73, `vec3 printText(vec3 lin, vec2 px, vec3 paperCol, float canvas)` :84, `float printSpeck(vec2 px, float grainF, float noise, float amount)` :94
+
 ## @pve/engine/hbtext
 
 GPU text: HarfBuzz shaping, variable fonts, outlines and glyphs that the fragment shader draws from their curves (hb-gpu, the Slug algorithm). Use it for type that moves, zooms or changes its axes: 1500 moving glyphs cost about as much as …
@@ -962,6 +971,15 @@ Global post-processing: bloom + halation, chromatic aberration, tone shoulder, f
 - class `class Post` post.ts:68
   - prefilter, down, up, final, mips, ups, render(), dispose()
 - types: `PostParams` :16
+
+## @pve/engine/print
+
+Prints any picture as a riso or a screen print: `PrintPass` separates it into one to four inks, screens each ink at its own angle and lays them on paper, a little out of register. The inks are transparent, so pink over blue gives purple. T…
+
+- const `RISO = { black, blue, teal, green, yellow, orange, red, pink }` print.ts:23 — Riso drums on white paper.
+- class `class PrintPass` print.ts:116
+  - warm(), render(), dispose()
+- types: `RGB` :11, `PrintInk` :13, `PrintOpts` :34, `PrintLook` :41
 
 ## @pve/engine/props
 

@@ -183,54 +183,54 @@ Imported by: build_up, flock, without.
 - `arc(x0, y0, x1, y1, i, u)` (_droste.ts:316) — A flight from (x0, y0) to (x1, y1) on a ballistic arc (it climbs, then curves round down into the target), u …
 - `drawWarhead(c, x, y, a, s)` (_droste.ts:326) — A war-map warhead glyph pointing along angle a: a solid arrowhead on a short tail.
 
-### _kit.ts (694 lines)
+### _kit.ts (690 lines)
 
 Shared kit for breaked: the brick letters, the print pass (blue ground + binarized layers), the letterbox walls and the syllable timeline. Every plate draws its layers with Canvas2D in paper / ink / grays with alpha, then runs Print over them.
 
 Imported by: _ascii, _broken_calendar, _broken_doom, _broken_hotel, _broken_trans, _cardfold, _ceiling, _cnn, _crane, _dialog, _droste, _mirror, _motifs, _room_squeeze, _shatter, _wall, _without_cells, atone, broken, build_up, ceiling, cnn, dust, flock, intro, mirror, outro, over_laser, over_shards, over_shatter, over_tiles, room, thumbnail, walls, without.
 
-- const `PAPER` (_kit.ts:14)
-- const `INK` (_kit.ts:15)
-- const `BLUE` (_kit.ts:16)
-- const `gray` (_kit.ts:17)
-- const `POST` (_kit.ts:23) — Post settings for every plate: the print pass does the surface; no bloom, CA, vignette or grain on top.
-- const `BOX_H` (_kit.ts:26)
-- const `BAR` (_kit.ts:27)
-- const `BEAT` (_kit.ts:30)
-- const `BEAT0` (_kit.ts:31)
-- const `ROWS` (_kit.ts:85) — The face is drawn at 2x: every glyph cell is 2x2 sub-cells, and the outer top-right and bottom-right corner s…
-- type `Brick` (_kit.ts:90) — One brick of laid-out text, in sub-cells from the text origin (top-left).
-- type `BrickText` (_kit.ts:91)
-- `bricks(text)` (_kit.ts:109) — Lay out a string in brick sub-cells (lowercased).
-- `brickRect(c, x, y, len, cell, mortar)` (_kit.ts:149) — Draw one brick at px position with cell size; the mortar is a gap that shows what is under it.
-- `damagedBrick(c, x, y, len, cell, id, amount, mortar)` (_kit.ts:159) — A brick with procedural damage: `amount` 0..1 decides how many bricks of a wall are hit (by `id`).
-- `drawBricks(c, bt, x, y, cell, pick)` (_kit.ts:187) — Draw laid-out bricks at (x, y) top-left with cell size.
-- type `SylLine` (_kit.ts:202) — A line laid out as brick text with the character range of every syllable.
-- `sylLine(lyrics, query, nth)` (_kit.ts:204) — Lay out a line: give the Line itself, or a query (and match index) to find it in the lyrics.
-- `sylOfChar(sl, ci)` (_kit.ts:217) — Index of the syllable a character belongs to.
-- type `Placed` (_kit.ts:223) — A brick placed by a layout, in sub-cells from the layout origin; `si` is its syllable.
-- `wrapLine(sl, maxCols, rowStep)` (_kit.ts:228) — A line wrapped at word boundaries into rows of at most `maxCols` sub-cells, `rowStep` sub-cells apart (10 is …
-- class `GlyphAtlas` (_kit.ts:252) — Brick glyphs pre-drawn once per character at one sub-cell size and colour, for walls of thousands of small le…
+- const `PAPER` (_kit.ts:15)
+- const `INK` (_kit.ts:16)
+- const `BLUE` (_kit.ts:17)
+- const `gray` (_kit.ts:18)
+- const `POST` (_kit.ts:24) — Post settings for every plate: the print pass does the surface; no bloom, CA, vignette or grain on top.
+- const `BOX_H` (_kit.ts:27)
+- const `BAR` (_kit.ts:28)
+- const `BEAT` (_kit.ts:31)
+- const `BEAT0` (_kit.ts:32)
+- const `ROWS` (_kit.ts:86) — The face is drawn at 2x: every glyph cell is 2x2 sub-cells, and the outer top-right and bottom-right corner s…
+- type `Brick` (_kit.ts:91) — One brick of laid-out text, in sub-cells from the text origin (top-left).
+- type `BrickText` (_kit.ts:92)
+- `bricks(text)` (_kit.ts:110) — Lay out a string in brick sub-cells (lowercased).
+- `brickRect(c, x, y, len, cell, mortar)` (_kit.ts:150) — Draw one brick at px position with cell size; the mortar is a gap that shows what is under it.
+- `damagedBrick(c, x, y, len, cell, id, amount, mortar)` (_kit.ts:160) — A brick with procedural damage: `amount` 0..1 decides how many bricks of a wall are hit (by `id`).
+- `drawBricks(c, bt, x, y, cell, pick)` (_kit.ts:188) — Draw laid-out bricks at (x, y) top-left with cell size.
+- type `SylLine` (_kit.ts:203) — A line laid out as brick text with the character range of every syllable.
+- `sylLine(lyrics, query, nth)` (_kit.ts:205) — Lay out a line: give the Line itself, or a query (and match index) to find it in the lyrics.
+- `sylOfChar(sl, ci)` (_kit.ts:218) — Index of the syllable a character belongs to.
+- type `Placed` (_kit.ts:224) — A brick placed by a layout, in sub-cells from the layout origin; `si` is its syllable.
+- `wrapLine(sl, maxCols, rowStep)` (_kit.ts:229) — A line wrapped at word boundaries into rows of at most `maxCols` sub-cells, `rowStep` sub-cells apart (10 is …
+- class `GlyphAtlas` (_kit.ts:253) — Brick glyphs pre-drawn once per character at one sub-cell size and colour, for walls of thousands of small le…
   - get(ch), draw(c, ch, x, y)
-- `genAt(t, t0, rates, seed, fps)` (_kit.ts:282) — Generations of a Life layer at time t, counted from t0.
-- type `PrintOpts` (_kit.ts:296) — What the print pass does on top of the drawn layer.
-- type `PlaneDef` (_kit.ts:322) — The plane of a plate: the board seed (default: from the clip id), its parts, its constant rate.
-- `idSeed(id)` (_kit.ts:324)
-- class `PrintScene` (_kit.ts:335) — A plate of this video: draw binarizable layers into `c` (paper / ink / grays, alpha; transparent shows the bl…
+- `genAt(t, t0, rates, seed, fps)` (_kit.ts:283) — Generations of a Life layer at time t, counted from t0.
+- type `PrintOpts` (_kit.ts:297) — What the print pass does on top of the drawn layer.
+- type `PlaneDef` (_kit.ts:323) — The plane of a plate: the board seed (default: from the clip id), its parts, its constant rate.
+- `idSeed(id)` (_kit.ts:325)
+- class `PrintScene` (_kit.ts:336) — A plate of this video: draw binarizable layers into `c` (paper / ink / grays, alpha; transparent shows the bl…
   - drawKey(f), render(f, out), dispose()
-- const `REBATE` (_kit.ts:395)
-- `rebate(c, text, x, y, align, tone)` (_kit.ts:396)
-- const `READOUT_X` (_kit.ts:405) — x of the readouts from the left and the right frame edge: 6 ASCII cells.
-- `readout(c, text, side, top, dy)` (_kit.ts:410) — A readout on a bar (see above).
-- `drawBars(c, inset)` (_kit.ts:424) — The letterbox walls: solid black.
-- class `Life` (_kit.ts:436) — A Life board on the CPU with unrolled toroidal wrapping; `at(gens)` steps it deterministically.
+- const `REBATE` (_kit.ts:396)
+- `rebate(c, text, x, y, align, tone)` (_kit.ts:397)
+- const `READOUT_X` (_kit.ts:406) — x of the readouts from the left and the right frame edge: 6 ASCII cells.
+- `readout(c, text, side, top, dy)` (_kit.ts:411) — A readout on a bar (see above).
+- `drawBars(c, inset)` (_kit.ts:425) — The letterbox walls: solid black.
+- class `Life` (_kit.ts:437) — A Life board on the CPU with unrolled toroidal wrapping; `at(gens)` steps it deterministically.
   - seed, seedText(bt, ox, oy), reseed(), step(), at(gens)
-- `hashI(a, b, s)` (_kit.ts:509)
-- const `NOISE_FPS` (_kit.ts:597) — Noise layers (scratches, clumps) step at 17 fps; the grain at 8.
-- const `GRAIN_FPS` (_kit.ts:598)
-- class `Print` (_kit.ts:600)
+- `hashI(a, b, s)` (_kit.ts:510)
+- const `NOISE_FPS` (_kit.ts:593) — Noise layers (scratches, clumps) step at 17 fps; the grain at 8.
+- const `GRAIN_FPS` (_kit.ts:594)
+- class `Print` (_kit.ts:596)
   - render(renderer, src, out, t, o, layers)
-- class `OverScene` (_kit.ts:649) — An Over transition of this video (video.json `transitions`): it draws its own layer and prints it over the cl…
+- class `OverScene` (_kit.ts:645) — An Over transition of this video (video.json `transitions`): it draws its own layer and prints it over the cl…
   - handlesTransition, drawKey(f), render(f, out), dispose()
 
 ### _machine.ts (216 lines)

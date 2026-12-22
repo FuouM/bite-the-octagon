@@ -17,7 +17,8 @@ import { FSPass, H, Layer2D, SCALE, W, makeRT } from '@pve/engine/gl';
 import { Jpeg, type JpegOpts } from '@pve/engine/jpeg';
 import { clamp01, stepN, stepT } from '@pve/engine/util';
 import { fillLabel } from '@pve/engine/draw2d';
-import { C, PRINT_GLSL } from './_rig3d';
+import { PRINT_GLSL } from '@pve/engine/glsl/print';
+import { C } from './_rig3d';
 import { clearMask, coverMask, holdMask, maskOfCanvas, maskTextureOf, pixelFont } from './_textmask';
 import { FONT_IDS } from './_stage';
 
