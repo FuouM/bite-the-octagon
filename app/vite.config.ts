@@ -9,6 +9,7 @@ import { perfApi } from './scripts/api-perf';
 import { chatApi } from './scripts/api-chat';
 import { renderApi } from './scripts/api-render';
 import { swfApi } from './scripts/api-swf';
+import { paeApi } from './scripts/api-pae';
 import { projectInputs } from './scripts/inputs';
 import { inputsHash, sceneVersions } from './scripts/versions';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
@@ -57,7 +58,7 @@ function scenesImporting(mods: ModuleNode[], sceneDir: string): string[] {
  * video/video.json, the song timing, the features, the lyric lines and the URL of the mix.
  * `/projects/<id>/...` serves the files of a project folder. A change to a project's JSON or YAML reloads the page.
  * `/api/project/<id>/status` answers the git state of the scenes. scripts/api-notes.ts, scripts/api-chat.ts and
- * scripts/api-render.ts answer the notes, chat and render routes.
+ * scripts/api-render.ts answer the notes, chat and render routes, scripts/api-pae.ts the playhead of the audio editor.
  */
 function projects(): Plugin {
   /** Project id -> hash of the inputs the page read last (the base of the scene versions, see scripts/versions.ts). */
@@ -79,6 +80,8 @@ function projects(): Plugin {
       server.watcher.on('change', (f) => {
         const rel = normalizePath(path.relative(PROJECTS, f));
         if (rel.startsWith('..') || rel.includes('/out/') || rel.includes('/bench/')) return;
+        // pae/ is the session of the audio editor: the page reads nothing from it, so a save there must not reload it
+        if (/^[^/]+\/pae\//.test(rel)) return;
         if (/\.(json|ya?ml)$/.test(rel) && !rel.includes('/lyricsync/')) server.ws.send({ type: 'full-reload' });
         sendStatus(rel.split('/')[0]!);
       });
@@ -108,6 +111,7 @@ function projects(): Plugin {
         if (await chatApi(req, res, url)) return;
         if (await perfApi(req, res, url)) return;
         if (await swfApi(req, res, url)) return;
+        if (await paeApi(req, res, url)) return;
         if (await renderRoute(req, res, url)) return;
         const m = /^\/api\/project(?:\/([^/?#]*))?(?:[?#].*)?$/.exec(url);
         if (!m) return next();

@@ -20,6 +20,10 @@ projects/*/user_input/**/*.m4a
 projects/*/user_input/**/*.aac
 projects/*/user_input/**/*.opus
 !projects/pdoom_original/user_input/**
+# Probable Audio Editor sessions: audio.json and renders.json stay in git, audio and editing state are local
+projects/*/pae/**/*.wav
+projects/*/pae/cache/
+projects/*/pae/*.pae-*
 # the static site's audio is a release asset (app/scripts/site-data.ts), not in git
 projects/*/site/*.mp3
 # sardine: the UTAU sources (ust, aup) and the vocal renders are local. placements.json stays in git.

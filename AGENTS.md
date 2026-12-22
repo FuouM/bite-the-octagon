@@ -145,6 +145,7 @@ Each message turn re-reads the full conversation context from prompt cache (ofte
 |---|---|
 | `cd app && bunx --bun vite` | Serve live preview at `http://localhost:5173/?project=<id>` (`&t=40` starts at 40 s). |
 | `cd app && bunx --bun vite`, then `/swf.html` | The movie page: every converted Flash movie of every project, each played alone with its sound (GPU or Canvas2D renderer). View shows the Flash Player frames of `pve swf oracle` in place of the pve frame or next to it. See `docs/SWF.md`. |
+| `pae open projects/<id>` (in Probable Audio Editor) | The studio follows the playhead of the audio editor while it runs (the `PAE` button of the transport bar). See `docs/PAE.md`. |
 | `bun run site:data -- <project>` | Write static player data to `projects/<id>/site/` (`--keep-audio` keeps existing MP3). See `docs/SITE.md`. |
 | `bun run site:build` | Build the static web player into `out/site/`. Fails if the data snapshot is stale. |
 | `bun run site:preview` | Serve `out/site/` at `http://localhost:4173`. |
