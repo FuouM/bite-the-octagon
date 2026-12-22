@@ -41,6 +41,10 @@ A saved edit in PAE shows in pve after about two seconds, without a page reload.
 - A cut past the end of its movie shows the cut below it. Transparent movies do not show the cut below.
 - The movies are in `pae/`, in any format that Chrome plays. The static site has no `pae/` folder, so a published project needs the clip as a movie.
 
+## The picture inside PAE
+
+While the pve studio server runs (`bunx --bun vite` in `app/`), PAE can show the pve picture in its Video monitor. pve connects to each running `pae open` of its projects and sends the address of the page `?project=<id>&view=picture` in the header `x-pve`. PAE embeds that page. The page shows only the picture, follows PAE at all times and takes no input. When the server stops, the connection closes and PAE drops the picture.
+
 ## Files
 
 PAE owns `pae/`. pve reads `pae/cache/live.json`, `pae/cuts.json` and the movies that it names, and writes nothing there. A change in `pae/` does not reload the page. A new `pae/cuts.json` reloads only the scenes that show it.

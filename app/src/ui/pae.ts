@@ -6,12 +6,15 @@ const STORAGE = 'pve.studio.pae';
 
 export class PaeFollow {
   private state: PaeTransport | null = null;
-  private wanted = localStorage.getItem(STORAGE) !== 'false';
+  private wanted: boolean;
 
   constructor(
     projectId: string,
     private button: HTMLButtonElement,
+    /** The picture view (?view=picture): it has no playhead of its own. */
+    private always = false,
   ) {
+    this.wanted = always || localStorage.getItem(STORAGE) !== 'false';
     button.onclick = () => this.set(!this.wanted);
     // (a lost connection to the dev server: EventSource connects again by itself)
     const events = new EventSource(`/api/project/${encodeURIComponent(projectId)}/pae`);
@@ -33,7 +36,7 @@ export class PaeFollow {
 
   /** The user moved or played the studio: it goes on with its own clock until the button is pressed again. */
   release() {
-    if (this.state && this.wanted) this.set(false);
+    if (this.state && this.wanted && !this.always) this.set(false);
   }
 
   private set(on: boolean) {

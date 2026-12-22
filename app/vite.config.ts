@@ -13,7 +13,7 @@ import { assetJobsApi } from './scripts/api-assetjobs';
 import { assetCacheApi } from './scripts/api-assetcache';
 import { assetsApi, libraryChange, pageUrls, rememberLibrary } from './scripts/api-assets';
 import { swfApi } from './scripts/api-swf';
-import { paeApi } from './scripts/api-pae';
+import { announcePicture, paeApi } from './scripts/api-pae';
 import { projectInputs } from './scripts/inputs';
 import { clipParamAssets, closure, inputsHash, sceneVersions, showsPaeCuts } from './scripts/versions';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
@@ -80,6 +80,8 @@ function projects(): Plugin {
       const assetJobsRoute = assetJobsApi(server, { onEnd: (id) => announceLibrary(id) });
       const assetsRoute = assetsApi({ onImported: (id, asset) => void assetJobsRoute.start(id, 'cache', { ids: [asset] }) });
       server.watcher.add(PROJECTS);
+      // (only the server that a person opened: a render of the CLI has no HMR)
+      if (!process.env.PVE_NO_HMR) announcePicture(server);
       // git status per project at most once per burst of writes (an agent writes several files in a row)
       const statusTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const sendStatus = (projectId: string) => {
