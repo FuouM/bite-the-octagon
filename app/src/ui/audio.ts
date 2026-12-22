@@ -39,6 +39,7 @@ export class StudioAudioEngine {
     public onEndedCb?: () => void,
     /** Download progress of the mix, 0..1. */
     private onLoad?: (fraction: number) => void,
+    private nativeMedia = false,
   ) {
     this.fallbackAudio = new Audio(url);
     this.fallbackAudio.preload = 'auto';
@@ -53,7 +54,7 @@ export class StudioAudioEngine {
       this.onEndedCb?.();
     });
 
-    this.ready = this.initWebAudio();
+    this.ready = nativeMedia ? Promise.resolve() : this.initWebAudio();
   }
 
   private async initWebAudio() {
@@ -180,12 +181,14 @@ export class StudioAudioEngine {
 
   setLoop(range: [number, number] | null) {
     this.loopRange = range;
+    if (this.nativeMedia) this.fallbackAudio.loop = !!range;
   }
 
   /** Master volume 0..1 (a muted player is volume 0). */
   setVolume(v: number) {
     this.volume = Math.max(0, Math.min(1, v));
     if (this.master) this.master.gain.value = this.volume;
+    this.fallbackAudio.muted = this.volume === 0;
     this.fallbackAudio.volume = this.volume;
   }
   async play() {
@@ -204,7 +207,13 @@ export class StudioAudioEngine {
       this.playAt(this.currentT);
     } else {
       this.fallbackAudio.currentTime = this.currentT;
-      this.fallbackAudio.play().catch(() => {});
+      try {
+        await this.fallbackAudio.play();
+      } catch (err) {
+        if (!this.isPlaying || (err instanceof Error && err.name === 'AbortError')) return;
+        this.isPlaying = false;
+        if (this.nativeMedia) throw err;
+      }
     }
   }
 

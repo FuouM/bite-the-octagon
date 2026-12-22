@@ -141,7 +141,11 @@ async function main() {
     return fail('This browser cannot start WebGL2. Try a recent Chrome, Edge, Firefox or Safari.');
   }
   let ended: () => void = () => {};
-  const audio = new StudioAudioEngine(inputs.mix, undefined, () => ended(), (f) => loader?.audio(f));
+  // Touch devices use the media playback channel and its clock, including on iOS.
+  const mode = new URLSearchParams(location.search).get('audio');
+  const nativeMedia = mode === 'native' || (mode !== 'web' &&
+    (matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/.test(navigator.userAgent)));
+  const audio = new StudioAudioEngine(inputs.mix, undefined, () => ended(), (f) => loader?.audio(f), nativeMedia);
   void audio.ready.then(() => loader?.audio(1, true));
 
   // the options of the project (a remembered choice takes effect before the first scene loads) and the look of its subtitles
@@ -194,7 +198,20 @@ async function main() {
     if (audio.playing) return;
     applyLoop();
     if (t >= duration - 0.05) seekTo(0);
-    await audio.play();
+    splash.hidden = true;
+    try {
+      await audio.play();
+    } catch (error) {
+      console.error(error);
+      splashStatus.textContent = 'Audio could not start. Tap Play again or try Web Audio.';
+      const link = document.createElement('a');
+      const url = new URL(location.href);
+      url.searchParams.set('audio', 'web');
+      link.href = url.href;
+      link.textContent = ' Switch to Web Audio';
+      splashStatus.append(link);
+      splash.hidden = false;
+    }
   };
   const toggle = () => (audio.playing ? audio.pause() : void play());
   ended = () => {
