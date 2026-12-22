@@ -53,6 +53,10 @@ export interface EngineProject {
   overlay?: () => Promise<{ default: OverlayClass }>;
   /** The project's video/assets/ folder and library (SceneCtx.asset). */
   assets: Assets;
+  /** Frames per second of the video (SceneCtx.fps). */
+  fps: number;
+  /** URL of the project folder (SceneCtx.projectUrl). */
+  url?: string;
   /** Font files the project replaces: path under fonts/ (e.g. `stroke/EMSAllure.svg`) -> URL. */
   fonts?: Record<string, string>;
 }
@@ -184,6 +188,8 @@ export class Engine {
       renderer: this.renderer, audio: this.audio, lyrics: this.lyrics, comp: this.comp, W, H, id: '', params: {}, start: 0, end: 0,
       asset: (id, file) => this.assets.url(id, file),
       assetInfo: (id) => this.assets.info(id),
+      fps: project.fps,
+      projectUrl: project.url,
       beforeFrame: () => { throw new Error('beforeFrame: only a clip or the overlay registers frame steps'); },
       mapTileMask: (rt, map) => this.tiles.mapTileMask(rt, map),
       ensureClip: (id) => this.ensureClip(id),

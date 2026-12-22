@@ -23,6 +23,8 @@ projects/*/user_input/**/*.opus
 # Probable Audio Editor sessions: audio.json and renders.json stay in git, audio and editing state are local
 projects/*/pae/**/*.wav
 projects/*/pae/cache/
+projects/*/pae/user_input/
+projects/*/pae/media/
 projects/*/pae/*.pae-*
 # the static site's audio is a release asset (app/scripts/site-data.ts), not in git
 projects/*/site/*.mp3

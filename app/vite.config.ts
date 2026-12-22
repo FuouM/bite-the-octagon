@@ -1,6 +1,7 @@
 import { defineConfig, normalizePath, type ModuleNode, type Plugin } from 'vite';
 import { soulwindow } from 'soulwindow/vite';
 import { $ } from 'bun';
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { PROJECTS, REPO, projectDir } from '@pve/core/projects';
 import { json, routeProject } from './scripts/api';
@@ -14,7 +15,7 @@ import { assetsApi, libraryChange, pageUrls, rememberLibrary } from './scripts/a
 import { swfApi } from './scripts/api-swf';
 import { paeApi } from './scripts/api-pae';
 import { projectInputs } from './scripts/inputs';
-import { clipParamAssets, inputsHash, sceneVersions } from './scripts/versions';
+import { clipParamAssets, closure, inputsHash, sceneVersions, showsPaeCuts } from './scripts/versions';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
 
 /** Query git status for modified/untracked scene files in a project (async: a sync spawn stalls the dev server for every file write). */
@@ -88,6 +89,24 @@ function projects(): Plugin {
           server.ws.send({ type: 'custom', event: 'pve:scene-status', data: await getProjectStatus(projectId) });
         }, 300));
       };
+      // new picture cuts from the audio editor: only the scenes that show them load again
+      const cutsChanged = (f: string) => {
+        const m = /^([^/]+)\/pae\/cuts\.json$/.exec(normalizePath(path.relative(PROJECTS, f)));
+        const projectId = m?.[1], ih = projectId === undefined ? undefined : inputHashes.get(projectId);
+        if (projectId === undefined || ih === undefined) return;
+        const dir = path.join(PROJECTS, projectId), sceneDir = path.join(dir, 'video/scenes');
+        const shows = (file: string) => {
+          try {
+            return showsPaeCuts(closure(path.join(sceneDir, file)));
+          } catch {
+            return false; // a scene that is being written: its save reloads it
+          }
+        };
+        const scenes = existsSync(sceneDir) ? readdirSync(sceneDir).filter((n) => n.endsWith('.ts') && shows(n)).map((n) => n.slice(0, -3)) : [];
+        if (scenes.length) server.ws.send({ type: 'custom', event: 'pve:scene-reload', data: { projectId, scenes, versions: sceneVersions(dir, ih, scenes), timestamp: Date.now() } });
+      };
+      server.watcher.on('add', cutsChanged);
+      server.watcher.on('change', cutsChanged);
       server.watcher.on('change', (f) => {
         const rel = normalizePath(path.relative(PROJECTS, f));
         if (rel.startsWith('..') || rel.includes('/out/') || rel.includes('/bench/')) return;
@@ -98,7 +117,7 @@ function projects(): Plugin {
           sendStatus(lib[1]!);
           return;
         }
-        // pae/ is the session of the audio editor: the page reads nothing from it, so a save there must not reload it
+        // pae/ is the session of the audio editor (its cuts: see cutsChanged), a save there must not reload the page
         if (/^[^/]+\/pae\//.test(rel)) return;
         if (/\.(json|ya?ml)$/.test(rel) && !rel.includes('/lyricsync/')) server.ws.send({ type: 'full-reload' });
         sendStatus(rel.split('/')[0]!);
