@@ -20,6 +20,7 @@ import { PerfGraph } from './perf-graph';
 import { NleFullscreenControls } from './fs-controls';
 import { StudioLoop } from './loop';
 import { PaeFollow } from './pae';
+import { PICTURE } from './picture';
 import { barBeatAt, projectFps, stepFrames } from './timecode';
 export class NleStudio {
   private audio: StudioAudioEngine;
@@ -103,7 +104,7 @@ export class NleStudio {
       onToggleFullscreen: () => this.toggleFullscreen(),
     }, this.volume);
     this.transport.setFrameRate(this.videoFps);
-    this.pae = new PaeFollow(project.id, this.transport.paeButton);
+    this.pae = new PaeFollow(project.id, this.transport.paeButton, PICTURE);
 
     // Mount Fullscreen Bottom Hover Player Controls
     const canvasFrame = document.getElementById('canvas-frame')!;
