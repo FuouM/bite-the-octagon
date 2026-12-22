@@ -1,0 +1,160 @@
+{
+  "v": 2,
+  "title": "八角形を噛む",
+  "fps": 30,
+  "size": [
+    1920,
+    1080
+  ],
+  "markers": {
+    "gasp": {
+      "at": 3.5234
+    },
+    "gong": {
+      "at": 4.5
+    },
+    "circle": {
+      "at": 8.61
+    },
+    "stop": {
+      "at": 10.9237
+    },
+    "eight": {
+      "at": 16.2382
+    },
+    "word": {
+      "at": 27.9944
+    },
+    "found": {
+      "at": 33.2272
+    },
+    "endhit": {
+      "at": 37.03846
+    }
+  },
+  "post": {
+    "bloom": 0.18,
+    "halation": 0.09,
+    "grain": 0.048,
+    "ca": 0.9,
+    "hud": 0,
+    "frame": 0,
+    "vignette": 0.22
+  },
+  "clips": [
+    {
+      "id": "wire",
+      "at": 0,
+      "scene": "cabaret",
+      "brief": "Let the gold glint follow the wire all the way into the iris. Leave the opening free of titles."
+    },
+    {
+      "id": "breath",
+      "at": "@gasp",
+      "scene": "cabaret",
+      "brief": "Catch the gasp. Jack leans toward the chair and hands off to the next expression."
+    },
+    {
+      "id": "hide",
+      "at": "@gong",
+      "scene": "cabaret",
+      "brief": "Swing 隠 into place. Match the eyes across the nod and take Jack back to center."
+    },
+    {
+      "id": "tell",
+      "at": 5.54,
+      "scene": "cabaret",
+      "brief": "Rock 話 back on the later た. Let the remaining characters settle around him."
+    },
+    {
+      "id": "table",
+      "at": 7.47,
+      "scene": "cabaret",
+      "brief": "Round maru into an octagon around the lead."
+    },
+    {
+      "id": "one",
+      "at": 9.09,
+      "scene": "cabaret",
+      "brief": "Keep the STOP sign clear and advance the original take through the turn."
+    },
+    {
+      "id": "reply",
+      "at": 11.39,
+      "scene": "cabaret",
+      "brief": "A drops Jack on the last syllable of 会って. B closes the clock and follows a gold glint to 「. Bring ご up between the shaded guests in both cuts."
+    },
+    {
+      "id": "clocks",
+      "at": 13,
+      "scene": "cabaret",
+      "brief": "The second hand carries the words back across the clock wall."
+    },
+    {
+      "id": "doubt",
+      "at": "bar:9",
+      "scene": "cabaret",
+      "brief": "Slide the three strips apart. Swing EIGHT against the numeral and let the smaller type answer."
+    },
+    {
+      "id": "why",
+      "at": 17.17,
+      "scene": "cabaret",
+      "brief": "Set the three cut-paper portraits against the red question. Flicker the lettering, then snap left."
+    },
+    {
+      "id": "portrait",
+      "at": 18.95,
+      "scene": "cabaret",
+      "brief": "Frame the central sitter between the small octagons. Stagger two small peeks above their rims."
+    },
+    {
+      "id": "lies",
+      "at": 20.54,
+      "scene": "cabaret",
+      "brief": "Close the brass octagon over the singer at the gong and reopen it on the microphone take."
+    },
+    {
+      "id": "daylight",
+      "at": "bar:13",
+      "scene": "cabaret",
+      "brief": "Rock か and ら in opposite directions. Two rising stars follow the microphone pass."
+    },
+    {
+      "id": "sun",
+      "at": 25.64,
+      "scene": "cabaret",
+      "brief": "Bring on the red and pink dancers in turn. Hide two pairs of eyes just above the lower matte."
+    },
+    {
+      "id": "street",
+      "at": "@word",
+      "scene": "cabaret",
+      "brief": "Let Jack deliver the line. Give STREET? one small kick and close the green gate."
+    },
+    {
+      "id": "parade",
+      "at": 29.1,
+      "scene": "cabaret",
+      "brief": "Let レ, イ and ラ rebound on alternate beats. Close on eight faces. Lift one STOP sign toward the lens."
+    },
+    {
+      "id": "found",
+      "at": "@found",
+      "scene": "cabaret",
+      "brief": "Land the moving sign in Jack’s hand. Let WE FOUND AN and the three syllables swing on their samples. Let Elmo peek over WE as it settles."
+    },
+    {
+      "id": "octagon",
+      "at": 36.019,
+      "scene": "cabaret",
+      "brief": "Give each syllable a turn in the opposite direction. Land the last hit on the gong. Leave a small gap between GON and the S on the sign."
+    },
+    {
+      "id": "moon",
+      "at": "@endhit",
+      "scene": "cabaret",
+      "brief": "Resolve the sign into the crescent. Reveal 八角形を噛む, the audio credit 音源　mortdani, then アストラ 6.3 で制作."
+    }
+  ]
+}

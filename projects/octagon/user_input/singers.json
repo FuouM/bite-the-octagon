@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "singers": [
+    {
+      "id": "lead",
+      "voiceDir": "Sung lead",
+      "lead": true
+    },
+    {
+      "id": "spoken",
+      "voiceDir": "Jack Black samples"
+    }
+  ]
+}

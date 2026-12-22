@@ -1,0 +1,318 @@
+{
+  "language": "ja",
+  "lines": [
+    {
+      "section": "Pickup",
+      "text": "kono mama",
+      "words": [
+        {
+          "w": "kono",
+          "syllables": [
+            "ko",
+            "no"
+          ]
+        },
+        {
+          "w": "mama",
+          "syllables": [
+            "ma",
+            "ma"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Pickup",
+      "text": "ubatte",
+      "words": [
+        {
+          "w": "ubatte",
+          "syllables": [
+            "u",
+            "ba",
+            "t",
+            "te"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Chorus",
+      "text": "kakushite",
+      "words": [
+        {
+          "w": "kakushite",
+          "syllables": [
+            "ka",
+            "ku",
+            "shi",
+            "te"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Chorus",
+      "text": "hanashitai",
+      "words": [
+        {
+          "w": "hanashitai",
+          "syllables": [
+            "ha",
+            "na",
+            "shi",
+            "ta",
+            "i"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Chorus",
+      "text": "wakariau maru",
+      "words": [
+        {
+          "w": "wakariau",
+          "syllables": [
+            "wa",
+            "ka",
+            "ri",
+            "a",
+            "u"
+          ]
+        },
+        {
+          "w": "maru",
+          "syllables": [
+            "ma",
+            "ru"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Chorus",
+      "text": "hitotsu mo nakutemo",
+      "words": [
+        {
+          "w": "hitotsu",
+          "syllables": [
+            "hi",
+            "to",
+            "tsu"
+          ]
+        },
+        {
+          "w": "mo",
+          "syllables": [
+            "mo"
+          ]
+        },
+        {
+          "w": "nakutemo",
+          "syllables": [
+            "na",
+            "ku",
+            "te",
+            "mo"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Chorus",
+      "text": "atte",
+      "words": [
+        {
+          "w": "atte",
+          "syllables": [
+            "a",
+            "t",
+            "te"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Chorus",
+      "text": "gomen tte",
+      "words": [
+        {
+          "w": "gomen",
+          "syllables": [
+            "go",
+            "me",
+            "n"
+          ]
+        },
+        {
+          "w": "tte",
+          "syllables": [
+            "t",
+            "te"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Chorus",
+      "text": "kaesanaide ne",
+      "words": [
+        {
+          "w": "kaesanaide",
+          "syllables": [
+            "ka",
+            "e",
+            "sa",
+            "na",
+            "i",
+            "de"
+          ]
+        },
+        {
+          "w": "ne",
+          "syllables": [
+            "ne"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Reply",
+      "text": "utagau dake no",
+      "words": [
+        {
+          "w": "utagau",
+          "syllables": [
+            "u",
+            "ta",
+            "ga",
+            "u"
+          ]
+        },
+        {
+          "w": "dake",
+          "syllables": [
+            "da",
+            "ke"
+          ]
+        },
+        {
+          "w": "no",
+          "syllables": [
+            "no"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Reply",
+      "text": "boku o doushite",
+      "words": [
+        {
+          "w": "boku",
+          "syllables": [
+            "bo",
+            "ku"
+          ]
+        },
+        {
+          "w": "o",
+          "syllables": [
+            "o"
+          ]
+        },
+        {
+          "w": "doushite",
+          "syllables": [
+            "do",
+            "u",
+            "shi",
+            "te"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Reply",
+      "text": "sukuikirenai",
+      "words": [
+        {
+          "w": "sukuikirenai",
+          "syllables": [
+            "su",
+            "ku",
+            "i",
+            "ki",
+            "re",
+            "na",
+            "i"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Reply",
+      "text": "uso wa iranai kara",
+      "words": [
+        {
+          "w": "uso",
+          "syllables": [
+            "u",
+            "so"
+          ]
+        },
+        {
+          "w": "wa",
+          "syllables": [
+            "wa"
+          ]
+        },
+        {
+          "w": "iranai",
+          "syllables": [
+            "i",
+            "ra",
+            "na",
+            "i"
+          ]
+        },
+        {
+          "w": "kara",
+          "syllables": [
+            "ka",
+            "ra"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Refrain",
+      "text": "hareta",
+      "words": [
+        {
+          "w": "hareta",
+          "syllables": [
+            "ha",
+            "re",
+            "ta"
+          ]
+        }
+      ]
+    },
+    {
+      "section": "Refrain",
+      "text": "reira",
+      "words": [
+        {
+          "w": "reira",
+          "syllables": [
+            "re",
+            "i",
+            "ra"
+          ]
+        }
+      ]
+    }
+  ]
+}

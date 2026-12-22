@@ -1,0 +1,9 @@
+node_modules/
+dist/
+out/
+.cache/
+.env*
+*.mp4
+*.zip
+*.aep
+.DS_Store

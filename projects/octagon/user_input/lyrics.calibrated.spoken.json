@@ -1,0 +1,365 @@
+{
+  "format": "words",
+  "fps": 60,
+  "method": "reaper",
+  "sections": [
+    {
+      "id": "intro_0",
+      "name": "Intro",
+      "start": 0,
+      "end": 2.82
+    },
+    {
+      "id": "pickup_1",
+      "name": "Pickup",
+      "start": 2.82,
+      "end": 4.5
+    },
+    {
+      "id": "chorus_2",
+      "name": "Chorus",
+      "start": 4.5,
+      "end": 15.115385
+    },
+    {
+      "id": "reply_3",
+      "name": "Reply",
+      "start": 15.115385,
+      "end": 22.5
+    },
+    {
+      "id": "break_4",
+      "name": "Break",
+      "start": 22.5,
+      "end": 25.64
+    },
+    {
+      "id": "refrain_5",
+      "name": "Refrain",
+      "start": 25.64,
+      "end": 33.2272
+    },
+    {
+      "id": "octagon_6",
+      "name": "Octagon",
+      "start": 33.2272,
+      "end": 37.0385
+    },
+    {
+      "id": "ring_7",
+      "name": "Ring",
+      "start": 37.0385,
+      "end": 41.581496598639454
+    }
+  ],
+  "lines": [
+    {
+      "i": 0,
+      "start": 3.5234,
+      "end": 3.7569,
+      "text": "(gasp)",
+      "words": [
+        {
+          "w": "(gasp)",
+          "start": 3.5234,
+          "end": 3.7569,
+          "syl": [
+            [
+              3.5234,
+              3.7569
+            ]
+          ],
+          "sylText": [
+            "(gasp)"
+          ],
+          "calibrated": true
+        }
+      ],
+      "calibrated": true
+    },
+    {
+      "i": 1,
+      "start": 3.7569,
+      "end": 4.1385,
+      "text": "OH!",
+      "words": [
+        {
+          "w": "OH!",
+          "start": 3.7569,
+          "end": 4.1385,
+          "syl": [
+            [
+              3.7569,
+              4.1385
+            ]
+          ],
+          "sylText": [
+            "OH!"
+          ],
+          "calibrated": true
+        }
+      ],
+      "calibrated": true
+    },
+    {
+      "i": 2,
+      "start": 10.9237,
+      "end": 11.4213,
+      "text": "STOP",
+      "words": [
+        {
+          "w": "STOP",
+          "start": 10.9237,
+          "end": 11.4213,
+          "syl": [
+            [
+              10.9237,
+              11.4213
+            ]
+          ],
+          "sylText": [
+            "STOP"
+          ],
+          "calibrated": true
+        }
+      ],
+      "calibrated": true
+    },
+    {
+      "i": 3,
+      "start": 16.2382,
+      "end": 16.451,
+      "text": "EIGHT",
+      "words": [
+        {
+          "w": "EIGHT",
+          "start": 16.2382,
+          "end": 16.451,
+          "syl": [
+            [
+              16.2382,
+              16.451
+            ]
+          ],
+          "sylText": [
+            "EIGHT"
+          ],
+          "calibrated": true
+        }
+      ],
+      "calibrated": true
+    },
+    {
+      "i": 4,
+      "start": 27.9944,
+      "end": 29.2143,
+      "text": "WHAT’S THE WORD ON THE STREET?",
+      "words": [
+        {
+          "w": "WHAT’S",
+          "start": 27.9944,
+          "end": 28.17,
+          "syl": [
+            [
+              27.9944,
+              28.17
+            ]
+          ],
+          "sylText": [
+            "WHAT’S"
+          ],
+          "calibrated": true
+        },
+        {
+          "w": "THE",
+          "start": 28.17,
+          "end": 28.31,
+          "syl": [
+            [
+              28.17,
+              28.31
+            ]
+          ],
+          "sylText": [
+            "THE"
+          ],
+          "calibrated": true
+        },
+        {
+          "w": "WORD",
+          "start": 28.31,
+          "end": 28.66,
+          "syl": [
+            [
+              28.31,
+              28.66
+            ]
+          ],
+          "sylText": [
+            "WORD"
+          ],
+          "calibrated": true
+        },
+        {
+          "w": "ON",
+          "start": 28.66,
+          "end": 28.75,
+          "syl": [
+            [
+              28.66,
+              28.75
+            ]
+          ],
+          "sylText": [
+            "ON"
+          ],
+          "calibrated": true
+        },
+        {
+          "w": "THE",
+          "start": 28.75,
+          "end": 28.84,
+          "syl": [
+            [
+              28.75,
+              28.84
+            ]
+          ],
+          "sylText": [
+            "THE"
+          ],
+          "calibrated": true
+        },
+        {
+          "w": "STREET?",
+          "start": 28.84,
+          "end": 29.2143,
+          "syl": [
+            [
+              28.84,
+              29.2143
+            ]
+          ],
+          "sylText": [
+            "STREET?"
+          ],
+          "calibrated": true
+        }
+      ],
+      "calibrated": true
+    },
+    {
+      "i": 5,
+      "start": 33.37,
+      "end": 35.21,
+      "text": "WE FOUND AN OCTAGON!",
+      "words": [
+        {
+          "w": "WE",
+          "start": 33.37,
+          "end": 33.53,
+          "syl": [
+            [
+              33.37,
+              33.53
+            ]
+          ],
+          "sylText": [
+            "WE"
+          ],
+          "calibrated": true
+        },
+        {
+          "w": "FOUND",
+          "start": 33.53,
+          "end": 33.79,
+          "syl": [
+            [
+              33.53,
+              33.79
+            ]
+          ],
+          "sylText": [
+            "FOUND"
+          ],
+          "calibrated": true
+        },
+        {
+          "w": "AN",
+          "start": 33.79,
+          "end": 33.95,
+          "syl": [
+            [
+              33.79,
+              33.95
+            ]
+          ],
+          "sylText": [
+            "AN"
+          ],
+          "calibrated": true
+        },
+        {
+          "w": "OCTAGON!",
+          "start": 33.95,
+          "end": 35.21,
+          "syl": [
+            [
+              33.95,
+              34.25
+            ],
+            [
+              34.25,
+              34.59
+            ],
+            [
+              34.59,
+              35.21
+            ]
+          ],
+          "sylText": [
+            "OC",
+            "TA",
+            "GON!"
+          ],
+          "calibrated": true
+        }
+      ],
+      "calibrated": true
+    },
+    {
+      "i": 6,
+      "start": 36.12,
+      "end": 37.3744,
+      "text": "OCTAGON",
+      "words": [
+        {
+          "w": "OCTAGON",
+          "start": 36.12,
+          "end": 37.3744,
+          "syl": [
+            [
+              36.12,
+              36.66
+            ],
+            [
+              36.66,
+              36.88
+            ],
+            [
+              36.88,
+              37.3744
+            ]
+          ],
+          "sylText": [
+            "OC",
+            "TA",
+            "GON"
+          ],
+          "calibrated": true
+        }
+      ],
+      "calibrated": true
+    }
+  ]
+}

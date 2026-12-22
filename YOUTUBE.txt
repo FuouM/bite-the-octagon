@@ -1,0 +1,7 @@
+[VVMV] Bite the Octagon (GPT-6.3 Astra)
+
+Song: ZUTOMAYO - Bite the Second Hand - 秒針を噛む
+Audio: mortdani
+Source code: https://github.com/MisterMeanGreen/bite-the-octagon
+
+Visuals made with GPT-6.3 Astra

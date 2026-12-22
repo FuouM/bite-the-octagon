@@ -1,0 +1,191 @@
+﻿Mix seconds,REAPER time in seconds,Nearest frame at 30 fps (zero-based),Shot,Cue,Text or sound,Phrase,Timing reference,Vowel start on mix (s),Vowel or sample end on mix (s),Guide shape
+2.8200,3.3969,85,wire,Type,こ,このまま,Lyrics,,,
+2.8358,3.4127,85,wire,Syllable,ko,このまま,42 · muted guide,2.8658,3.0254,o
+3.0000,3.5769,90,wire,Sample,Octagon,,37 · source 33.0435 s at 1.0000x,,3.1154,
+3.0300,3.6069,91,wire,Type,の,このまま,Lyrics,,,
+3.0337,3.6106,91,wire,Syllable,no,このまま,42 · muted guide,3.1154,3.2928,o
+3.1154,3.6923,93,wire,Sample,Octagon,,37 · source 33.2070 s at 1.0000x,,3.4146,
+3.2800,3.8569,98,wire,Type,ま,このまま,Lyrics,,,
+3.2943,3.8712,99,wire,Syllable,ma,このまま,42 · muted guide,3.3401,3.4855,a
+3.5000,4.0769,105,wire,Type,ま,このまま,Lyrics,,,
+3.5021,4.0790,105,wire,Syllable,ma,このまま,42 · muted guide,3.5685,3.7344,a
+3.5234,4.1003,106,breath,English / accent,!,,Spoken cue,,,
+3.5234,4.1003,106,breath,Sample,Octagon,,37 · source 42.1659 s at 1.0000x,,3.8601,
+3.7569,4.3338,113,breath,English / accent,OH!,,Spoken cue,,,
+3.7569,4.3338,113,breath,Sample,Octagon,,37 · source 14.9271 s at 1.0000x,,4.1385,
+3.7600,4.3369,113,breath,Type,奪,奪って,Lyrics,,,
+3.7664,4.3433,113,breath,Syllable,u,奪って,42 · muted guide,3.8077,3.9422,u
+4.0204,4.5973,121,breath,Syllable,ba,奪って,42 · muted guide,4.0493,4.2693,a
+4.2800,4.8569,128,breath,Syllable,Q,奪って,42 · muted guide,,4.28,m
+4.2800,4.8569,128,breath,Type,っ,奪って,Lyrics,,,
+4.4600,5.0369,134,breath,Type,て,奪って,Lyrics,,,
+4.4618,5.0387,134,breath,Syllable,te,奪って,42 · muted guide,4.5019,4.6141,e
+4.6700,5.2469,140,hide,Type,隠,隠して,Lyrics,,,
+4.6720,5.2489,140,hide,Syllable,ka,隠して,42 · muted guide,4.7197,4.8497,a
+4.9039,5.4808,147,hide,Syllable,ku,隠して,42 · muted guide,4.9551,5.2432,u
+5.1700,5.7469,155,hide,Type,し,隠して,Lyrics,,,
+5.1704,5.7473,155,hide,Syllable,shi,隠して,42 · muted guide,,5.3382,i
+5.3863,5.9632,162,hide,Syllable,te,隠して,42 · muted guide,5.4141,5.5614,e
+5.3900,5.9669,162,hide,Type,て,隠して,Lyrics,,,
+5.5378,6.1147,166,tell,Syllable,ha,話したい,42 · muted guide,5.6445,5.7632,a
+5.5400,6.1169,166,tell,Type,話,話したい,Lyrics,,,
+5.8287,6.4056,175,tell,Syllable,na,話したい,42 · muted guide,5.8812,6.2076,a
+6.2091,6.7860,186,tell,Syllable,shi,話したい,42 · muted guide,6.34,6.6776,i
+6.2100,6.7869,186,tell,Type,し,話したい,Lyrics,,,
+6.7800,7.3569,203,tell,Type,た,話したい,Lyrics,,,
+6.7847,7.3616,204,tell,Syllable,ta,話したい,42 · muted guide,6.8062,7.0936,a
+7.0183,7.5952,211,tell,Syllable,i,話したい,42 · muted guide,7.0183,7.2694,i
+7.0200,7.5969,211,tell,Type,い,話したい,Lyrics,,,
+7.4684,8.0453,224,table,Syllable,wa,分かり合う○,42 · muted guide,7.4999,7.6186,a
+7.4700,8.0469,224,table,Type,分,分かり合う○,Lyrics,,,
+7.7071,8.2840,231,table,Syllable,ka,分かり合う○,42 · muted guide,7.7418,7.9423,a
+7.7100,8.2869,231,table,Type,か,分かり合う○,Lyrics,,,
+7.9153,8.4922,237,table,Syllable,ri,分かり合う○,42 · muted guide,7.968,8.0838,i
+7.9200,8.4969,238,table,Type,り,分かり合う○,Lyrics,,,
+8.1771,8.7540,245,table,Syllable,a,分かり合う○,42 · muted guide,8.1771,8.4913,a
+8.1800,8.7569,245,table,Type,合,分かり合う○,Lyrics,,,
+8.3190,8.8959,250,table,Syllable,u,分かり合う○,42 · muted guide,8.319,8.5765,u
+8.3200,8.8969,250,table,Type,う,分かり合う○,Lyrics,,,
+8.6100,9.1869,258,table,Type,○,分かり合う○,Lyrics,,,
+8.6147,9.1916,258,table,Syllable,ma,分かり合う○,42 · muted guide,8.6558,8.8706,a
+8.8446,9.4215,265,table,Syllable,ru,分かり合う○,42 · muted guide,8.9005,9.0162,u
+9.0900,9.6669,273,one,Type,１,１つもなくても,Lyrics,,,
+9.0918,9.6687,273,one,Syllable,hi,１つもなくても,42 · muted guide,9.1258,9.2416,i
+9.3348,9.9117,280,one,Syllable,to,１つもなくても,42 · muted guide,9.3632,9.7107,o
+9.7560,10.3329,293,one,Syllable,tsu,１つもなくても,42 · muted guide,9.8244,9.9879,u
+9.7600,10.3369,293,one,Type,つ,１つもなくても,Lyrics,,,
+9.9900,10.5669,300,one,Type,も,１つもなくても,Lyrics,,,
+9.9905,10.5674,300,one,Syllable,mo,１つもなくても,42 · muted guide,10.0383,10.1939,o
+10.2074,10.7843,306,one,Syllable,na,１つもなくても,42 · muted guide,10.2714,10.6156,a
+10.2100,10.7869,306,one,Type,な,１つもなくても,Lyrics,,,
+10.7169,11.2938,322,one,Syllable,ku,１つもなくても,42 · muted guide,10.7347,10.8427,u
+10.7200,11.2969,322,one,Type,く,１つもなくても,Lyrics,,,
+10.9237,11.5006,328,one,English / accent,STOP,,Spoken cue,,,
+10.9237,11.5006,328,one,Sample,Octagon,,39 · source 24.1162 s at 1.0000x,,11.1132,
+10.9400,11.5169,328,one,Type,て,１つもなくても,Lyrics,,,
+10.9436,11.5205,328,one,Syllable,te,１つもなくても,42 · muted guide,10.9616,11.1513,e
+11.1132,11.6901,333,one,Sample,Octagon,,39 · source 24.3058 s at 1.0000x,,11.4213,
+11.1167,11.6936,334,one,Syllable,mo,１つもなくても,42 · muted guide,11.1918,11.3104,o
+11.1200,11.6969,334,one,Type,も,１つもなくても,Lyrics,,,
+11.3900,11.9669,342,reply,Type,会,会って,Lyrics,,,
+11.3918,11.9687,342,reply,Syllable,a,会って,42 · muted guide,11.3918,11.7083,a
+11.6800,12.2569,350,reply,Syllable,Q,会って,42 · muted guide,,11.68,m
+11.6800,12.2569,350,reply,Type,っ,会って,Lyrics,,,
+11.8600,12.4369,356,reply,Type,て,会って,Lyrics,,,
+11.8610,12.4379,356,reply,Syllable,te,会って,42 · muted guide,11.8888,12.001,e
+12.0862,12.6631,363,reply,Syllable,go,「ごめん。」って,42 · muted guide,12.1308,12.2807,o
+12.0900,12.6669,363,reply,Type,「,「ごめん。」って,Lyrics,,,
+12.0900,12.6669,363,reply,Type,ご,「ごめん。」って,Lyrics,,,
+12.3100,12.8869,369,reply,Type,め,「ごめん。」って,Lyrics,,,
+12.3116,12.8885,369,reply,Syllable,me,「ごめん。」って,42 · muted guide,12.3564,12.6825,e
+12.5500,13.1269,377,reply,Syllable,n,「ごめん。」って,42 · muted guide,,12.55,m
+12.5500,13.1269,377,reply,Type,。,「ごめん。」って,Lyrics,,,
+12.5500,13.1269,377,reply,Type,」,「ごめん。」って,Lyrics,,,
+12.5500,13.1269,377,reply,Type,ん,「ごめん。」って,Lyrics,,,
+12.6800,13.2569,380,reply,Syllable,Q,「ごめん。」って,42 · muted guide,,12.68,m
+12.6800,13.2569,380,reply,Type,っ,「ごめん。」って,Lyrics,,,
+12.7700,13.3469,383,reply,Type,て,「ごめん。」って,Lyrics,,,
+12.7725,13.3494,383,reply,Syllable,te,「ごめん。」って,42 · muted guide,12.8017,12.9213,e
+13.0000,13.5769,390,clocks,Type,返,返さないでね,Lyrics,,,
+13.0015,13.5784,390,clocks,Syllable,ka,返さないでね,42 · muted guide,13.0312,13.3153,a
+13.2030,13.7799,396,clocks,Syllable,e,返さないでね,42 · muted guide,13.203,13.6384,i
+13.5900,14.1669,408,clocks,Type,さ,返さないでね,Lyrics,,,
+13.5934,14.1703,408,clocks,Syllable,sa,返さないでね,42 · muted guide,13.7333,14.1258,a
+14.1288,14.7057,424,clocks,Syllable,na,返さないでね,42 · muted guide,14.1993,14.4551,a
+14.1300,14.7069,424,clocks,Type,な,返さないでね,Lyrics,,,
+14.3676,14.9445,431,clocks,Syllable,i,返さないでね,42 · muted guide,14.3676,14.5981,i
+14.3700,14.9469,431,clocks,Type,い,返さないでね,Lyrics,,,
+14.6164,15.1933,438,clocks,Syllable,de,返さないでね,42 · muted guide,14.6541,14.8584,e
+14.6200,15.1969,439,clocks,Type,で,返さないでね,Lyrics,,,
+14.8098,15.3867,444,clocks,Syllable,ne,返さないでね,42 · muted guide,14.8754,15.1382,e
+14.8100,15.3869,444,clocks,Type,ね,返さないでね,Lyrics,,,
+15.3400,15.9169,460,doubt,Type,疑,疑うだけの,Lyrics,,,
+15.3449,15.9218,460,doubt,Syllable,u,疑うだけの,42 · muted guide,15.3449,15.4631,u
+15.5556,16.1325,467,doubt,Syllable,ta,疑うだけの,42 · muted guide,15.5806,15.7642,a
+15.7777,16.3546,473,doubt,Syllable,ga,疑うだけの,42 · muted guide,15.8118,16.0616,a
+15.9891,16.5660,480,doubt,Syllable,u,疑うだけの,42 · muted guide,15.9891,16.2359,u
+15.9900,16.5669,480,doubt,Type,う,疑うだけの,Lyrics,,,
+16.2382,16.8151,487,doubt,English / accent,EIGHT,,Spoken cue,,,
+16.2382,16.8151,487,doubt,Sample,Octagon,,39 · source 51.3059 s at 1.5894x,,16.451,
+16.2400,16.8169,487,doubt,Type,だ,疑うだけの,Lyrics,,,
+16.2450,16.8219,487,doubt,Syllable,da,疑うだけの,42 · muted guide,16.2685,16.4148,a
+16.4700,17.0469,494,doubt,Type,け,疑うだけの,Lyrics,,,
+16.4737,17.0506,494,doubt,Syllable,ke,疑うだけの,42 · muted guide,16.5,16.6994,e
+16.6600,17.2369,500,doubt,Syllable,no,疑うだけの,42 · muted guide,16.7327,16.9141,o
+16.6600,17.2369,500,doubt,Type,の,疑うだけの,Lyrics,,,
+17.1699,17.7468,515,why,Syllable,bo,僕をどうして？,42 · muted guide,17.1892,17.3074,u
+17.1700,17.7469,515,why,Type,僕,僕をどうして？,Lyrics,,,
+17.3910,17.9679,522,why,Syllable,ku,僕をどうして？,42 · muted guide,17.4142,17.6727,u
+17.6188,18.1957,529,why,Syllable,o,僕をどうして？,42 · muted guide,17.6188,17.8262,o
+17.6200,18.1969,529,why,Type,を,僕をどうして？,Lyrics,,,
+17.8766,18.4535,536,why,Syllable,do,僕をどうして？,42 · muted guide,17.8875,18.155,o
+17.8800,18.4569,536,why,Type,ど,僕をどうして？,Lyrics,,,
+18.0868,18.6637,543,why,Syllable,u,僕をどうして？,42 · muted guide,18.0868,18.2617,o
+18.0900,18.6669,543,why,Type,う,僕をどうして？,Lyrics,,,
+18.2200,18.7969,547,why,Type,し,僕をどうして？,Lyrics,,,
+18.2238,18.8007,547,why,Syllable,shi,僕をどうして？,42 · muted guide,18.3443,18.503,i
+18.5500,19.1269,557,why,Type,て,僕をどうして？,Lyrics,,,
+18.5500,19.1269,557,why,Type,？,僕をどうして？,Lyrics,,,
+18.5509,19.1278,557,why,Syllable,te,僕をどうして？,42 · muted guide,18.5731,18.7997,e
+18.9500,19.5269,569,portrait,Type,救,救いきれない,Lyrics,,,
+18.9520,19.5289,569,portrait,Syllable,su,救いきれない,42 · muted guide,19.0349,19.1531,u
+19.2257,19.8026,577,portrait,Syllable,ku,救いきれない,42 · muted guide,19.2698,19.5231,u
+19.4600,20.0369,584,portrait,Type,い,救いきれない,Lyrics,,,
+19.4601,20.0370,584,portrait,Syllable,i,救いきれない,42 · muted guide,19.4601,19.6311,i
+19.6900,20.2669,591,portrait,Type,き,救いきれない,Lyrics,,,
+19.6933,20.2702,591,portrait,Syllable,ki,救いきれない,42 · muted guide,19.731,19.9165,i
+19.9300,20.5069,598,portrait,Type,れ,救いきれない,Lyrics,,,
+19.9318,20.5087,598,portrait,Syllable,re,救いきれない,42 · muted guide,19.9605,20.1155,e
+20.0662,20.6431,602,portrait,Syllable,na,救いきれない,42 · muted guide,20.172,20.4215,a
+20.0700,20.6469,602,portrait,Type,な,救いきれない,Lyrics,,,
+20.3600,20.9369,611,portrait,Type,い,救いきれない,Lyrics,,,
+20.3604,20.9373,611,portrait,Syllable,i,救いきれない,42 · muted guide,20.3604,20.5741,i
+20.5400,21.1169,616,lies,Type,嘘,嘘はいらないから,Lyrics,,,
+20.5404,21.1173,616,lies,Syllable,u,嘘はいらないから,42 · muted guide,20.6547,20.8207,u
+20.7675,21.3444,623,lies,Syllable,so,嘘はいらないから,42 · muted guide,20.8805,21.0794,o
+21.0469,21.6238,631,lies,Syllable,wa,嘘はいらないから,42 · muted guide,21.1057,21.301,a
+21.0500,21.6269,632,lies,Type,は,嘘はいらないから,Lyrics,,,
+21.3000,21.8769,639,lies,Type,い,嘘はいらないから,Lyrics,,,
+21.3047,21.8816,639,lies,Syllable,i,嘘はいらないから,42 · muted guide,21.3047,21.5576,i
+21.5153,22.0922,645,lies,Syllable,ra,嘘はいらないから,42 · muted guide,21.58,21.9392,a
+21.5200,22.0969,646,lies,Type,ら,嘘はいらないから,Lyrics,,,
+21.9456,22.5225,658,lies,Syllable,na,嘘はいらないから,42 · muted guide,22.0018,22.2938,a
+21.9500,22.5269,659,lies,Type,な,嘘はいらないから,Lyrics,,,
+21.9948,22.5717,660,lies,Sample,Octagon,,39 · source 65.7127 s at 1.0000x,,22.3728,
+22.2200,22.7969,667,lies,Type,い,嘘はいらないから,Lyrics,,,
+22.2231,22.8000,667,lies,Syllable,i,嘘はいらないから,42 · muted guide,22.2231,22.6458,i
+22.6962,23.2731,681,daylight,Syllable,ka,嘘はいらないから,42 · muted guide,22.7392,22.9863,a
+22.7000,23.2769,681,daylight,Type,か,嘘はいらないから,Lyrics,,,
+22.8990,23.4759,687,daylight,Syllable,ra,嘘はいらないから,42 · muted guide,22.9918,25.2159,a
+22.9000,23.4769,687,daylight,Type,ら,嘘はいらないから,Lyrics,,,
+25.6400,26.2169,769,sun,Type,ハ,ハレタ,Lyrics,,,
+25.6429,26.2198,769,sun,Syllable,ha,ハレタ,42 · muted guide,25.6897,26.1826,a
+26.1600,26.7369,785,sun,Type,レ,ハレタ,Lyrics,,,
+26.1638,26.7407,785,sun,Syllable,re,ハレタ,42 · muted guide,26.186,26.7847,e
+26.8674,27.4443,806,sun,Syllable,ta,ハレタ,42 · muted guide,26.9033,28.7853,a
+26.8700,27.4469,806,sun,Type,タ,ハレタ,Lyrics,,,
+27.9944,28.5713,840,street,English / accent,WHAT’S,,Spoken cue,,,
+27.9944,28.5713,840,street,Sample,Street,,37 · source 147.0214 s at 0.9720x,,28.7786,
+28.1700,28.7469,845,street,English / accent,THE,,Spoken cue,,,
+28.3100,28.8869,849,street,English / accent,WORD,,Spoken cue,,,
+28.6600,29.2369,860,street,English / accent,ON,,Spoken cue,,,
+28.7173,29.2942,862,street,Sample,Street,,37 · source 147.7911 s at 1.2089x,,29.2143,
+28.7500,29.3269,863,street,English / accent,THE,,Spoken cue,,,
+28.8400,29.4169,865,street,English / accent,STREET?,,Spoken cue,,,
+29.1000,29.6769,873,parade,Type,レ,レイラ,Lyrics,,,
+29.1039,29.6808,873,parade,Syllable,re,レイラ,42 · muted guide,29.1698,29.6625,e
+29.5400,30.1169,886,parade,Type,イ,レイラ,Lyrics,,,
+29.5401,30.1170,886,parade,Syllable,i,レイラ,42 · muted guide,29.5401,29.7849,i
+29.7470,30.3239,892,parade,Syllable,ra,レイラ,42 · muted guide,29.8237,33.7176,a
+29.7500,30.3269,893,parade,Type,ラ,レイラ,Lyrics,,,
+33.2272,33.8041,997,found,Sample,Octagon,,37 · source 62.2474 s at 1.0000x,,35.9448,
+33.3700,33.9469,1001,found,English / accent,WE,,Spoken cue,,,
+33.5300,34.1069,1006,found,English / accent,FOUND,,Spoken cue,,,
+33.7900,34.3669,1014,found,English / accent,AN,,Spoken cue,,,
+33.9500,34.5269,1019,found,English / accent,OC,,Spoken cue,,,
+34.2500,34.8269,1028,found,English / accent,TA,,Spoken cue,,,
+34.5900,35.1669,1038,found,English / accent,GON!,,Spoken cue,,,
+36.0190,36.5959,1081,octagon,Sample,Octagon,,37 · source 65.5467 s at 1.0000x,,37.3744,
+36.1200,36.6969,1084,octagon,English / accent,OC,,Spoken cue,,,
+36.6600,37.2369,1100,octagon,English / accent,TA,,Spoken cue,,,
+36.8800,37.4569,1106,octagon,English / accent,GON,,Spoken cue,,,

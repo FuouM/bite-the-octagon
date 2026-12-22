@@ -1,0 +1,238 @@
+{
+  "v": 1,
+  "song": "octagon",
+  "calibrated": "lyrics.calibrated.json",
+  "raw": {
+    "jp": "lyrics.raw.jp.txt",
+    "en": "lyrics.raw.en.txt"
+  },
+  "note": "Each Japanese slot belongs to a sung mora. A tilde extends the preceding glyph. The English lines are loose glosses.",
+  "skip": [],
+  "lines": [
+    {
+      "i": 0,
+      "r": 1,
+      "t": "kono mama",
+      "n": 4,
+      "jp": "こ の ま ま",
+      "en": [
+        [
+          0,
+          4,
+          "Just like this,",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 1,
+      "r": 2,
+      "t": "ubatte",
+      "n": 4,
+      "jp": "奪 ~ っ て",
+      "en": [
+        [
+          0,
+          4,
+          "I want to take it away,",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 2,
+      "r": 3,
+      "t": "kakushite",
+      "n": 4,
+      "jp": "隠 ~ し て",
+      "en": [
+        [
+          0,
+          4,
+          "hide it,",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 3,
+      "r": 4,
+      "t": "hanashitai",
+      "n": 5,
+      "jp": "話 ~ し た い",
+      "en": [
+        [
+          0,
+          5,
+          "and talk.",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 4,
+      "r": 5,
+      "t": "wakariau maru",
+      "n": 7,
+      "jp": "分 か り 合 う ○ ~",
+      "en": [
+        [
+          0,
+          7,
+          "Even if we can’t agree",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 5,
+      "r": 6,
+      "t": "hitotsu mo nakutemo",
+      "n": 8,
+      "jp": "１ ~ つ も な く て も",
+      "en": [
+        [
+          0,
+          8,
+          "on a single thing,",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 6,
+      "r": 7,
+      "t": "atte",
+      "n": 3,
+      "jp": "会 っ て",
+      "en": [
+        [
+          0,
+          3,
+          "when we meet,",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 7,
+      "r": 8,
+      "t": "gomen tte",
+      "n": 5,
+      "jp": "「ご め ん。」 っ て",
+      "en": [
+        [
+          0,
+          5,
+          "please don’t say “I’m sorry”",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 8,
+      "r": 9,
+      "t": "kaesanaide ne",
+      "n": 7,
+      "jp": "返 ~ さ な い で ね",
+      "en": [
+        [
+          0,
+          7,
+          "in reply.",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 9,
+      "r": 10,
+      "t": "utagau dake no",
+      "n": 7,
+      "jp": "疑 ~ ~ う だ け の",
+      "en": [
+        [
+          0,
+          7,
+          "All I ever do is doubt.",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 10,
+      "r": 11,
+      "t": "boku o doushite",
+      "n": 7,
+      "jp": "僕 ~ を ど う し て？",
+      "en": [
+        [
+          0,
+          7,
+          "Why choose me?",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 11,
+      "r": 12,
+      "t": "sukuikirenai",
+      "n": 7,
+      "jp": "救 ~ い き れ な い",
+      "en": [
+        [
+          0,
+          7,
+          "I don’t need lies",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 12,
+      "r": 13,
+      "t": "uso wa iranai kara",
+      "n": 9,
+      "jp": "嘘 ~ は い ら な い か ら",
+      "en": [
+        [
+          0,
+          9,
+          "that can’t save me.",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 13,
+      "r": 14,
+      "t": "hareta",
+      "n": 3,
+      "jp": "ハ レ タ",
+      "en": [
+        [
+          0,
+          3,
+          "Hareta",
+          "~"
+        ]
+      ]
+    },
+    {
+      "i": 14,
+      "r": 15,
+      "t": "reira",
+      "n": 3,
+      "jp": "レ イ ラ",
+      "en": [
+        [
+          0,
+          3,
+          "Reira",
+          "~"
+        ]
+      ]
+    }
+  ]
+}

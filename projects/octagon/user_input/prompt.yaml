@@ -1,0 +1,11 @@
+project_code: octagon
+song_name: "八角形を噛む"
+grid: fixed
+nearest_bpm: 130
+first_downbeat_s: 0.34615384615384615
+files:
+  song: mix.wav
+  lyrics: lyrics.txt
+  stems:
+    folder: stems
+    vocal: jack-guide.wav
