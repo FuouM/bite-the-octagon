@@ -18,7 +18,7 @@ import { Scene, type Frame } from '@pve/engine/scene';
 import { FSPass, H, Layer2D, makeRT, SCALE, W } from '@pve/engine/gl';
 import { lineNo, units } from '@pve/engine/lyrics';
 import { ease, hash, lerp, stepN } from '@pve/engine/util';
-import { fnt, SERIF, tone } from './_page';
+import { fnt, keepOnce, SERIF, tone } from './_page';
 import { manuscriptPage } from './original';
 import { popTimes, strikes, type Ink } from './feed-plan';
 import { Tray, TRAY_BOX, type TrayCell } from './carbons-tray';
@@ -160,7 +160,7 @@ export default class Feed extends Scene {
     });
     // the page under the manuscript: plate 1 itself on its first frame (nothing is struck yet), rendered once
     await this.ctx.ensureClip('carbons');
-    this.ctx.renderClip('carbons', this.cut, this.below);
+    keepOnce(this.ctx, () => this.ctx.renderClip('carbons', this.cut, this.below));
     const tiny = new THREE.WebGLRenderTarget(1, 1);
     this.pass.u.under!.value = this.strip.upload();
     this.layer.upload();

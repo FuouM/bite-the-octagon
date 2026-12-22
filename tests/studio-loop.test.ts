@@ -2,6 +2,7 @@
 // clock runs on a fake AudioContext clock: no Web Audio, no DOM.
 import { describe, expect, test } from 'bun:test';
 import { StudioAudioEngine } from '../app/src/ui/audio';
+import { SoundClock } from '../app/src/ui/sound-clock';
 import { StudioLoop, type LoopRange } from '../app/src/ui/loop';
 
 interface Clock {
@@ -25,6 +26,8 @@ function audioEngine(playing: boolean): { audio: StudioAudioEngine; clock: Clock
     fallbackSeeking: false,
     source: null,
     fallbackAudio: { paused: true },
+    clock: new SoundClock(),
+    stopBufferSource() {},
     // the real playAt starts an AudioBufferSourceNode: here it only moves the clock origin
     playAt(this: { startTime: number; startOffset: number }, t: number) {
       this.startTime = clock.currentTime;
@@ -193,5 +196,42 @@ describe('moving and clearing the loop', () => {
     expect(s.loop.range).toBeNull();
     expect(s.view.indicator).toBe(false);
     expect(audioLoop(s.audio)).toBeNull();
+  });
+});
+
+describe('the time of the picture (frameTime)', () => {
+  /** Plays `n` frames of a 60 Hz page with an audio clock in steps of 20 ms, from page time `at` (ms). */
+  const frames = (audio: StudioAudioEngine, clock: Clock, n: number, at = 0) => {
+    const from = clock.currentTime;
+    return Array.from({ length: n }, (_, k) => {
+      clock.currentTime = from + Math.floor(k / 60 / 0.02 + 1e-9) * 0.02;
+      return audio.frameTime(at + (k * 1000) / 60);
+    });
+  };
+
+  test('moves on every frame, also when the audio clock moves in steps', () => {
+    const { audio, clock } = audioEngine(true);
+    const ts = frames(audio, clock, 120).slice(10);
+    for (let k = 1; k < ts.length; k++) expect(Math.abs(ts[k]! - ts[k - 1]! - 1 / 60)).toBeLessThan(0.004);
+  });
+
+  test('a loop stays in its range and a seek shows at once', () => {
+    const { audio, clock } = audioEngine(true);
+    audio.setLoop([2, 2.5]);
+    audio.seek(2);
+    const ts = frames(audio, clock, 120);
+    expect(Math.min(...ts)).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...ts)).toBeLessThan(2.53);
+    audio.setLoop(null);
+    audio.seek(7);
+    expect(audio.frameTime(5000)).toBe(7);
+  });
+
+  test('a pause keeps the time of the frame on the screen', () => {
+    const { audio, clock } = audioEngine(true);
+    const last = frames(audio, clock, 100).at(-1)!;
+    audio.pause();
+    expect(audio.currentTime).toBe(last);
+    expect(audio.frameTime(9999)).toBe(last);
   });
 });

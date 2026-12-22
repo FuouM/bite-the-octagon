@@ -33,6 +33,14 @@ In fullscreen the bar is always hidden. It shows only while the pointer is over 
 
 One box (`app/src/ui/loader.ts`, `.ld-*` in `app/src/ui/styles/loader.css`) in the start dialog of the player and in the monitor of the studio. It shows four steps: project data, fonts, scenes and audio. Each scene has a chip that turns green when the scene is ready. One bar covers all steps and never moves back. The studio waits for the decoded audio too. A failed step turns red and shows its message.
 
+The load compiles the shaders and does not draw full frames. A clip that keeps a picture of another clip (`keepOnce` in `projects/god_ish/video/scenes/_page.ts`) draws it before its own first frame. Firefox has no `KHR_parallel_shader_compile`: there the programs compile one after the other and hold up the page, so each program that a clip adds makes the load longer.
+
+While the player has nothing to draw (before Play, and in a pause), it draws the first frame of the other clips off screen, one at a time (`Engine.warmNext`). Playback then does not stall at their first frames.
+
+## Clock
+
+The song time comes from the audio clock through `SoundClock` (`app/src/ui/sound-clock.ts`). A browser moves the audio clock in steps. In Firefox the steps of an `AudioContext` are 12 to 29 ms and those of an `<audio>` element 40 ms, so a picture drawn at the raw time repeats frames and jumps. `SoundClock` runs on the page clock between the steps and follows the sound. The studio and the movie page use it too. Code that draws the song reads `StudioAudioEngine.frameTime(now)`, with the time of the animation frame.
+
 ## Load errors
 
 A file that does not load stops the load. The inline script of `app/site/index.html` (`pveLoadFailure`) finds the cause and shows the help. It must work before any module runs, because a script of the page can fail first. `player.ts` and `boot.ts` call it for the files that they load themselves.

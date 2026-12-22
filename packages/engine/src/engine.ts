@@ -145,8 +145,12 @@ export class Engine {
   private sliceUntil = Infinity;
   private sliceWaiters: (() => void)[] = [];
 
-  constructor(public canvas: HTMLCanvasElement, private loadProject: () => Promise<EngineProject>) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+  /**
+   * `readable` (default true): the canvas keeps its frame, so that a caller can read it (toDataURL, drawImage) at any time.
+   * That costs a copy of the frame each time it shows. The web player only shows it, and passes false.
+   */
+  constructor(public canvas: HTMLCanvasElement, private loadProject: () => Promise<EngineProject>, o: { readable?: boolean } = {}) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, preserveDrawingBuffer: o.readable ?? true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(PW, PH, false);
     this.renderer.autoClear = false;
@@ -263,9 +267,37 @@ export class Engine {
   private warmClip(id: string) {
     const e = this.timeline.find((x) => x.id === id);
     if (!e || e.over || !this.loaded.get(id)?.scene) return;
+    this.warmed.add(id);
     this.render(e.start, 1 / 60, false);
     this.lastT = -1;
     for (const rec of this.loaded.values()) rec.lastT = -1;
+  }
+
+  private warmed = new Set<string>();
+  private warmFence: WebGLSync | null = null;
+  /**
+   * Warms one more clip (see warmClips) and returns true, or false when all are warm: for a player that opens before that
+   * (`init` without `warm`) and has nothing to draw. The clips after `t` come first. It holds up the page for one frame of the clip,
+   * the shader compiles included. While the GPU still draws the clip before, it only returns true: Play then waits for one
+   * clip at most. A clip whose frame has asynchronous steps (footage) is left to playback.
+   */
+  warmNext(t: number): boolean {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (this.warmFence) {
+      if (gl.getSyncParameter(this.warmFence, gl.SYNC_STATUS) !== gl.SIGNALED && !gl.isContextLost()) return true;
+      gl.deleteSync(this.warmFence);
+      this.warmFence = null;
+    }
+    const cold = this.timeline.filter((e) => !e.over && !this.warmed.has(e.id) && this.loaded.get(e.id)?.scene);
+    const e = cold.find((x) => x.end > t) ?? cold[0];
+    if (!e) return false;
+    if (this.prepare(e.start)) this.warmed.add(e.id);
+    else {
+      this.warmClip(e.id);
+      this.warmFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+    }
+    return true;
   }
 
   /** SceneCtx.slice: nothing while the load has time, else a promise that paceLoads resolves. */

@@ -1,7 +1,7 @@
 // High-Performance Zero-Latency Audio Engine for pve-next NLE Studio
 // Uses Web Audio API (AudioBuffer in memory) with HTML5 Audio fallback.
 // Eliminates demuxer seek stalls, buffer underruns, backward clock flicker, and clip jump hitches.
-
+import { SoundClock } from './sound-clock';
 
 declare global {
   interface Window {
@@ -27,6 +27,7 @@ export class StudioAudioEngine {
   private loopRange: [number, number] | null = null;
   private isBufferReady = false;
   private fallbackSeeking = false;
+  private clock = new SoundClock();
 
   /** Resolves when the mix is decoded to a buffer (or Web Audio failed and the HTML5 element plays on). */
   readonly ready: Promise<void>;
@@ -40,8 +41,10 @@ export class StudioAudioEngine {
     /** Download progress of the mix, 0..1. */
     private onLoad?: (fraction: number) => void,
   ) {
-    this.fallbackAudio = new Audio(url);
-    this.fallbackAudio.preload = 'auto';
+    // `preload` before `src`: Web Audio downloads the same file, so the element loads it only when it has to play it
+    this.fallbackAudio = new Audio();
+    this.fallbackAudio.preload = 'none';
+    this.fallbackAudio.src = url;
 
     this.fallbackAudio.addEventListener('seeked', () => {
       this.fallbackSeeking = false;
@@ -59,7 +62,10 @@ export class StudioAudioEngine {
   private async initWebAudio() {
     try {
       const AudioCtx = window.AudioContext ?? window.webkitAudioContext;
-      if (!AudioCtx) return;
+      if (!AudioCtx) {
+        this.fallbackAudio.preload = 'auto';
+        return;
+      }
       this.ctx = new AudioCtx();
       this.master = this.ctx.createGain();
       this.master.gain.value = this.volume;
@@ -82,6 +88,7 @@ export class StudioAudioEngine {
     } catch (e) {
       // Keep using fallbackAudio if Web Audio fails
       this.loadError = e;
+      this.fallbackAudio.preload = 'auto';
     }
   }
 
@@ -154,6 +161,15 @@ export class StudioAudioEngine {
     return this.currentT;
   }
 
+  /**
+   * The song time of the picture at page time `now` (ms, of the animation frame): `currentTime` without the steps of the
+   * browser's audio clock (see SoundClock). A loop that draws the song reads this one.
+   */
+  frameTime(now: number): number {
+    const raw = this.currentTime;
+    return this.isPlaying ? this.clock.read(raw, now, this.rate) : raw;
+  }
+
   get playbackRate(): number {
     return this.rate;
   }
@@ -195,6 +211,7 @@ export class StudioAudioEngine {
       this.currentT = 0;
     }
     this.isPlaying = true;
+    this.clock.reset();
 
     if (this.ctx && this.ctx.state === 'suspended') {
       await this.ctx.resume().catch(() => {});
@@ -219,6 +236,9 @@ export class StudioAudioEngine {
       this.currentT = this.fallbackAudio.currentTime;
       this.fallbackAudio.pause();
     }
+    // the frame on the screen stays: the audio clock can be a step behind it
+    this.currentT = this.clock.last ?? this.currentT;
+    this.clock.reset();
   }
 
   toggle() {
@@ -229,6 +249,7 @@ export class StudioAudioEngine {
   seek(targetT: number) {
     const dur = this.duration || Infinity;
     this.currentT = Math.max(0, Math.min(dur - 0.001, targetT));
+    this.clock.reset();
 
     if (this.isBufferReady && this.buffer && this.ctx) {
       if (this.isPlaying) {
