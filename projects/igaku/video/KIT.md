@@ -258,32 +258,32 @@ Imported by: verse1.
 - type `PapersCtx` (_papers.ts:232) — The inputs of the checkpoint scene: the canvas, the song, the lyrics, the photo backdrop, the clocks and the …
 - `drawPapersPlease(pc)` (_papers.ts:269) — Draw the Papers, Please checkpoint scene across the first four bars of Verse 1 (b10 ..
 
-### _print2d.ts (782 lines)
+### _print2d.ts (783 lines)
 
 The 2D print of igaku: one Canvas2D sheet per page, drawn flat in tones, then printed on the GPU with a grungy print (boiling ink edges, halftone screens, mottled spot inks, sparse grain and scratches).
 
 Imported by: _bellcurve, _blackbox, _bury, _cast, _chorus, _chorus1, _chorus2, _flood3d, _gamelab, _kit, _lines3d, _news, _papers, _ranges, _roulette, _type2d, _versus, arm-board, board-court, board-pill, boot-board, chorus, cloth-board, cloth-lab, hand-board, head-board, interlude, intro, outro, over_drills, over_outro, pre, rig, teto-proof-board, teto2d-board, tetogl-board, thumbnail, torso-board, verse1, verse2.
 
-- const `P` (_print2d.ts:33) — The inks of the sheet (CSS colours for fillStyle and strokeStyle).
-- `tone(v)` (_print2d.ts:41) — A grey that prints as a halftone screen: v is how much paper shows (0 solid ink ..
-- const `PIECE_SHEET` (_print2d.ts:48) — The output calibration of the cel-shaded GPU pieces of a figure on the sheet (`StyleSpec.sheet` of `@pve/engi…
-- const `FONT` (_print2d.ts:52) — Font families of the sheet: Noto Sans JP and Noto Serif JP (variable weight), Fusion Pixel 12 px Japanese (th…
-- type `PrintOpts` (_print2d.ts:190)
-- type `SheetFigures` (_print2d.ts:221) — Figures drawn on the GPU between two layers of the sheet (the lead, `DRAWER` of `_cast.ts`).
-- const `sheetOf` (_print2d.ts:350) — The print whose sheet a context draws on, if it is a sheet's.
-- class `Print2D` (_print2d.ts:354) — The print sheet.
+- const `P` (_print2d.ts:34) — The inks of the sheet (CSS colours for fillStyle and strokeStyle).
+- `tone(v)` (_print2d.ts:42) — A grey that prints as a halftone screen: v is how much paper shows (0 solid ink ..
+- const `PIECE_SHEET` (_print2d.ts:49) — The output calibration of the cel-shaded GPU pieces of a figure on the sheet (`StyleSpec.sheet` of `@pve/engi…
+- const `FONT` (_print2d.ts:53) — Font families of the sheet: Noto Sans JP and Noto Serif JP (variable weight), Fusion Pixel 12 px Japanese (th…
+- type `PrintOpts` (_print2d.ts:191)
+- type `SheetFigures` (_print2d.ts:222) — Figures drawn on the GPU between two layers of the sheet (the lead, `DRAWER` of `_cast.ts`).
+- const `sheetOf` (_print2d.ts:351) — The print whose sheet a context draws on, if it is a sheet's.
+- class `Print2D` (_print2d.ts:355) — The print sheet.
   - sheet, pass, printTex, gpu, sync(), cut(figures, crisp), again(owner, t, out), begin(), ctx(), surface(gpu), print(out, t, o, reuse)
-- class `CanvasFigure` (_print2d.ts:622) — A Canvas2D drawing as a figure layer of the sheet (`Print2D.cut`): it is drawn on a canvas of its own and goe…
+- class `CanvasFigure` (_print2d.ts:623) — A Canvas2D drawing as a figure layer of the sheet (`Print2D.cut`): it is drawn on a canvas of its own and goe…
   - crisp, if(v), fragColor
-- const `frameT` (_print2d.ts:694) — The frame time of song time t: t held on the 30 fps output grid, not before the clip's `start`.
-- `warmPrint(fn)` (_print2d.ts:703) — Do `fn` once on each print: `_kit.ts` compiles the programs of the GPU figures there, so the first frame with…
-- const `print2d` (_print2d.ts:709) — The print of this page (one per renderer, shared by all clips), with the sheet fonts loaded.
-- class `Plate` (_print2d.ts:728) — A plate of the video: a clip that draws one Canvas2D page on the shared print sheet.
+- const `frameT` (_print2d.ts:695) — The frame time of song time t: t held on the 30 fps output grid, not before the clip's `start`.
+- `warmPrint(fn)` (_print2d.ts:704) — Do `fn` once on each print: `_kit.ts` compiles the programs of the GPU figures there, so the first frame with…
+- const `print2d` (_print2d.ts:710) — The print of this page (one per renderer, shared by all clips), with the sheet fonts loaded.
+- class `Plate` (_print2d.ts:729) — A plate of the video: a clip that draws one Canvas2D page on the shared print sheet.
   - init(), render(f, out)
-- const `hold` (_print2d.ts:757) — Step a layer's time to its own rate (24 type, 12 objects, 8 boil): t held on the 1/fps grid.
-- type `Pt` (_print2d.ts:761)
-- type `LabelOpts` (_print2d.ts:765)
-- `label(c, text, x, y, o)` (_print2d.ts:777) — Plain type at x, y (`fillLabel` of `@pve/engine/draw2d`) in a sheet face (default mono) and a sheet colour (d…
+- const `hold` (_print2d.ts:758) — Step a layer's time to its own rate (24 type, 12 objects, 8 boil): t held on the 1/fps grid.
+- type `Pt` (_print2d.ts:762)
+- type `LabelOpts` (_print2d.ts:766)
+- `label(c, text, x, y, o)` (_print2d.ts:778) — Plain type at x, y (`fillLabel` of `@pve/engine/draw2d`) in a sheet face (default mono) and a sheet colour (d…
 
 ### _ranges.ts (255 lines)
 
@@ -297,25 +297,24 @@ Imported by: intro, verse2.
 - class `FarRanges` (_ranges.ts:188)
   - draw(print, cams), render(target, layer), clear()
 
-### _rig3d.ts (643 lines)
+### _rig3d.ts (557 lines)
 
 The 3D rig of igaku: one per page, shared by every plate (like the 2D stage). A plate owns its own World (a three scene and a BlendCamera) and draws it with `rig.draw(world, out)`: the rig renders the world into a 4x MSAA HDR target (static edges stay clean in one-sample stills), draws the world type (hb-gpu glyphs on…
 
 Imported by: _flood3d, _lines3d, _print2d, _roulette, board-court, board-pill, chorus, outro, over_drills, rigboard, verse2.
 
-- const `C` (_rig3d.ts:29) — The palette of the 3D plates, linear.
-- type `Look` (_rig3d.ts:46) — How a world is lit, what is behind it, and how the graphic pass draws it.
-- const `LOOKS` (_rig3d.ts:58)
-- const `PRINT_GLSL` (_rig3d.ts:78) — The print of igaku, shared by the 2D sheet (`_print2d.ts`) and the 3D world (`GRAPHIC_FRAG`), so a plate look…
-- const `NO_INK` (_rig3d.ts:318) — Objects on this layer are drawn but get no ink lines (glass, haze).
-- class `World` (_rig3d.ts:351) — One plate's 3D world: its scene, its camera and its lights.
+- const `C` (_rig3d.ts:30) — The palette of the 3D plates, linear.
+- type `Look` (_rig3d.ts:47) — How a world is lit, what is behind it, and how the graphic pass draws it.
+- const `LOOKS` (_rig3d.ts:59)
+- const `NO_INK` (_rig3d.ts:232) — Objects on this layer are drawn but get no ink lines (glass, haze).
+- class `World` (_rig3d.ts:265) — One plate's 3D world: its scene, its camera and its lights.
   - scene, cam, hemi, key, look, aim(pos, at, roll)
-- type `DrawOpts` (_rig3d.ts:375)
-- class `Rig` (_rig3d.ts:392)
+- type `DrawOpts` (_rig3d.ts:289)
+- class `Rig` (_rig3d.ts:306)
   - msaa, geo, normalMat, graphic, type, env, mat, world(), noInk(o), warm(w), draw(w, out, o), hero(name, obj, w)
-- const `rig` (_rig3d.ts:625) — The rig of this page (one per renderer, shared by all clips).
-- `rigPost(o)` (_rig3d.ts:630) — The post of a plate: no bloom (the print burns lamps to paper), no film grain or halation (they tint and brea…
-- `plane(pos, rot, out)` (_rig3d.ts:639) — The matrix of a text plane at `pos`, turned by Euler angles `rot` (radians, XYZ).
+- const `rig` (_rig3d.ts:539) — The rig of this page (one per renderer, shared by all clips).
+- `rigPost(o)` (_rig3d.ts:544) — The post of a plate: no bloom (the print burns lamps to paper), no film grain or halation (they tint and brea…
+- `plane(pos, rot, out)` (_rig3d.ts:553) — The matrix of a text plane at `pos`, turned by Euler angles `rot` (radians, XYZ).
 
 ### _roulette.ts (365 lines)
 
