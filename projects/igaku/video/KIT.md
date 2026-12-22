@@ -412,7 +412,7 @@ Imported by: **nothing**.
 
 ## Boards
 
-`arm-board.ts`, `boot-board.ts`, `cloth-board.ts`, `hand-board.ts`, `hbtest-board.ts`, `hbtest-canvas-board.ts`, `hbtest-glyphs-board.ts`, `head-board.ts`, `mannequin-board.ts`, `rigboard.ts`, `teto-proof-board.ts`, `teto2d-board.ts`, `tetogl-board.ts`, `torso-board.ts`
+`arm-board.ts`, `boot-board.ts`, `cloth-board.ts`, `hand-board.ts`, `hbtest-board.ts`, `hbtest-canvas-board.ts`, `hbtest-glyphs-board.ts`, `head-board.ts`, `mannequin-board.ts`, `rigboard.ts`, `teto-proof-board.ts`, `teto2d-board.ts`, `tetogl-board.ts`, `textblock-board.ts`, `torso-board.ts`
 
 ## Benchmarks
 
