@@ -36,8 +36,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:68
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:76 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:69
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:77 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -1088,6 +1088,18 @@ The board of `pve swf symbols`: a page of a movie's symbols, one tile each, fitt
 
 - class `class SwfSymbols extends Scene` swf/symbols.ts:13
   - init(), render(), dispose()
+
+## @pve/engine/textblock
+
+Text over several lines: where the lines break, and a block that shows its words on their times. A greedy wrap fills each line and leaves what is left: often one short word alone under a full line. `breakLines` looks at all the breaks of t…
+
+- fn `atoms(text: string): Atom[]` textblock.ts:39 — The parts of `text` between its possible breaks: Latin words, and Japanese characters with the marks that mus…
+- fn `breakLines(text: string, width: Measure, max: number, o: BreakOpts = {}): string[]` textblock.ts:153 — `text` in lines of at most `max` px (`width` measures a string).
+- fn `glossParts(L: Line): TimedText[]` textblock.ts:161 — The English of a line as timed parts, phrase by phrase.
+- fn `writtenParts(L: Line): TimedText[]` textblock.ts:163 — The line as written as timed parts, unit by unit.
+- fn `textBlock(text: string | readonly TimedText[], width: Measure, o: BlockOpts): TextBlock` textblock.ts:198 — Lays a text out with every word at its last place.
+- fn `drawBlock(c: CanvasRenderingContext2D, b: TextBlock, x: number, y: number, t = Infinity, each?: (w: BlockWord, i: number) => boolean | void)` textblock.ts:228 — Draws the words of a block that show at `t` (default: all), with the origin at (x, y): the baseline of the fi…
+- types: `Measure` :11, `BreakMode` :14, `BreakOpts` :16, `Atom` :24, `TimedText` :158, `BlockWord` :166, `TextBlock` :177, `BlockOpts` :185
 
 ## @pve/engine/textlayer
 
