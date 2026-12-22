@@ -10,44 +10,41 @@ The agent workflow is in [`skills/pve/SKILL.md`](skills/pve/SKILL.md).
 | `god_ish` | [**Play**](https://fuoum.github.io/probable-video-editor/?project=god_ish) | [**Watch**](https://www.youtube.com/watch?v=J8DgUCVm_04) |
 | `sardine` | [**Play**](https://fuoum.github.io/probable-video-editor/?project=sardine) | [**Watch**](https://www.youtube.com/watch?v=9vcmzFr_olU) |
 | `igaku` | [**Play**](https://fuoum.github.io/probable-video-editor/?project=igaku) | [**Watch**](https://youtu.be/khbhXRDK9R4) |
+| `pdoom_original` | | [**Watch**](https://www.youtube.com/watch?v=5EoO5413dBY) |
+
+Your browser draws every frame live to the song, so the player holds no video file. It needs WebGL2, and a desktop GPU is best. [`docs/SITE.md`](docs/SITE.md) describes the player.
 
 ## Projects
 
 This repository contains five code-rendered music videos. A sixth project, `chirumiru`, plays a Flash movie (see [`docs/SWF.md`](docs/SWF.md)).
 
 ### 1. `breaked_neuro`
-- **Watch**: [**Play it in your browser**](https://fuoum.github.io/probable-video-editor/?project=breaked_neuro) or [watch it on YouTube in 4K](https://www.youtube.com/watch?v=Tzy9nyStei8). Your browser draws every frame live to the song, so it is not a video file. It needs WebGL2, and a desktop GPU is best. A resolution list (0.5x, 1x, 2x) and fullscreen are in the player.
 - **Track**: 200 BPM Neurofunk Drum & Bass (194.261 s duration).
 - **Architecture**: 13 clips and 36 scene modules. Features hybrid GPU torus cellular automata, discrete CPU Conway boards, 3D Voronoi mirror shard fracture geometry, 2D sandstorm displacement particles, Droste recursion, and ASCII DOOM terminal rendering.
-- **Making Of**: Read the comprehensive post-mortem paper in [`docs/making_of/breaked.md`](docs/making_of/breaked.md).
-- **Web player**: how it is built and deployed is in [`docs/SITE.md`](docs/SITE.md).
+- **Making Of**: [`docs/making_of/breaked.md`](docs/making_of/breaked.md).
 
 ### 2. `god_ish`
-- **Watch**: [**Play it in your browser**](https://fuoum.github.io/probable-video-editor/?project=god_ish) or [watch it on YouTube](https://www.youtube.com/watch?v=J8DgUCVm_04). The player has subtitles (English, romaji and Japanese), a motion blur setting and a choice of face for the small English text.
 - **Track**: "God-ish", 142 BPM with a 103 BPM interlude (3:22 duration).
 - **Idea**: Every copy is a little less god, and the last copy becomes an original. The video moves through the eras of copying: manuscript, movable type, modernist print, risograph, a predicting machine, screens that re-save the page, reposts and text-ish glyphs. At the end the copying makes a script that no era had. Everything is procedural 2D type with rare 3D, and the type moves on syllables only. The treatment is in [`projects/god_ish/video/treatment.md`](projects/god_ish/video/treatment.md).
 - **Architecture**: 13 clips and 6 transitions. Each era is a scene that copies the page of the era before it.
-- **Making Of**: Read the comprehensive post-mortem paper in [`docs/making_of/god_ish.md`](docs/making_of/god_ish.md).
+- **Making Of**: [`docs/making_of/god_ish.md`](docs/making_of/god_ish.md).
 
 ### 3. `sardine`
-- **Watch**: [**Play it in your browser**](https://fuoum.github.io/probable-video-editor/?project=sardine) or [watch it on YouTube](https://www.youtube.com/watch?v=9vcmzFr_olU).
 - **Track**: Koronba, "イワシがつちからはえてくるんだ" (A Sardine Grows from the Soil). A UTAU song, 135 BPM (170.667 s duration).
 - **Idea**: A train simulator played too many times on the night before moving out. The sardine is the part of the player that is ready to leave. The game wears down like an old cartridge: every glitch is a fault of a game. The treatment is in [`projects/sardine/video/treatment.md`](projects/sardine/video/treatment.md).
 - **Architecture**: 11 clips on one shared game world. Lit low-poly 3D at 640x360 with a Bayer dither, a cursor that moves like a human hand, Rapier physics baked at init, MIDI-driven lights, a datamosh with camera-only motion vectors and a world that unloads in chunks.
-- **Making Of**: Read the post-mortem paper in [`docs/making_of/sardine.md`](docs/making_of/sardine.md).
+- **Making Of**: [`docs/making_of/sardine.md`](docs/making_of/sardine.md).
 
 ### 4. `igaku`
-- **Watch**: [**Play it in your browser**](https://fuoum.github.io/probable-video-editor/?project=igaku) or [watch it on YouTube](https://youtu.be/khbhXRDK9R4).
 - **Track**: Haraguchi Sasuke feat. Kasane Teto, "イガク" (Igaku, "Medicine"). 170 BPM (120.353 s duration).
 - **Idea**: Dr. Kidori is an LLM that diagnoses outliers and prescribes regression to the mean. The patient is Kasane Teto, an outlier with crooked red twin drills. Every treatment makes her weirder, not more normal. In chorus 2 she wins a rigged fight against her own average copies, and the Black Box of Dr. Kidori blows up behind her. The treatment is in [`projects/igaku/video/treatment.md`](projects/igaku/video/treatment.md).
 - **Architecture**: 8 clips and 2 transitions on a 2D sheet in a grungy 3-ink print, with real 3D at the breaks. Teto is data for the engine figure system (`@pve/engine/figure`, the character in `packages/characters/`): drawn in Canvas2D or on the GPU, with XPBD cloth, springs, hands and lip-sync.
-- **Making Of**: Read the post-mortem paper in [`docs/making_of/igaku.md`](docs/making_of/igaku.md).
+- **Making Of**: [`docs/making_of/igaku.md`](docs/making_of/igaku.md).
 
 ### 5. `pdoom_original` - mexicat
 - **Track**: "I'm Upping My P(doom)" (156.650 s duration).
 - **Architecture**: 22 clips and 42 scene modules with word-synced karaoke typography, GPU line batches, raymarched rooms, and procedural Shoggoth iris shaders.
 - **Treatment**: The creative concept and plate-by-plate treatment are in [`projects/pdoom_original/video/treatment.md`](projects/pdoom_original/video/treatment.md).
-- **Video**: [Watch on YouTube](https://www.youtube.com/watch?v=5EoO5413dBY).
 
 ## Repository Layout
 
@@ -64,11 +61,11 @@ This repository contains five code-rendered music videos. A sixth project, `chir
 ## Requirements
 
 - [Bun](https://bun.sh) (v1.4+)
-- Google Chrome (headless renderer driven via playwright-core). To use another Chrome or Chromium build, set `PVE_CHROME` to the path of its executable. When `PVE_CHROME` is not set or is empty, the commands use the installed Google Chrome. When the path is not an executable file, each command stops at once with an error that names the path. A render server (`pve serve`) serves only the commands that select the same executable.
+- Google Chrome. To use another Chrome or Chromium build, set `PVE_CHROME` to the path of its executable.
 - FFmpeg and ffprobe (with libx264 and AAC support). `pve render` encodes with NVENC by default. Without an NVIDIA GPU, use `--encoder x264`.
 - Sibling repository `../Lyric-Sync` (see Setup in `AGENTS.md`)
 
-Run `bun run pve doctor` to check these tools. It starts Chrome as the commands do and shows a part of its error output when it does not start. It encodes a few frames with the encoder of `pve render` (`--encoder x264` checks the CPU encoder) and starts Vite with the command of the renders.
+Run `bun run pve doctor` to check these tools.
 
 ## Studio and Preview
 
@@ -80,14 +77,7 @@ cd app
 bunx --bun vite
 ```
 
-Open the studio in your browser:
-- `breaked_neuro`: http://localhost:5173/?project=breaked_neuro
-- `pdoom_original`: http://localhost:5173/?project=pdoom_original
-- `god_ish`: http://localhost:5173/?project=god_ish
-- `sardine`: http://localhost:5173/?project=sardine
-- `igaku`: http://localhost:5173/?project=igaku
-
-Add `&t=40` to start at 40 seconds. Add `&scale=2` to preview at 4K resolution.
+Open http://localhost:5173/?project=igaku, or name another project. Add `&t=40` to start at 40 seconds. Add `&scale=2` to preview at 4K resolution.
 
 ### Studio Keyboard Shortcuts
 
@@ -110,39 +100,17 @@ Add `&t=40` to start at 40 seconds. Add `&scale=2` to preview at 4K resolution.
 
 ## CLI Commands
 
-Run commands from the repository root:
+Run commands from the repository root. `bun run pve help` lists them all.
 
 ```sh
-# Verify project schema, expressions, and banned calls
-bun run pve check -p breaked_neuro
-
-# Inspect timeline clips, markers, sections, and notes
-bun run pve outline -p breaked_neuro
-
-# Render full-resolution still frames
-bun run pve still 38.68 @drop lyric:fall -p breaked_neuro
-
-# Render contact sheet boards for review
-bun run pve look cuts -p breaked_neuro
-bun run pve look mirror -p breaked_neuro
-
-# Run GPU performance benchmark
-bun run pve bench -p breaked_neuro
-
-# Render video range
-bun run pve render --from @hook1 --to @room -p pdoom_original
-
-# Write the subtitles for YouTube (--format ttml|srt|ass|ytt|all)
-bun run pve subs -p god_ish --format all
-
-# Replace the first frame of a video with an image (thumbnail for video platforms)
-bun run pve first-frame video.mp4 thumbnail.jpg
-
-# Render full video with automatic adaptive sampling and thumbnail replacement
-bun run pve render -p god_ish --samples auto --first-frame projects/god_ish/site/thumbnail.jpg
-
-# Run unified pre-commit checks (--quick runs typecheck and check in ~1.5s)
-bun run pve gate -p god_ish --quick
+bun run pve check -p igaku                  # lint the edit, the expressions and the scenes
+bun run pve outline -p igaku                # print clips, markers, sections and notes
+bun run pve still 38.68 @drop lyric:fall -p breaked_neuro   # full-size frames
+bun run pve look cuts -p breaked_neuro      # contact sheet of every cut
+bun run pve bench -p breaked_neuro          # GPU benchmark
+bun run pve render -p god_ish --samples auto   # the full video
+bun run pve subs -p god_ish --format all    # subtitles
+bun run pve gate -p god_ish --quick         # typecheck and lint
 ```
 
 ## Render Pipeline

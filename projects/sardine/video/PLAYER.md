@@ -211,7 +211,7 @@ Act 1, `printKana(l, layout, t, { motion, times?, hot? })`. A tool prints one un
 
 `motion` can be a function of the glyph, for a choice for each unit.
 
-Act 3, `reminderWindow(fonts, { id, title, rect, line, ca?, body?, views?, status?, n?, rows? })` makes a `WinSpec`. The body is a live view (default, `views` cameras) or a drawing. The lead kana are printed at the bottom of the picture, one unit on each start time (`press`). `ca: { line, dx?, dy? }` prints a copy 1 to 2 px off over the lead, in a cooler ink without an outline. `WinBody` of kind `view` has an `overlay(l, content, t)` for this. `BarLine` is gone: no kana leave a bar and go over the picture (v7).
+The reminders of chorus 2 are `reminder(fonts, id, title, rect, line, copy, buttons)` (`_c2apps.ts`), which makes a `WinSpec`. The dialog has an info icon, the line in its body (each unit presses in on its start) and its buttons. `copy` draws the `ca` voice in a cool ink.
 
 ### The subtitle
 
