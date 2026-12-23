@@ -114,7 +114,7 @@ export function encoderFinding(encoder: Encoder, ffmpeg: readonly string[] = ['f
   const name = `encoder ${encoder}`;
   const p = probeEncoder({ encoder }, ffmpeg);
   if (p.ok) return { name, ok: true, detail: `${p.detail} (pve render --encoder ${encoder})` };
-  const other: Encoder = encoder === 'nvenc' ? 'x264' : 'nvenc';
+  const other = ({ nvenc: 'x264', x264: 'nvenc', av1: 'vp9', vp9: 'av1' } as const)[encoder];
   const alt = probeEncoder({ encoder: other }, ffmpeg);
   return { name, ok: false, detail: `${p.detail}. ${alt.ok ? `${alt.detail}: render with --encoder ${other}, or check with pve doctor --encoder ${other}` : `${alt.detail} too`}` };
 }

@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chunkFrames, encodeVideo, nextChunk, renderFrames, type RenderManifest } from '../src/render';
+import { probeVideo } from '../src/first-frame';
+import { chunkFrames, encodeVideo, nextChunk, probeEncoder, renderFrames, type RenderManifest } from '../src/render';
 import { jobSettings, type JobRequest } from '../src/renderjob';
 
 const root = mkdtempSync(path.join(tmpdir(), 'pve-renderjob-'));
@@ -23,7 +24,7 @@ function frameCount(file: string): number {
 }
 /** A lossless segment of `n` small frames. */
 const segment = (file: string, n: number, color = 'black') =>
-  ffmpeg('-f', 'lavfi', '-i', `color=${color}:size=64x36:rate=30`, '-frames:v', String(n), '-c:v', 'libx264', '-crf', '0', '-preset', 'ultrafast', '-f', 'matroska', file);
+  ffmpeg('-f', 'lavfi', '-i', `color=${color}:size=128x72:rate=30`, '-frames:v', String(n), '-c:v', 'libx264', '-crf', '0', '-preset', 'ultrafast', '-f', 'matroska', file);
 
 // a six-frame edit at 30 fps; the job `mini` renders frames [1, 4)
 const mini: RenderManifest = { project: 'song', name: 'mini', fps: 30, scale: 1, samples: 1, shutter: 0.5, from: 1 / 30, to: 4 / 30, clips: [{ f0: 1, f1: 4, clip: 'intro' }] };
@@ -142,6 +143,27 @@ describe('encodeVideo replaces the MP4 only after a good encode (R1)', () => {
     expect(hash(master)).toBe(before);
     expect(leftovers()).toEqual([]);
     expect(existsSync(master)).toBe(true);
+  });
+
+  for (const encoder of ['av1', 'vp9'] as const) {
+    test.skipIf(!probeEncoder({ encoder }).ok)(`${encoder} writes a WebM with Opus next to the MP4, from the same segments`, () => {
+      const before = hash(master);
+      const webm = path.join(dir, 'song-mini.webm');
+      expect(encodeVideo(dir, frames, { mix, encoder }).out).toBe(webm);
+      expect(frameCount(webm)).toBe(6);
+      expect(probeVideo(webm)).toMatchObject({ video: encoder, audio: 'opus' });
+      expect(hash(master)).toBe(before);
+      expect(leftovers()).toEqual([]);
+    });
+  }
+
+  test('H.264 segments of the page do not go into a WebM', () => {
+    const page = path.join(root, 'encode-page');
+    mkdirSync(path.join(page, 'frames'), { recursive: true });
+    writeFileSync(path.join(page, 'render.json'), JSON.stringify({ ...mini, from: 0, to: 6 / 30, clips: [{ f0: 0, f1: 6, clip: 'intro' }], webcodecs: true }));
+    segment(path.join(page, 'frames', '000000-000006.mkv'), 6);
+    expect(() => encodeVideo(page, path.join(page, 'frames'), { mix: null, encoder: 'av1' })).toThrow(/WebM cannot hold/);
+    expect(readdirSync(page).sort()).toEqual(['frames', 'render.json']);
   });
 });
 

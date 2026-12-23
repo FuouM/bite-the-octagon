@@ -1,6 +1,6 @@
 // pve verify-export on small MP4 files that ffmpeg makes in a temp folder. Skips when ffmpeg, ffprobe, libx264 or AAC is missing.
 import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { exportChecks, spanCheck, streamSpan, verifyExport, type Check, type ExportTarget } from '../src/verify-export';
@@ -12,6 +12,11 @@ function haveFfmpeg(): boolean {
   return r.exitCode === 0 && /\blibx264\b/.test(list) && /\baac\b/.test(list);
 }
 const FF = haveFfmpeg();
+function haveWebm(): boolean {
+  if (!FF) return false;
+  const list = Bun.spawnSync(['ffmpeg', '-hide_banner', '-encoders'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString();
+  return /\blibvpx-vp9\b/.test(list) && /\blibopus\b/.test(list);
+}
 
 const SIZE: [number, number] = [320, 240];
 let dir = '';
@@ -55,6 +60,15 @@ describe.skipIf(!FF)('verify-export on ffmpeg files', () => {
     } finally {
       log.mockRestore();
     }
+  });
+
+  it.skipIf(!haveWebm())('passes a WebM of VP9 and Opus, and fails H.264 and AAC in a file named .webm', () => {
+    const webm = path.join(dir, 'control.webm');
+    ff('-i', mp4('webm-source'), '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-c:a', 'libopus', '-t', '2', webm);
+    expect(failed(exportChecks(target(), webm))).toEqual([]);
+    const wrong = path.join(dir, 'wrong.webm');
+    copyFileSync(mp4('webm-wrong'), wrong);
+    expect(failed(exportChecks(target(), wrong))).toEqual(['video', 'audio']);
   });
 
   it('fails 0.55 s of audio in a 2 s video, with the shortfall in the audio timing check only', () => {

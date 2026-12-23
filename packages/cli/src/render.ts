@@ -652,19 +652,37 @@ async function streamFrames(
   }
 }
 
-export type Encoder = 'nvenc' | 'x264';
+export type Encoder = 'nvenc' | 'x264' | 'av1' | 'vp9';
+export type VideoFormat = 'mp4' | 'webm';
+
+/** The file format, the ffmpeg encoder and the defaults of `--quality` and `--preset` of each `--encoder` value. */
+export const ENCODERS: Record<Encoder, { format: VideoFormat; ffmpeg: string; quality: string; preset: string }> = {
+  nvenc: { format: 'mp4', ffmpeg: 'h264_nvenc', quality: '16', preset: 'p7' },
+  x264: { format: 'mp4', ffmpeg: 'libx264', quality: '16', preset: 'slow' },
+  av1: { format: 'webm', ffmpeg: 'libsvtav1', quality: '24', preset: '10' },
+  vp9: { format: 'webm', ffmpeg: 'libvpx-vp9', quality: '30', preset: '5' },
+};
+
+export const isEncoder = (s: string): s is Encoder => Object.hasOwn(ENCODERS, s);
+
+/** The encoder of `--format` without `--encoder`. */
+export const FORMAT_ENCODER: Record<VideoFormat, Encoder> = { mp4: 'nvenc', webm: 'av1' };
 
 export interface EncodeOptions {
   /** The song's mix (audio track), or null for no audio. */
   mix: string | null;
-  /** `nvenc`: H.264 on the GPU (default). `x264`: H.264 on the CPU, about 3 times slower at the same quality. */
+  /**
+   * It also sets the file format (ENCODERS). MP4: `nvenc` is H.264 on the GPU (default), `x264` is H.264 on the CPU, about
+   * 3 times slower at the same quality. WebM, on the CPU: `av1` (SVT-AV1) and `vp9` (libvpx).
+   */
   encoder: Encoder;
-  /** Constant quality: NVENC `-cq`, x264 `-crf`. 16 by default. */
-  quality: string;
+  /** Constant quality: NVENC `-cq`, the others `-crf`. The scales of the encoders differ. Default: ENCODERS. */
+  quality?: string;
+  /** x264 preset name, SVT-AV1 `-preset` (0 to 13), libvpx `-cpu-used` (0 to 5). NVENC always uses p7. Default: ENCODERS. */
+  preset?: string;
   /** x264 only. */
-  preset: string;
-  x264: string;
-  /** Default <dir>/<project>-<name>.mp4. */
+  x264?: string;
+  /** Default <dir>/<project>-<name>.mp4, or .webm. */
   out?: string;
   /** Runs on the encoded temporary file before its check (such as a new frame 0). It changes the file in place. */
   finish?: (file: string) => void;
@@ -672,13 +690,19 @@ export interface EncodeOptions {
 
 /** The video encoder arguments of the encode stage. */
 export function videoArgs(e: Pick<EncodeOptions, 'encoder' | 'quality' | 'preset' | 'x264'>): string[] {
-  return e.encoder === 'nvenc'
-    ? ['-c:v', 'h264_nvenc', '-preset', 'p7', '-tune', 'hq', '-rc', 'vbr', '-cq', e.quality, '-b:v', '0', '-spatial-aq', '1', '-temporal-aq', '1', '-bf', '3', '-profile:v', 'high']
-    : ['-c:v', 'libx264', '-preset', e.preset, '-crf', e.quality, '-tune', 'grain', '-x264-params', e.x264];
+  const { ffmpeg, ...def } = ENCODERS[e.encoder];
+  const quality = e.quality ?? def.quality, preset = e.preset ?? def.preset;
+  switch (e.encoder) {
+    case 'nvenc':
+      return ['-c:v', ffmpeg, '-preset', def.preset, '-tune', 'hq', '-rc', 'vbr', '-cq', quality, '-b:v', '0', '-spatial-aq', '1', '-temporal-aq', '1', '-bf', '3', '-profile:v', 'high'];
+    case 'x264':
+      return ['-c:v', ffmpeg, '-preset', preset, '-crf', quality, '-tune', 'grain', '-x264-params', e.x264 ?? 'aq-mode=3'];
+    case 'av1':
+      return ['-c:v', ffmpeg, '-preset', preset, '-crf', quality, '-g', '240'];
+    case 'vp9':
+      return ['-c:v', ffmpeg, '-deadline', 'good', '-cpu-used', preset, '-crf', quality, '-b:v', '0', '-row-mt', '1', '-tile-columns', '2', '-g', '240'];
+  }
 }
-
-/** The ffmpeg encoder of each `--encoder` value. */
-export const ENCODER_NAME: Record<Encoder, string> = { nvenc: 'h264_nvenc', x264: 'libx264' };
 
 /** The result of `probeEncoder`: ok, or the first lines that ffmpeg wrote to stderr. */
 export interface EncoderProbe { encoder: Encoder; ok: boolean; detail: string }
@@ -691,23 +715,23 @@ export interface EncoderProbe { encoder: Encoder; ok: boolean; detail: string }
 export function probeEncoder(e: Pick<EncodeOptions, 'encoder'> & Partial<Pick<EncodeOptions, 'quality' | 'preset' | 'x264'>>, ffmpeg: readonly string[] = ['ffmpeg']): EncoderProbe {
   const args = [
     ...ffmpeg, '-hide_banner', '-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=256x144:r=30', '-frames:v', '3', '-pix_fmt', 'yuv420p',
-    ...videoArgs({ encoder: e.encoder, quality: e.quality ?? '16', preset: e.preset ?? 'slow', x264: e.x264 ?? 'aq-mode=3' }), '-f', 'null', '-',
+    ...videoArgs({ encoder: e.encoder, quality: e.quality, preset: e.preset, x264: e.x264 }), '-f', 'null', '-',
   ];
   try {
     const r = Bun.spawnSync(args, { stdout: 'ignore', stderr: 'pipe', timeout: 30_000 });
-    if (r.exitCode === 0) return { encoder: e.encoder, ok: true, detail: `${ENCODER_NAME[e.encoder]} encodes` };
+    if (r.exitCode === 0) return { encoder: e.encoder, ok: true, detail: `${ENCODERS[e.encoder].ffmpeg} encodes` };
     const lines = r.stderr.toString().split('\n').map((l) => l.replace(/^\[[^\]]*\]\s*/, '').replace(/\.+$/, '').trim()).filter(Boolean);
-    return { encoder: e.encoder, ok: false, detail: `${ENCODER_NAME[e.encoder]} does not encode: ${lines.slice(0, 2).join(' | ') || `ffmpeg exit code ${r.exitCode}`}` };
+    return { encoder: e.encoder, ok: false, detail: `${ENCODERS[e.encoder].ffmpeg} does not encode: ${lines.slice(0, 2).join(' | ') || `ffmpeg exit code ${r.exitCode}`}` };
   } catch (err) {
     return { encoder: e.encoder, ok: false, detail: `ffmpeg does not start: ${err instanceof Error ? err.message : String(err)}` };
   }
 }
 
 /**
- * The encode stage: the segments of the render in `dir`, joined, to H.264 (BT.709, yuv420p) with the AAC
- * audio of the range. Throws when a segment is not complete. Returns the MP4 path and the wall time.
- * ffmpeg writes a temporary sibling of the MP4. The MP4 is replaced only when ffmpeg, `finish` and the check of the file
- * (promoteOutput) succeed: a failed encode leaves the earlier MP4 as it was.
+ * The encode stage: the segments of the render in `dir`, joined, to H.264 with AAC audio in MP4, or to AV1 or VP9 with
+ * Opus audio in WebM (BT.709, yuv420p, the audio of the range). Throws when a segment is not complete. Returns the path of
+ * the file and the wall time. ffmpeg writes a temporary sibling of the file. The file is replaced only when ffmpeg, `finish`
+ * and the check of the file (promoteOutput) succeed: a failed encode leaves the earlier file as it was.
  * Measured on pdoom_original frames: NVENC `-preset p7 -tune hq -cq 16` gives the PSNR of x264
  * `-preset slow -crf 16 -tune grain` within 1.6 dB per clip (higher on 3 of 6), with a smaller file.
  */
@@ -716,12 +740,14 @@ export function encodeVideo(dir: string, framesDir: string, e: EncodeOptions): {
   // (a job with records: a segment without its record is not complete)
   const missing = m.clips.filter((s) => !existsSync(segmentFile(framesDir, s)) || (m.records && !existsSync(segmentRecordFile(framesDir, s))));
   if (missing.length) throw new Error(`${missing.length} of ${m.clips.length} segments are not complete in ${framesDir} (first: ${path.basename(segmentFile(framesDir, missing[0]!))}): render again with --resume`);
-  const out = e.out ?? path.join(dir, `${m.project}-${m.name}.mp4`);
+  const { format } = ENCODERS[e.encoder];
+  if (m.webcodecs && format === 'webm') throw new Error('the segments of this render are H.264 of the page (--webcodecs), which WebM cannot hold: render again without --webcodecs');
+  const out = e.out ?? path.join(dir, `${m.project}-${m.name}.${format}`);
   const tmp = tempOutput(out, newRunId());
   const list = path.join(framesDir, 'segments.txt');
   writeFileSync(list, m.clips.map((s) => `file '${path.basename(segmentFile(framesDir, s))}'`).join('\n') + '\n');
   const args = ['ffmpeg', '-y', '-loglevel', 'error', '-stats', '-f', 'concat', '-safe', '0', '-i', list];
-  if (e.mix) args.push('-ss', String(m.from), '-t', String(m.to - m.from), '-i', e.mix, '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '320k', '-af', 'apad', '-shortest');
+  if (e.mix) args.push('-ss', String(m.from), '-t', String(m.to - m.from), '-i', e.mix, '-map', '0:v', '-map', '1:a', ...(format === 'webm' ? ['-c:a', 'libopus', '-b:a', '192k'] : ['-c:a', 'aac', '-b:a', '320k']), '-af', 'apad', '-shortest');
   if (m.webcodecs) {
     args.push('-c:v', 'copy', '-movflags', '+faststart', tmp);
   } else {
@@ -729,7 +755,7 @@ export function encodeVideo(dir: string, framesDir: string, e: EncodeOptions): {
     args.push(
       '-frames:v', String(Math.round(m.to * m.fps) - Math.round(m.from * m.fps)), '-pix_fmt', 'yuv420p', ...video,
       '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
-      '-movflags', '+faststart', tmp,
+      ...(format === 'mp4' ? ['-movflags', '+faststart'] : []), tmp,
     );
   }
   mkdirSync(path.dirname(out), { recursive: true });

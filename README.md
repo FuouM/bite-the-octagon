@@ -62,7 +62,7 @@ This repository contains five code-rendered music videos. A sixth project, `chir
 
 - [Bun](https://bun.sh) (v1.4+)
 - Google Chrome. To use another Chrome or Chromium build, set `PVE_CHROME` to the path of its executable.
-- FFmpeg and ffprobe (with libx264 and AAC support). `pve render` encodes with NVENC by default. Without an NVIDIA GPU, use `--encoder x264`.
+- FFmpeg and ffprobe (with libx264 and AAC support). `pve render` encodes with NVENC by default. Without an NVIDIA GPU, use `--encoder x264`. For WebM output, FFmpeg also needs libopus and libsvtav1 (or libvpx).
 - Sibling repository `../Lyric-Sync` (see Setup in `AGENTS.md`)
 
 Run `bun run pve doctor` to check these tools.
@@ -109,6 +109,7 @@ bun run pve still 38.68 @drop lyric:fall -p breaked_neuro   # full-size frames
 bun run pve look cuts -p breaked_neuro      # contact sheet of every cut
 bun run pve bench -p breaked_neuro          # GPU benchmark
 bun run pve render -p god_ish --samples auto   # the full video
+bun run pve render -p god_ish --name full --encode-only --format webm   # a WebM of that render
 bun run pve subs -p god_ish --format all    # subtitles
 bun run pve gate -p god_ish --quick         # typecheck and lint
 ```
@@ -118,11 +119,12 @@ bun run pve gate -p god_ish --quick         # typecheck and lint
 The render pipeline operates in two stages:
 1. **Render**: Headless Chrome renders chunks of frames. Chrome posts raw frames over HTTP to the CLI, which pipes them to FFmpeg. Workers write lossless FFV1 segments in Matroska containers (`yuv420p` BT.709).
 2. **Encode**: FFmpeg concatenates the segments and encodes the final H.264 MP4 with AAC audio on the GPU (`h264_nvenc -preset p7 -tune hq -cq 16`). Use `--encoder x264` to encode on the CPU. Before it renders frames, `pve render` encodes a few frames with the selected encoder. When that fails, the command stops before the render and names the other encoder. It never changes the encoder by itself.
+   `--format webm` writes a WebM (AV1 and Opus) in place of the MP4. AV1 encodes on the CPU with SVT-AV1. `--encoder vp9` is for players without AV1. It is slower and its files are larger. To get both files, render the MP4 first. Then run `pve render --name <name> --encode-only --format webm`: it uses the segments of the first render again.
 
 In the studio UI, users can also export directly to MP4 using browser WebCodecs hardware encoding.
 
 Outputs:
-- The master MP4 is `out/render/<name>/<id>-<name>.mp4`, with `full` at scale 1, `4k` at scale 2. Only a render of the whole edit at a whole scale writes it.
+- The master MP4 is `out/render/<name>/<id>-<name>.mp4`, with `full` at scale 1, `4k` at scale 2. A WebM has the same name with `.webm`, next to the MP4. Only a render of the whole edit at a whole scale writes it.
 - A range, a loop range, a WebCodecs export and a scale under 1 make a preview. A preview goes to `out/render/preview/<id>-<w>x<h>-f<f0>-<f1>-<run>.mp4`. It never replaces a master.
 - FFmpeg writes a temporary file next to the output. The output is replaced only when FFmpeg succeeds and ffprobe accepts the file. A failed or cancelled encode keeps the earlier file.
 - A new render removes only the segment files of its folder. "Clear Segments" in the studio does the same. MP4 files and other files stay.
