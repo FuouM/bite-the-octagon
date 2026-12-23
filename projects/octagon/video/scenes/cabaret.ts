@@ -1,4 +1,4 @@
-import {loadClips,useClips} from '@pve/engine/clips'
+import {loadClips,useClips,type Atlas} from '@pve/engine/clips'
 import type * as THREE from 'three'
 import { Scene, perRenderer, type Frame } from '@pve/engine/scene'
 import { Layer2D } from '@pve/engine/gl'
@@ -6,7 +6,7 @@ import { draw } from './_score'
 
 type Cell = {x:number,y:number,w:number,h:number,sx:number,sy:number,sw:number,sh:number,src:string,sign?:number[],mouth?:string,index?:number}
 type Score = {phrases:{text:string,start:number,end:number,chars:number[],sounds:string[],onsets:number[]}[],words:[number,string][],lead:number[],snare:number[],gong:number[],kick:number[],bass:number[],hat:number[]}
-export type Library = {db:Record<string,Cell[]>, ims:Record<string,CanvasImageSource>, frames:Record<string,[CanvasImageSource,number,number,number,number]>, q:Score}
+export type Library = {puppet?:(i:number)=>HTMLCanvasElement,db:Record<string,Cell[]>, ims:Record<string,CanvasImageSource>, frames:Record<string,[CanvasImageSource,number,number,number,number]>, q:Score}
 const cache=perRenderer(async ctx=>{
  const path=ctx.assets, get=(file:string)=>fetch(path+file+'.json').then(r=>r.json())
  const compact=useClips()
@@ -24,7 +24,32 @@ const cache=perRenderer(async ctx=>{
  const clips=async()=>{
    await banks
  if(compact){
+   let poses:Atlas|undefined
    await loadClips((key,clip,a)=>{
+     if(key==='poses'){poses=a;return}
+     if(key==='vox'){
+       if(!poses)throw Error('Missing vocal poses')
+       const body=poses
+       // Flatten just the current pose and expression so shadows, opacity
+       // and filters apply once, including when two singers overlap.
+       const cv=document.createElement('canvas')
+       cv.width=body.w;cv.height=body.h
+       const ctx=cv.getContext('2d',{willReadFrequently:true})!
+       let previous=-1
+       lib.puppet=(i)=>{
+         if(i===previous)return cv
+         const pose=Math.floor((i%60)/6), cell=lib.db.vox![i]!
+         const place=(bank:Atlas,n:number,x:number,y:number,w:number,h:number)=>{
+           ctx.drawImage(bank.canvas,n%bank.cols*bank.w,Math.floor(n/bank.cols)*bank.h,bank.w,bank.h,x,y,w,h)
+         }
+         ctx.clearRect(0,0,body.w,body.h)
+         place(body,pose,0,0,body.w,body.h)
+         const sx=body.w/720, sy=body.h/400
+         place(a,i,(cell.x-72)*sx,(cell.y-32)*sy,144*sx,140*sy)
+         previous=i
+         return cv
+       }
+     }
      lib.ims[key]=a.canvas
      for(let i=0;i<clip.frames;i++){
        const x=i%a.cols*a.w,y=Math.floor(i/a.cols)*a.h

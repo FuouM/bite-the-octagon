@@ -2,9 +2,13 @@
 
 ## Live player
 
-The [playback manifest](live/index.json) lists the WebM files and the time by which each take must be ready. The player fetches up to four clips at once and decodes one at a time. The audio mix and cue positions are unchanged.
+The [playback manifest](live/hd/index.json) lists the WebM files and the time by which each take must be ready. The player fetches up to four clips at once and decodes one at a time. The audio mix and cue positions are unchanged.
 
 The opening uses the wire clip. The player prepares the vocal cutouts next, including the custom mouth and blink combinations. The 27 held backgrounds share one JPEG sheet. The B arrangement uses 29 of the 32 original takes. The unused takes stay available for editing. Recheck the playback manifest when changing the arrangement or switching panel versions.
+
+### Live singer
+
+The live puppet combines ten [HD poses](live/poses.webm) keyed from Mortdani’s 1080p blue-screen footage with 120 [expression patches](live/expressions.webm) from the original puppet. Each pose has six mouth shapes and two blink states. The source frame numbers in pose order are 50, 131, 237, 322, 479, 515, 36, 637, 451 and 543. The player composites one pose at a time at 1280×720 on desktop or 960×540 on mobile. Run `bun webm/check-cues.ts` from the root to check the live arrangement.
 
 ## Original editing clips
 

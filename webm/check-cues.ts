@@ -7,11 +7,12 @@ const root=resolve(import.meta.dir,'..')
 const read=(file:string)=>JSON.parse(readFileSync(resolve(root,file+'.json'),'utf8'))
 const {video,timing}=read('projects/octagon/site/inputs')
 const assets=(file:string)=>read('projects/octagon/video/assets/'+file)
-const manifest=read('webm/clips/live/index')
+const manifest=read('webm/clips/live/hd/index')
 const db={},ims={'peek.png':true,'stop.png':true},frames={}
 for(let i=0;i<27;i++)ims['bg'+i+'.jpg']=true
 for(const [key,clip] of Object.entries(manifest)){
   ims[key]=key
+  if(key==='poses')continue
   if(clip.sequence){
     for(const file of clip.sequence)frames[file]=[key,0,0,0,0]
   }else{
@@ -29,6 +30,7 @@ const canvas=new Proxy({
   restore(){if(--depth<0)throw Error('Unmatched restore at '+time)},
   drawImage(src){
     if(src===true)return
+    if(src==='vox' && (!manifest.poses||manifest.poses.at>time))throw Error('Missing vocal pose at '+time)
     if(!src||manifest[src].at>time){
       const msg='Unavailable '+src
       if(!misses.has(msg))console.error(msg,'at',time)

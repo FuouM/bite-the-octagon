@@ -272,7 +272,8 @@ export function draw(c:C,L:Library,f:Frame,id:string){
  function cut(name:string,i:number,x:number,y:number,h:number,r=0,flip=1){
    const list=db[name],v=name==='j'?jackFrame(i):list[max(0,min(list.length-1,round(i)))],m=h/v.h
    point(x,y,r,flip*m,m)
-   c.drawImage(ims[v.src],v.sx,v.sy,v.sw,v.sh,-v.x,-v.y,v.w,v.h)
+   if(name==='vox' && L.puppet)c.drawImage(L.puppet(round(i)),-v.x,-v.y,v.w,v.h)
+   else c.drawImage(ims[v.src],v.sx,v.sy,v.sw,v.sh,-v.x,-v.y,v.w,v.h)
    done()
  }
  // Whole numbers refer to the original strip. Half steps use the actual intervening

@@ -151,7 +151,7 @@ async function atlas(clip:Clip,data:Uint8Array,cols?:number){
   }
   // Limit the fallback to a single mobile-safe texture per take.
   const divisor=clip.planar ? Math.max(1,clip.width/(clip.frames>100?320:mobile()?608:768)) :
-    clip.sized ? (mobile() && clip.file!=='live/vox.webm' ? (clip.file.startsWith('live/j') ? 2 : 4/3) : 1)
+    clip.sized ? (mobile() && clip.file!=='live/expressions.webm' ? (clip.file.startsWith('live/j') ? 2 : 4/3) : 1)
     : mobile()?4:2;
   const w=Math.ceil(clip.width/divisor),h=Math.ceil(clip.height/divisor);
   const across=cols||Math.ceil(Math.sqrt(clip.frames*h/w));
@@ -243,7 +243,7 @@ function request(file:string){
 type Entry=[string,Clip];
 let plan:Promise<Entry[]>|undefined;
 export function primeClips(){
-  if(!plan)plan=request('live/index.json?v=heart').then(data=>{
+  if(!plan)plan=request('live/hd/index.json').then(data=>{
     const index:Record<string,Clip>=JSON.parse(new TextDecoder().decode(data));
     const list=Object.entries(index).sort((a,b)=>a[1].at-b[1].at);
     for(const [,clip] of list)if(mobile()&&clip.mobile)Object.assign(clip,clip.mobile);
