@@ -39,7 +39,7 @@ While the player has nothing to draw (before Play, and in a pause), it draws the
 
 ## Clock
 
-The song time comes from the audio clock through `SoundClock` (`app/src/ui/sound-clock.ts`). A browser moves the audio clock in steps. In Firefox the steps of an `AudioContext` are 12 to 29 ms and those of an `<audio>` element 40 ms, so a picture drawn at the raw time repeats frames and jumps. `SoundClock` runs on the page clock between the steps and follows the sound. The studio and the movie page use it too. Code that draws the song reads `StudioAudioEngine.frameTime(now)`, with the time of the animation frame.
+The song time comes from the audio clock through `SoundClock` (`app/src/ui/sound-clock.ts`). A browser moves the audio clock in steps. In Firefox the steps of an `AudioContext` are 12 to 29 ms and those of an `<audio>` element 40 ms, so a picture drawn at the raw time repeats frames and jumps. `SoundClock` runs on the page clock between the steps and follows the sound. The studio and the movie page use it too. Code that draws the song reads `StudioAudioEngine.frameTime(now)`, with the time of the animation frame. Safari can take long to start the audio context. The song time stands still until the sound starts, and a pause in that time cancels the start.
 
 ## Load errors
 

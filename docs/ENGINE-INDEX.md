@@ -757,17 +757,17 @@ GL plumbing on top of three.js: HDR render targets, fullscreen shader passes, a 
 - class `class GlitchPass` gl.ts:218 — Fullscreen digital glitch, slice displacement, and RGB split post-effect.
   - render(), dispose()
 - fn `scaleContext2D(c: CanvasRenderingContext2D, s: number)` gl.ts:263 — Make a 2D context draw in logical px on a backing store `s` times larger: a base transform of `s`, and setTra…
-- fn `setLayerRenderer(r: THREE.WebGLRenderer)` gl.ts:291 — Engine: the renderer that `Layer2D` layers with `gpu: true` decode on.
-- class `class Layer2D` gl.ts:330 — A 1920x1080 (logical) Canvas2D surface uploaded as an sRGB texture (decoded to linear when sampled).
+- fn `setLayerRenderer(r: THREE.WebGLRenderer)` gl.ts:292 — Engine: the renderer that `Layer2D` layers with `gpu: true` decode on.
+- class `class Layer2D` gl.ts:331 — A 1920x1080 (logical) Canvas2D surface uploaded as an sRGB texture (decoded to linear when sampled).
   - canvas, ctx, texture, clear(), upload(), dispose()
-- fn `makeCanvas(w = W, h = H, scale = SCALE, o: { readback?: boolean } = {}): { cv: HTMLCanvasElement; c: CanvasRenderingContext2D }` gl.ts:399 — A scaled Canvas2D and context for CPU-side rasterization.
-- fn `canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, o: { anisotropy?: number; wrapS?: THREE.Wrapping; repeat?: [number, …` gl.ts:411 — A texture of a picture that `draw` paints once on a new w x h canvas (device px, no scale), in sRGB colours.
-- fn `clearRT(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget | null, rgb: [number, number, number] = [0, 0, 0], a = 1)` gl.ts:428 — Clear a render target to a linear colour.
-- const `MISSING_CELLS = 8` gl.ts:440 — Default cells along the longest side of a mesh.
-- fn `missingMaterial(cell: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial` gl.ts:449 — Object-space unlit magenta and black (#ff00ff / #000000) checkerboard material.
-- fn `cellOfMesh(mesh: THREE.Mesh): number` gl.ts:478 — The cell size of a mesh: its longest object-space side over `MISSING_CELLS`.
-- fn `setMissing(root: THREE.Object3D, on: boolean, cell?: number)` gl.ts:492 — Swaps the materials of every mesh under `root` for the missing-texture checker, or back to the ones they had.
-- fn `missingAt(root: THREE.Object3D, spans: readonly (readonly [number, number])[], t: number, cell?: number)` gl.ts:509 — `setMissing` from time spans `[from, to)`: the object shows the checker while t is in a span.
+- fn `makeCanvas(w = W, h = H, scale = SCALE, o: { readback?: boolean } = {}): { cv: HTMLCanvasElement; c: CanvasRenderingContext2D }` gl.ts:400 — A scaled Canvas2D and context for CPU-side rasterization.
+- fn `canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, o: { anisotropy?: number; wrapS?: THREE.Wrapping; repeat?: [number, …` gl.ts:412 — A texture of a picture that `draw` paints once on a new w x h canvas (device px, no scale), in sRGB colours.
+- fn `clearRT(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget | null, rgb: [number, number, number] = [0, 0, 0], a = 1)` gl.ts:429 — Clear a render target to a linear colour.
+- const `MISSING_CELLS = 8` gl.ts:441 — Default cells along the longest side of a mesh.
+- fn `missingMaterial(cell: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial` gl.ts:450 — Object-space unlit magenta and black (#ff00ff / #000000) checkerboard material.
+- fn `cellOfMesh(mesh: THREE.Mesh): number` gl.ts:479 — The cell size of a mesh: its longest object-space side over `MISSING_CELLS`.
+- fn `setMissing(root: THREE.Object3D, on: boolean, cell?: number)` gl.ts:493 — Swaps the materials of every mesh under `root` for the missing-texture checker, or back to the ones they had.
+- fn `missingAt(root: THREE.Object3D, spans: readonly (readonly [number, number])[], t: number, cell?: number)` gl.ts:510 — `setMissing` from time spans `[from, to)`: the object shows the checker while t is in a span.
 - types: `BlendMode` :160, `GlitchOptions` :202
 
 ## @pve/engine/glsl/common

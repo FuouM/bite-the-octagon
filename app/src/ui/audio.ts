@@ -27,6 +27,10 @@ export class StudioAudioEngine {
   private loopRange: [number, number] | null = null;
   private isBufferReady = false;
   private fallbackSeeking = false;
+  /** `play` waits for the browser to start the audio context: the song time stands still until the sound starts. */
+  private starting = false;
+  /** Counts the starts and pauses: a `play` that waited knows that a later call replaced it. */
+  private startSeq = 0;
   private clock = new SoundClock();
 
   /** Resolves when the mix is decoded to a buffer (or Web Audio failed and the HTML5 element plays on). */
@@ -48,6 +52,11 @@ export class StudioAudioEngine {
 
     this.fallbackAudio.addEventListener('seeked', () => {
       this.fallbackSeeking = false;
+    });
+
+    // Safari drops a seek of an element that has no metadata yet: the element takes the time when it has it
+    this.fallbackAudio.addEventListener('loadedmetadata', () => {
+      if (this.fallbackSeeking) this.fallbackAudio.currentTime = this.currentT;
     });
 
     this.fallbackAudio.addEventListener('ended', () => {
@@ -129,6 +138,7 @@ export class StudioAudioEngine {
   }
 
   get currentTime(): number {
+    if (this.starting) return this.currentT;
     if (this.isBufferReady && this.ctx && this.isPlaying) {
       const elapsed = this.ctx.currentTime - this.startTime;
       let t = this.startOffset + elapsed * this.rate;
@@ -213,27 +223,46 @@ export class StudioAudioEngine {
     this.isPlaying = true;
     this.clock.reset();
 
-    if (this.ctx && this.ctx.state === 'suspended') {
+    // The context can run before `resume` resolves (Safari takes long): its clock counts only from `playAt`. A pause in
+    // this time cancels the start. (Safari on iOS also has the state 'interrupted', after a call or a locked screen.)
+    const seq = ++this.startSeq;
+    if (this.ctx && this.ctx.state !== 'running') {
+      this.starting = true;
       await this.ctx.resume().catch(() => {});
+      if (seq !== this.startSeq) return;
+      this.starting = false;
     }
 
     if (this.isBufferReady && this.buffer && this.ctx) {
       this.playAt(this.currentT);
     } else {
-      this.fallbackAudio.currentTime = this.currentT;
+      this.seekFallback();
       this.fallbackAudio.play().catch(() => {});
     }
+  }
+
+  /** Moves the HTML5 element to the song time (at once, or when it has its metadata). */
+  private seekFallback() {
+    this.fallbackSeeking = true;
+    if (this.fallbackAudio.readyState > 0) this.fallbackAudio.currentTime = this.currentT;
   }
 
   pause() {
     if (!this.isPlaying) return;
     this.isPlaying = false;
+    this.startSeq++;
+    if (this.starting) {
+      // no sound yet: the song stays where it is
+      this.starting = false;
+      this.clock.reset();
+      return;
+    }
     if (this.isBufferReady && this.ctx) {
       const elapsed = this.ctx.currentTime - this.startTime;
       this.currentT = Math.min(this.duration || Infinity, this.startOffset + elapsed * this.rate);
       this.stopBufferSource();
     } else {
-      this.currentT = this.fallbackAudio.currentTime;
+      if (!this.fallbackSeeking) this.currentT = this.fallbackAudio.currentTime;
       this.fallbackAudio.pause();
     }
     // the frame on the screen stays: the audio clock can be a step behind it
@@ -251,7 +280,9 @@ export class StudioAudioEngine {
     this.currentT = Math.max(0, Math.min(dur - 0.001, targetT));
     this.clock.reset();
 
-    if (this.isBufferReady && this.buffer && this.ctx) {
+    if (this.starting) {
+      // `play` starts the sound at currentT
+    } else if (this.isBufferReady && this.buffer && this.ctx) {
       if (this.isPlaying) {
         // Zero-latency instant buffer jump with fast 3ms crossfade to prevent pops
         this.playAt(this.currentT);
@@ -259,8 +290,7 @@ export class StudioAudioEngine {
         this.startOffset = this.currentT;
       }
     } else {
-      this.fallbackSeeking = true;
-      this.fallbackAudio.currentTime = this.currentT;
+      this.seekFallback();
       if (this.isPlaying) {
         this.fallbackAudio.play().catch(() => {});
       }

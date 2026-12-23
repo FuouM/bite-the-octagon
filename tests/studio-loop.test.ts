@@ -7,12 +7,13 @@ import { StudioLoop, type LoopRange } from '../app/src/ui/loop';
 
 interface Clock {
   currentTime: number;
+  state: AudioContextState;
 }
 
 /** A StudioAudioEngine with a decoded 12 s buffer on a fake clock (the constructor needs a browser, so it does not run). */
 function audioEngine(playing: boolean): { audio: StudioAudioEngine; clock: Clock } {
   const audio = Object.create(StudioAudioEngine.prototype) as StudioAudioEngine;
-  const clock: Clock = { currentTime: 0 };
+  const clock: Clock = { currentTime: 0, state: 'running' };
   Object.assign(audio, {
     ctx: clock,
     buffer: { duration: 12 },
