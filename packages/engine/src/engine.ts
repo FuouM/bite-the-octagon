@@ -107,6 +107,22 @@ export class Engine {
   /** Share of the last frame's extra sub-frames (beyond the first set) actually shaded (1 = every tile). */
   lastShaded = 1;
   readonly finalRT = new THREE.WebGLRenderTarget(PW, PH, { type: THREE.UnsignedByteType, depthBuffer: false });
+  // Live player only. Keep the renderer, audio session and decoded scene bank.
+  // The export and tile-refinement paths still use the original project size.
+  resizePlayer(scale: number) {
+    const width = W * scale, height = H * scale;
+    if (this.canvas.width === width && this.canvas.height === height) return;
+    const post = new Post(scale);
+    this.post.dispose();
+    this.post = post;
+    this.renderer.setRenderTarget(null);
+    for (const target of [...this.rts, ...this.overRTs, this.mixRT, this.sumRT, this.newRT, this.avgRT]) {
+      target.setSize(width, height);
+    }
+    this.renderer.setSize(width, height, false);
+    this.lastT = -1;
+  }
+
   // Single opaque scenes can feed the same post shader directly. Exports,
   // transitions and motion blur still use the normal render targets.
   liveLayer(t: number, cpuOnly: boolean): HTMLCanvasElement | null {

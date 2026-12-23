@@ -167,3 +167,15 @@ test('a real waiting event holds the recovered position through buffering', asyn
   element.dispatchEvent(new Event('playing'));
   expect(advance(1000)).toBe(13);
 });
+
+test('switching resolution rebuilds the post shaders at the selected pixel scale', async () => {
+  const { Post } = await import('../packages/engine/src/post.ts');
+  for (const scale of [.5, 1, 2, .5]) {
+    const post = new Post(scale);
+    for (const pass of [post.prefilter, post.final]) {
+      expect(pass.mat.fragmentShader).toContain(`const float PX_SCALE = ${scale.toFixed(1)};`);
+    }
+    expect(post.mips[0].width).toBe(960);
+    post.dispose();
+  }
+});

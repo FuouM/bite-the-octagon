@@ -70,7 +70,7 @@ export class Post {
   readonly mips: THREE.WebGLRenderTarget[] = [];
   readonly ups: THREE.WebGLRenderTarget[] = [];
 
-  constructor() {
+  constructor(scale = SCALE) {
     // the bloom pyramid stays at the logical resolution at every output scale (same radii, same look)
     let w = W >> 1, h = H >> 1;
     for (let i = 0; i < MIPS; i++) {
@@ -83,10 +83,10 @@ export class Post {
       void main() {
         // 4-tap box downsample + soft threshold on luminance
         vec3 c = vec3(0.0);
-${SCALE === 1 ? `        c += texture(src, vUv + texel * vec2(-1, -1)).rgb; c += texture(src, vUv + texel * vec2(1, -1)).rgb;
+${scale === 1 ? `        c += texture(src, vUv + texel * vec2(-1, -1)).rgb; c += texture(src, vUv + texel * vec2(1, -1)).rgb;
         c += texture(src, vUv + texel * vec2(-1, 1)).rgb;  c += texture(src, vUv + texel * vec2(1, 1)).rgb;
         c *= 0.25;` : `        // output scale > 1: the same 4x4-logical-px box from a SCALE x larger source, as 2x2-texel bilinear taps
-        const int N = ${SCALE * 2};
+        const int N = ${scale * 2};
         for (int j = 0; j < N; j++) for (int i = 0; i < N; i++)
           c += texture(src, vUv + texel * (vec2(float(i), float(j)) * 2.0 - float(N - 1)) / PX_SCALE).rgb;
         c /= float(N * N);`}
@@ -96,7 +96,7 @@ ${SCALE === 1 ? `        c += texture(src, vUv + texel * vec2(-1, -1)).rgb; c +=
         rq = rq * rq / (4.0 * knee + 1e-5);
         float w = max(rq, l - threshold) / max(l, 1e-5);
         fragColor = vec4(c * w, 1.0);
-      }`, { src: { value: null }, texel: { value: new THREE.Vector2() }, threshold: { value: 1 }, knee: { value: 0.5 } });
+      }`, { src: { value: null }, texel: { value: new THREE.Vector2() }, threshold: { value: 1 }, knee: { value: 0.5 } }, { scale });
     this.down = new FSPass(/* glsl */ `
       uniform sampler2D src; uniform vec2 texel;
       void main() {
@@ -150,7 +150,7 @@ ${SCALE === 1 ? `        c += texture(src, vUv + texel * vec2(-1, -1)).rgb; c +=
         col *= (1.0 - fade);
         vec3 s = toSRGB(sat(col));
         // film grain: two scales, stronger in mid-tones
-${SCALE === 1 ? `        float g1 = hash12(gl_FragCoord.xy + fract(time * 13.37) * 1000.0) - 0.5;
+${scale === 1 ? `        float g1 = hash12(gl_FragCoord.xy + fract(time * 13.37) * 1000.0) - 0.5;
         float g2 = hash12(floor(gl_FragCoord.xy / 2.0) + fract(time * 7.13) * 1000.0) - 0.5;` : `        // output scale > 1: the fine grain is per physical px with its amplitude raised by PX_SCALE so its
         // power per logical px (what survives a downscale) matches 1x; the coarse grain keeps 2x2-logical-px cells
         float g1 = (hash12(gl_FragCoord.xy + fract(time * 13.37) * 1000.0) - 0.5) * PX_SCALE;
@@ -165,7 +165,7 @@ ${SCALE === 1 ? `        float g1 = hash12(gl_FragCoord.xy + fract(time * 13.37)
       exposure: { value: 1 }, bloom: { value: 0.5 }, halation: { value: 0.2 }, ca: { value: 1 }, grain: { value: 0.05 },
       vignette: { value: 0.3 }, hud: { value: 1 }, fade: { value: 0 }, flash: { value: 0 }, time: { value: 0 },
       zoom: { value: 1 }, invert: { value: 0 }, shake: { value: new THREE.Vector2() }, res: { value: new THREE.Vector2(W, H) },
-    });
+    }, { scale });
   }
 
   /** Apply the chain: src (HDR linear) -> out (sRGB 8-bit target or screen). */

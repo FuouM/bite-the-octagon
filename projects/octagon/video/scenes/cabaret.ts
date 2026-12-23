@@ -75,7 +75,6 @@ const cache=perRenderer(async ctx=>{
          const sx=body.w/720, sy=body.h/400
          const patch=(n:number)=>ctx.drawImage(patches.getFrame!(n),Math.round((cell.x-72)*sx),Math.round((cell.y-28)*sy),144*sx,160*sy)
          patch(i%60)
-         if(i>=60)patch(60+pose)
          previous=i
          return articulate(cv,output,i,cell.y)
        }
@@ -127,6 +126,12 @@ export default class Cabaret extends Scene{
   bank!:Awaited<ReturnType<typeof cache>>
   override async init(){this.bank=await cache(this.ctx)}
   override drawLayer(f:Frame){
+    const width = this.ctx.renderer.domElement.width
+    if(this.bank.layer.canvas.width!==width){
+      this.bank.layer.dispose()
+      this.bank.layer.canvas.width=0
+      this.bank.layer=new Layer2D(1920,1080,width/1920)
+    }
     const {layer,lib}=this.bank
     layer.clear('#100f14')
     let post

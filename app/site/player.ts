@@ -4,9 +4,7 @@ import { stream, useClips } from '@pve/engine/clips';
 // jumps, volume, loop, speed, video, subtitles (language, word highlight), the options of the project
 // (projects/<id>/video/player.ts), resolution (0.5x, 1x, 2x), fullscreen, the Theme menu and keyboard shortcuts. The look
 // is SoulWindow (./player.css); the transport and its seek bar are shared with the studio (../src/ui/fs-controls.ts).
-// Resolution is the engine's output SCALE, which it reads once from the page URL: a change reloads the page
-// at the same song time. A video is a project: the palette is baked into the engine modules, so a change of video
-// loads the page again with ?project=.
+// Resolution changes reuse the current project. Changing projects loads a new page.
 import { Engine, type AdaptiveSampling } from '@pve/engine/engine';
 import type { PlayerOption, SubtitleStyle } from '@pve/engine/options';
 import { PW, PH, SCALE } from '@pve/engine/gl';
@@ -178,8 +176,8 @@ async function main() {
     (matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/.test(navigator.userAgent)));
   const appleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const guardHD = appleTouch && SCALE >= 1;
-  const audio = new StudioAudioEngine(inputs.mix, undefined, () => ended(), (f) => loader?.audio(f), nativeMedia, 8000, guardHD);
+  let guardHD = appleTouch && SCALE >= 1;
+  const audio = new StudioAudioEngine(inputs.mix, undefined, () => ended(), (f) => loader?.audio(f), nativeMedia, 8000, appleTouch);
   void audio.ready.then(() => loader?.audio(1, true));
 
   // the options of the project (a remembered choice takes effect before the first scene loads) and the look of its subtitles
@@ -421,7 +419,7 @@ async function main() {
     toggleFull();
   });
 
-  // resolution: the page reloads at the same song time
+  // Resize in place so iOS retains the original user gesture and media clock.
   const res = $<HTMLSelectElement>('res');
   res.innerHTML = RESOLUTIONS.map((s) => `<option value="${s}"${s === SCALE ? ' selected' : ''}>${s}\u00d7  ${1920 * s}\u00d7${1080 * s}</option>`).join('');
   res.addEventListener('change', () => {
@@ -429,7 +427,15 @@ async function main() {
     u.searchParams.set('project', id);
     u.searchParams.set('scale', res.value);
     u.searchParams.set('t', t.toFixed(2));
-    location.assign(u);
+    const scale = Number(res.value);
+    clearFence();
+    engine.resizePlayer(scale);
+    guardHD = appleTouch && scale >= 1;
+    nextDraw = retryAt = retryDraw = lastPaint = cost = errors = 0;
+    dirty = true;
+    $('mon-res').textContent = `[16:9 · ${canvas.width}×${canvas.height}]`;
+    res.blur();
+    history.replaceState(history.state, '', u);
   });
 
   // ---------------------------------------------------------------- subtitles
@@ -738,7 +744,7 @@ async function main() {
       monFps.textContent = fps;
       monMs.textContent = ms;
       // the group box title is not on the screen in fullscreen: the bar carries the same numbers
-      stat.textContent = `${project.title} \u00b7 ${PW}\u00d7${PH} \u00b7 ${fps} \u00b7 ${ms}${audio.playbackRate !== 1 ? ` \u00b7 ${audio.playbackRate}\u00d7` : ''}`;
+      stat.textContent = `${project.title} \u00b7 ${canvas.width}\u00d7${canvas.height} \u00b7 ${fps} \u00b7 ${ms}${audio.playbackRate !== 1 ? ` \u00b7 ${audio.playbackRate}\u00d7` : ''}`;
     }
   };
   // A stalled display callback must not strand the transport. Use the same
@@ -751,7 +757,7 @@ async function main() {
     finally { lastTick = performance.now(); }
   };
   requestAnimationFrame(tick);
-  if (guardHD) {
+  if (appleTouch) {
     window.setInterval(() => {
       if (document.hidden || (!audio.playing && !shownPlaying && !dirty)) return;
       const now = performance.now();
