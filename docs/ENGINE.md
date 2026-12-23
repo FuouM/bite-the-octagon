@@ -572,6 +572,22 @@ A step where the whole figure switches gives no `jump` and no `slide`. Two kinds
 
 `pve rig check --range` counts these steps on a summary line. With `--json`, `switches` lists them (`clip`, `n`, `t`, `why`: `cut` or `pose`). `pve rig film` writes `(pose switch)` or `(cut switch)` on the tile. A jump on a deliberate snap of one limb is still a fault: read the time and decide.
 
+### The character page
+
+The character page shows one rig large while you edit its code. Start the dev server (`cd app && bunx --bun vite`) and open `http://localhost:5173/character.html`, or press "Characters" in the studio. `?c=igaku/rig` opens one character, and `?scale=2` draws at 3840x2160.
+
+The list has every scene file whose default export is `rigBoard(...)`, of every project. So a character needs one rig file (see "The rig alone") and no clip in `video.json`.
+
+- Save: the page loads the new version of the rig and swaps it for the old one. The pose, the time, the zoom and the settings stay. A change to a file that the rig imports counts too, also in `packages/`.
+- Errors: when the new code does not compile, or its draw throws, the last good version stays and the message shows over it. The next save tries again.
+- Layout: One, Turnaround (five turns), Faces (each `expr`) and Poses (each named pose).
+- Compare: the version before the last save, a pinned version, or another character, next to the current one. Hold `B` to see the other version in the same place.
+- Bones: the limbs and joints of the probe. A red ring marks each fault of `poseIssues`.
+- Settings: the `params` of the rig. Copy gives the changed settings as the fields of a pose.
+- Mouse and keys: drag turns, Shift and drag moves, the wheel zooms, a double click resets the view. Space plays, the arrows step one frame.
+
+How it works: each version runs in its own hidden frame (`app/src/character/frame.ts`). The page removes the frame of an old version, and this frees its canvases and its WebGL context. The page has no Vite client, so the "full-reload" message of Vite does not reach it. Its own events come from `app/scripts/api-character.ts`.
+
 ## Assets
 
 `video/library.json` is the asset registry of a project. Each file that a scene, the engine or the player reads has one line: a stable id, a kind (`footage`, `image`, `audio`, `font`, `model`, `data`, `text`, `code`, `set`), the path under `video/assets/`, its SHA-256 and size, marks (tags, rating, flag, bin, notes), rights (`use`, `private`, source, author, licence) and media facts from ffprobe. A set is one asset for a folder of files of one family (a glyph per file).

@@ -71,6 +71,17 @@
     --chat-4: #9333ea;
     --chat-5: #0e7490;
     --chat-6: #be185d;
+
+    /* character page: the backdrops, labels and bones of the picture (the same in every theme) */
+    --ch-around: #26262b;
+    --ch-paper: #f4f1ea;
+    --ch-grey: #8b8b93;
+    --ch-night: #1d1b30;
+    --ch-black: #000000;
+    --ch-ink: #2b2833;
+    --ch-chalk: #d8d4e4;
+    --ch-bone: #1f6fd1;
+    --ch-fault: #e6192e;
   }
 
   :root[data-theme="dark"] {

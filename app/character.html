@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>pve characters</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
+<link rel="stylesheet" href="/src/ui/styles/character.css" />
+</head>
+<body>
+<div class="daw-app">
+  <header class="daw-menubar" id="menubar">
+    <span class="daw-brand"><span>PVE</span> <span class="daw-chip daw-chip--accent">CHARACTER</span></span>
+    <select id="board" aria-label="Character"></select>
+    <span class="daw-chip" id="status" role="status">Loading</span>
+    <span class="sw-muted ch-saved" id="saved"></span>
+    <div class="daw-menubar-right" id="menu-right">
+      <a class="daw-menu-btn" id="studio" title="Open the video in the studio">Studio</a>
+    </div>
+  </header>
+
+  <div class="ch-body">
+    <div class="ch-main group-box">
+      <div class="ch-bar">
+        <span id="layout"></span>
+        <span id="frame"></span>
+        <label class="daw-player-field">Compare with
+          <select id="compare"></select>
+        </label>
+        <button class="win-button" id="pin" title="Keep the version on the screen to compare later saves with it">Pin this version</button>
+        <span class="ch-gap"></span>
+        <label class="daw-player-field">Backdrop
+          <select id="backdrop">
+            <option value="paper">Paper</option>
+            <option value="grey">Grey</option>
+            <option value="night">Night</option>
+            <option value="black">Black</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+        <button class="win-button" id="bones" aria-pressed="false" title="Show the limbs and joints, and ring the faults of the pose">Bones</button>
+        <button class="win-button" id="png" title="Save the picture as a PNG">Save PNG</button>
+      </div>
+      <div class="ch-stage" id="stage" tabindex="0" aria-label="Character. Drag to turn, Shift and drag to move, scroll to zoom, double-click to reset">
+        <canvas id="canvas"></canvas>
+        <pre class="ch-error" id="error" hidden></pre>
+      </div>
+      <div class="daw-player-controls" id="controls">
+        <div class="daw-transport">
+          <button class="daw-tbtn" id="play" title="Play or pause (Space)" aria-label="Play"></button>
+          <span class="daw-player-time" id="time"></span>
+          <label class="daw-player-field">Pose
+            <select id="pose"></select>
+          </label>
+          <label class="daw-player-field">Speed
+            <select id="speed">
+              <option value="0.1">0.1x</option>
+              <option value="0.25">0.25x</option>
+              <option value="0.5">0.5x</option>
+              <option value="1">1x</option>
+            </select>
+          </label>
+          <span class="ch-gap"></span>
+          <span class="sw-muted ch-hint">Drag: turn · Shift+drag: move · Scroll: zoom · Hold B: before</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="ch-side group-box">
+      <div class="group-box-title"><span>Pose settings</span></div>
+      <div class="ch-side-bar">
+        <input class="input-field" id="filter" type="search" placeholder="Filter settings" aria-label="Filter settings" />
+        <button class="win-button" id="copy" title="Copy the changed settings as code for a scene">Copy</button>
+        <button class="win-button" id="reset" title="Back to the pose as it is written">Reset</button>
+      </div>
+      <div class="ch-settings" id="settings"></div>
+    </div>
+  </div>
+  <div id="frames" hidden></div>
+</div>
+<script type="module" src="/src/character/main.ts"></script>
+</body>
+</html>

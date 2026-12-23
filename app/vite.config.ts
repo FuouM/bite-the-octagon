@@ -14,6 +14,7 @@ import { assetCacheApi } from './scripts/api-assetcache';
 import { assetsApi, libraryChange, pageUrls, rememberLibrary } from './scripts/api-assets';
 import { swfApi } from './scripts/api-swf';
 import { announcePicture, paeApi } from './scripts/api-pae';
+import { characterPreview } from './scripts/api-character';
 import { projectInputs } from './scripts/inputs';
 import { clipParamAssets, closure, inputsHash, sceneVersions, showsPaeCuts } from './scripts/versions';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
@@ -206,7 +207,7 @@ export default defineConfig({
   publicDir: 'public',
   // PVE_VITE_CACHE: the private dependency cache of a headless command's server (packages/cli/src/browser.ts ensureServer)
   cacheDir: process.env.PVE_VITE_CACHE,
-  plugins: [projects(), soulwindow(SW_OPTIONS)],
+  plugins: [characterPreview(), projects(), soulwindow(SW_OPTIONS)],
   // swfkit has three as a peer: one three for the page, not its own copy.
   resolve: { dedupe: ['three'] },
   // swfkit ships its TypeScript sources: the page compiles them as its own files, the pre-bundle of dependencies
