@@ -1,5 +1,13 @@
 # Bite the Octagon V9 · WebM clips
 
+## Live player
+
+The [playback manifest](live/index.json) lists the WebM files and the time by which each take must be ready. The player fetches up to four clips at once and decodes one at a time. The audio mix and cue positions are unchanged.
+
+The opening uses the wire clip. The player prepares the vocal cutouts next, including the custom mouth and blink combinations. The 27 held backgrounds share one JPEG sheet. The B arrangement uses 28 of the 32 original takes. The unused takes stay available for editing. Recheck the playback manifest when changing the arrangement or switching panel versions.
+
+## Original editing clips
+
 The 27 transparent clips are cropped from the performer sheets using their native cell dimensions. Use a VP9 alpha decoder such as libvpx-vp9. Some players display transparency against black. The j and jmid banks are split by named take. The other five clips cover the intro, street and three continuous runs of moving backgrounds. The held room illustrations, sign and Elmo stills remain in the original PVE assets.
 
 The 12 fps and 15 fps sequences follow the scene sampling rates. For banks triggered by cues without a source clock, 30 fps is a preview rate. Use the cell numbers, offsets and original TypeScript cues for exact placement and timing. The cutouts keep their native pixel size, which can differ from their display size.

@@ -1,4 +1,4 @@
-import {loadClips,useClips,mobile} from '@pve/engine/clips'
+import {loadClips,useClips} from '@pve/engine/clips'
 import type * as THREE from 'three'
 import { Scene, perRenderer, type Frame } from '@pve/engine/scene'
 import { Layer2D } from '@pve/engine/gl'
@@ -9,20 +9,20 @@ type Score = {phrases:{text:string,start:number,end:number,chars:number[],sounds
 export type Library = {db:Record<string,Cell[]>, ims:Record<string,CanvasImageSource>, frames:Record<string,[CanvasImageSource,number,number,number,number]>, q:Score}
 const cache=perRenderer(async ctx=>{
  const path=ctx.assets, get=(file:string)=>fetch(path+file+'.json').then(r=>r.json())
+ const compact=useClips()
  const lib:Library={ims:{},frames:{},db:{},q:await get('cues')}
- await Promise.all(['Song','Lead','Fat','Cond','Brush','Fell'].map(async k=>{
+ const fonts=Promise.all(['Song','Lead','Fat','Cond','Brush','Fell'].map(async k=>{
     const face=await new FontFace('Oct'+k,'url("'+path+k+(k==='Song'?'.otf':'.ttf')+'")').load()
     document.fonts.add(face)
  }))
- const compact=useClips()
  const files=new Set<string>(['stop.png','peek.png'])
- await Promise.all(['j','jmid','lead','left','right','duoA','duoB','hat','blue','red','pink','vox','throw'].map(async k=>{
+ const banks=Promise.all(['j','jmid','lead','left','right','duoA','duoB','hat','blue','red','pink','vox','throw'].map(async k=>{
     const data:Cell[]=await get(k)
     lib.db[k]=data
     if(!compact)for(const row of data)files.add(row.src)
  }))
- for(const [s,first,last] of [['in',0,45],['bg',0,26],['m',182,207],['m',209,227],['m',247,271],['st',0,43]] as const)
-    if(!compact||s==='bg') for(let i=first;i<=last;i++) files.add(s+i+'.jpg')
+ const clips=async()=>{
+   await banks
  if(compact){
    await loadClips((key,clip,a)=>{
      lib.ims[key]=a.canvas
@@ -36,20 +36,28 @@ const cache=perRenderer(async ctx=>{
      }
    })
  }
+ }
+ const stills=async()=>{
+   if(!compact)await banks
+ for(const [s,first,last] of [['in',0,45],['bg',0,26],['m',182,207],['m',209,227],['m',247,271],['st',0,43]] as const)
+    if(!compact) for(let i=first;i<=last;i++) files.add(s+i+'.jpg')
  const src=[...files]
  await Promise.all(Array.from({length:compact?2:10},async ()=>{
     while(src.length){
       const file=src.pop()!, im=new Image()
       await new Promise<void>((res,rej)=>{im.onload=()=>res(); im.onerror=()=>rej(new Error('Could not open '+file));im.src=path+file})
-      if(compact && mobile() && file.startsWith('bg')){
-        const small=document.createElement('canvas')
-        small.width=480;small.height=207
-        small.getContext('2d')!.drawImage(im,0,0,480,207)
-        lib.ims[file]=small
-        im.removeAttribute('src')
-      }else lib.ims[file]=im
+      lib.ims[file]=im
     }
  }))
+ }
+ const backdrops=async()=>{
+   if(!compact)return
+   const image=new Image()
+   image.src='./clips/live/backdrops.jpg'
+   await image.decode()
+   for(let i=0;i<27;i++)lib.frames['bg'+i+'.jpg']=[image,i%5*640,Math.floor(i/5)*276,640,276]
+ }
+ await Promise.all([clips(),stills(),fonts,backdrops()])
  return {lib,layer:new Layer2D()}
 })
 export default class Cabaret extends Scene{
