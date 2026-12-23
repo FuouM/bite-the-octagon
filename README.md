@@ -1,5 +1,9 @@
 # [VVMV] Bite the Octagon (GPT-6.3 Astra)
 
+[Watch WebM](https://mistermeangreen.github.io/bite-the-octagon/watch.html) · [Live WebGL](https://mistermeangreen.github.io/bite-the-octagon/?project=octagon&playback=live) · [Source clips](webm/clips)
+
+Touch devices with VP9 and Opus support open the 720p WebM to avoid decoding the entire scene at startup. The live player retains the original editable frame sources and playback controls. The browser build copies the finished video from `app/public/`.
+
 | Video | Live in your browser | YouTube |
 |---|---|---|
 | `octagon` · 八角形を噛む | [Run the player](#web-player) | [VibeVisual](https://www.youtube.com/@vibevisualsindustries) |
