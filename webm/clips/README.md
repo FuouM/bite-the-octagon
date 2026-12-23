@@ -20,7 +20,7 @@ The 27 transparent clips are cropped from the performer sheets using their nativ
 
 The 12 fps and 15 fps sequences follow the scene sampling rates. For banks triggered by cues without a source clock, 30 fps is a preview rate. Use the cell numbers, offsets and original TypeScript cues for exact placement and timing. The cutouts keep their native pixel size, which can differ from their display size.
 
-All clips are silent. The PVE project retains the original mix and frame sources for exact seeking. The complete 720p WebM includes the soundtrack and is available from [the player](https://mistermeangreen.github.io/bite-the-octagon/watch.html).
+All clips are silent. The PVE project retains the original mix and frame sources for exact seeking. The complete 1080p30 WebM includes the soundtrack and is available from [the player](https://mistermeangreen.github.io/bite-the-octagon/watch.html).
 
 | Clip | Pixels | Frames | FPS | Alpha |
 |---|---:|---:|---:|---|
