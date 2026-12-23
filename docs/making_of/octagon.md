@@ -1,8 +1,28 @@
 # 八角形を噛む · Bite the Octagon · V9
 
-**Audio by mortdani**  ·  41.58 seconds  ·  1920 × 1080  ·  30 fps
+**Audio by mortdani**  ·  41.58 seconds  ·  1920 × 1080  ·  30 fps project timeline  ·  60 fps comparison exports
 
-Open the editor or run **Render.cmd** from this folder. The selected cut is **B · Cut paper**. The table uses the clock iris. The STOP sign stays clear as Jack turns toward it. The end card credits the audio to mortdani. No older project is needed.
+Open the editor or run **Render.cmd** from the repository root. The selected cut is **B · Cut paper**. The table uses the clock iris. The STOP sign stays clear as Jack turns toward it. The end card credits the audio to mortdani. No older project is needed.
+
+## The opening portrait
+
+Watch the [live cut](https://mistermeangreen.github.io/bite-the-octagon/?project=octagon&playback=live&t=3) from 3.00 to 3.52 seconds. The octagon grows out of the piano shot and pulls toward the camera. Playing the full take inside it made Jack look like he was already talking before the gasp. Holding the whole face made him look frozen.
+
+In the `wire` section of the [score](../../projects/octagon/video/scenes/_score.ts), exposure 18 holds the eyes, hair and shoulders in place. From 3.105 to 3.510 seconds, the lips ease through exposures 17, 16 and 15. Four nested ellipses soften the blend inside the beard. The same transform moves both layers and the octagon. To change the expression without changing the camera, edit the 0.405-second envelope.
+
+## The singer and the spoken cut
+
+The [live clips](../../webm/clips/README.md) separate ten HD poses from the mouth shapes and blinks. The jaw moves into the neck and shoulders while the eyes stay put. Carrying that movement through one continuous surface avoids a second beard line below the lower lip. Check the monochrome close-up around 16.56 seconds, where a seam is easiest to spot.
+
+At 27.994 seconds the tunnel cuts to “What’s the word on the street?” The HD footage contains a different performance. The original 640 × 360 take keeps the right mouth shapes. [street.py](../../webm/street.py) trims the black edge, holds the clean end frames and sharpens the shot at 1248 × 702 for desktop and 768 × 432 for phones. Each word still follows its own cue.
+
+## Comparing the two 60 fps exports
+
+Both MP4s use the same 2,495 frame times and stereo mix. The clean pass draws the score once at each frame time. The blur pass draws 12 evenly spaced moments across a 1/120-second exposure, a 180° shutter at 60 fps. The samples stay inside the active scene so a cut cannot bring the next shot in early. The exposure is averaged before flash and vignette. The comparison uses the canvas render of the score, so the live WebGL grain can differ.
+
+Compare the edge of the clock iris, the sideways portrait exit at 18.10 seconds and the gates after 22.50. The sharp pass makes individual lettering easier to inspect. The blur pass shows the direction of travel. Held source frames stay held. All frame numbers in the editing notes below use the original 30 fps timeline. Double them to locate the same instant in the 60 fps files.
+
+The [video-only page](https://mistermeangreen.github.io/bite-the-octagon/watch.html) retains the lighter 720p30 WebM. The live player draws the score against the audio clock and can skip picture updates if rendering falls behind.
 
 ## End card
 
