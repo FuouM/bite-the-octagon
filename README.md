@@ -2,7 +2,7 @@
 
 [Live WebGL](https://mistermeangreen.github.io/bite-the-octagon/?project=octagon&playback=live) · [Source clips](webm/clips) · [Watch WebM](https://mistermeangreen.github.io/bite-the-octagon/watch.html)
 
-The live WebGL player starts with the opening WebM clips and prepares later shots in the background. If you seek ahead of the buffer, the song waits for the picture. Phones default to 960×540. [Live clip details](webm/clips/README.md) · [Watch WebM](https://mistermeangreen.github.io/bite-the-octagon/watch.html) plays the previous fixed render.
+The live WebGL player starts with the opening WebM clips and prepares later shots in the background. If a shot loads late, the song continues and the picture catches up to the current beat. Phones default to 960×540. [Live clip details](webm/clips/README.md) · [Watch WebM](https://mistermeangreen.github.io/bite-the-octagon/watch.html) plays the previous fixed render.
 
 | Video | Live in your browser | YouTube |
 |---|---|---|

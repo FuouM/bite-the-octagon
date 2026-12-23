@@ -217,8 +217,7 @@ async function videoBank(clip:Clip,packets:Packet[]):Promise<Atlas>{
   return {canvas:target.canvas,getFrame,cols:1,w,h,bytes:w*h*(4+frames.length*1.5)};
 }
 
-// For a seek or a connection that falls behind, stop the song before the
-// first unavailable exposure. The player resumes at the same timestamp.
+// First unavailable exposure. Only picture updates wait for it during playback.
 export const stream={until:Infinity,error:''};
 const base=()=>new URL('./clips/',document.baseURI);
 const inFlight=new Map<string,Promise<ArrayBuffer>>();

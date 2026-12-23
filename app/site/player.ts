@@ -216,14 +216,12 @@ async function main() {
       splash.hidden = false;
     }
   };
-  let buffering=false, autoResume=false;
   const notice=document.createElement('div');
   notice.className='pl-buffer';
   notice.hidden=true;
   notice.setAttribute('role','status');
   canvas.parentElement!.append(notice);
   const toggle = () => {
-    if(buffering){autoResume=!autoResume;return}
     if(audio.playing)audio.pause();
     else void play();
   };
@@ -531,23 +529,14 @@ async function main() {
         dirty = true;
       }
     }
-    // The same gate covers normal playback, scrubbing, keyboard jumps and blur samples.
-    if(t+.08>=stream.until){
-      if(audio.playing){audio.pause();autoResume=true}
-      buffering=true;
-      notice.hidden=false;
-      const message=stream.error?'Clip failed to load. Reload to retry.':'Loading scene…';
-      if(notice.textContent!==message)notice.textContent=message;
-      requestAnimationFrame(tick);
-      return;
-    }
-    if(buffering){
-      buffering=false;
-      notice.hidden=true;
-      dirty=true;
-      if(autoResume){autoResume=false;void play()}
-    }
-    if (audio.playing || dirty || t !== lastDrawn) {
+    // Late WebM frames may hold the picture, never the audio clock or controls.
+    if (t + .08 >= stream.until) {
+      dirty = true;
+      notice.hidden = false;
+      const message = stream.error ? 'Clip failed to load. Reload to retry.' : 'Loading scene…';
+      if (notice.textContent !== message) notice.textContent = message;
+    } else if (audio.playing || dirty || t !== lastDrawn) {
+      notice.hidden = true;
       const t0 = performance.now();
       if (blur) engine.render(t, frameDt, true, blur, 0.5);
       else engine.render(t, 1 / 60);
