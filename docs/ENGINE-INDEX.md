@@ -746,27 +746,29 @@ GL plumbing on top of three.js: HDR render targets, fullscreen shader passes, a 
 - fn `rtScale(rt: THREE.WebGLRenderTarget | null)` gl.ts:35 — Physical px per logical px of a render target made by makeRT (1 for other targets; SCALE for the canvas).
 - fn `makeRT(w = W, h = H, opts: Partial<THREE.RenderTargetOptions> & { pxScale?: number } = {})` gl.ts:41 — HDR render target.
 - fn `warmTarget(): THREE.WebGLRenderTarget` gl.ts:73 — A target of 1 px for a draw that only makes programs ready at load (`FSPass.warm`).
-- class `class FSPass` gl.ts:82 — A fullscreen fragment-shader pass.
+- fn `collectPasses()` gl.ts:79 — From now on, every new FSPass is kept in a list until `takePasses` (the engine compiles its passes and those …
+- fn `takePasses(): FSPass[]` gl.ts:83 — The passes made since `collectPasses`.
+- class `class FSPass` gl.ts:94 — A fullscreen fragment-shader pass.
   - mat, mesh, scene, cam, u, warm(), render(), dispose()
-- const `COPY_FRAG = '…'` gl.ts:128 — FSPass body that copies texture `src` (uniform `src`).
-- fn `compositeFrag(decl = 'uniform float opacity;', opacity = 'opacity')` gl.ts:134 — FSPass body of a Compositor draw (`tex` through `uvXform`, `tint`, `premult`) scaled by `opacity`, a GLSL flo…
-- class `class Compositor` gl.ts:150 — Draws a texture over a target with a blend mode, opacity, tint and optional UV transform.
+- const `COPY_FRAG = '…'` gl.ts:141 — FSPass body that copies texture `src` (uniform `src`).
+- fn `compositeFrag(decl = 'uniform float opacity;', opacity = 'opacity')` gl.ts:147 — FSPass body of a Compositor draw (`tex` through `uvXform`, `tint`, `premult`) scaled by `opacity`, a GLSL flo…
+- class `class Compositor` gl.ts:163 — Draws a texture over a target with a blend mode, opacity, tint and optional UV transform.
   - draw(), dispose()
-- class `class GlitchPass` gl.ts:205 — Fullscreen digital glitch, slice displacement, and RGB split post-effect.
+- class `class GlitchPass` gl.ts:218 — Fullscreen digital glitch, slice displacement, and RGB split post-effect.
   - render(), dispose()
-- fn `scaleContext2D(c: CanvasRenderingContext2D, s: number)` gl.ts:250 — Make a 2D context draw in logical px on a backing store `s` times larger: a base transform of `s`, and setTra…
-- fn `setLayerRenderer(r: THREE.WebGLRenderer)` gl.ts:278 — Engine: the renderer that `Layer2D` layers with `gpu: true` decode on.
-- class `class Layer2D` gl.ts:317 — A 1920x1080 (logical) Canvas2D surface uploaded as an sRGB texture (decoded to linear when sampled).
+- fn `scaleContext2D(c: CanvasRenderingContext2D, s: number)` gl.ts:263 — Make a 2D context draw in logical px on a backing store `s` times larger: a base transform of `s`, and setTra…
+- fn `setLayerRenderer(r: THREE.WebGLRenderer)` gl.ts:291 — Engine: the renderer that `Layer2D` layers with `gpu: true` decode on.
+- class `class Layer2D` gl.ts:330 — A 1920x1080 (logical) Canvas2D surface uploaded as an sRGB texture (decoded to linear when sampled).
   - canvas, ctx, texture, clear(), upload(), dispose()
-- fn `makeCanvas(w = W, h = H, scale = SCALE, o: { readback?: boolean } = {}): { cv: HTMLCanvasElement; c: CanvasRenderingContext2D }` gl.ts:386 — A scaled Canvas2D and context for CPU-side rasterization.
-- fn `canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, o: { anisotropy?: number; wrapS?: THREE.Wrapping; repeat?: [number, …` gl.ts:398 — A texture of a picture that `draw` paints once on a new w x h canvas (device px, no scale), in sRGB colours.
-- fn `clearRT(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget | null, rgb: [number, number, number] = [0, 0, 0], a = 1)` gl.ts:415 — Clear a render target to a linear colour.
-- const `MISSING_CELLS = 8` gl.ts:427 — Default cells along the longest side of a mesh.
-- fn `missingMaterial(cell: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial` gl.ts:436 — Object-space unlit magenta and black (#ff00ff / #000000) checkerboard material.
-- fn `cellOfMesh(mesh: THREE.Mesh): number` gl.ts:465 — The cell size of a mesh: its longest object-space side over `MISSING_CELLS`.
-- fn `setMissing(root: THREE.Object3D, on: boolean, cell?: number)` gl.ts:479 — Swaps the materials of every mesh under `root` for the missing-texture checker, or back to the ones they had.
-- fn `missingAt(root: THREE.Object3D, spans: readonly (readonly [number, number])[], t: number, cell?: number)` gl.ts:496 — `setMissing` from time spans `[from, to)`: the object shows the checker while t is in a span.
-- types: `BlendMode` :147, `GlitchOptions` :189
+- fn `makeCanvas(w = W, h = H, scale = SCALE, o: { readback?: boolean } = {}): { cv: HTMLCanvasElement; c: CanvasRenderingContext2D }` gl.ts:399 — A scaled Canvas2D and context for CPU-side rasterization.
+- fn `canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, o: { anisotropy?: number; wrapS?: THREE.Wrapping; repeat?: [number, …` gl.ts:411 — A texture of a picture that `draw` paints once on a new w x h canvas (device px, no scale), in sRGB colours.
+- fn `clearRT(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget | null, rgb: [number, number, number] = [0, 0, 0], a = 1)` gl.ts:428 — Clear a render target to a linear colour.
+- const `MISSING_CELLS = 8` gl.ts:440 — Default cells along the longest side of a mesh.
+- fn `missingMaterial(cell: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial` gl.ts:449 — Object-space unlit magenta and black (#ff00ff / #000000) checkerboard material.
+- fn `cellOfMesh(mesh: THREE.Mesh): number` gl.ts:478 — The cell size of a mesh: its longest object-space side over `MISSING_CELLS`.
+- fn `setMissing(root: THREE.Object3D, on: boolean, cell?: number)` gl.ts:492 — Swaps the materials of every mesh under `root` for the missing-texture checker, or back to the ones they had.
+- fn `missingAt(root: THREE.Object3D, spans: readonly (readonly [number, number])[], t: number, cell?: number)` gl.ts:509 — `setMissing` from time spans `[from, to)`: the object shows the checker while t is in a span.
+- types: `BlendMode` :160, `GlitchOptions` :202
 
 ## @pve/engine/glsl/common
 

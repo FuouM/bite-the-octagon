@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { Assets } from './assets';
 import { AudioData } from './audio';
 import { Lyrics } from './lyrics';
-import { Compositor, FSPass, W, H, PW, PH, SS_TAP, FRAME_SKEW, COPY_FRAG, makeRT, clearRT, setLayerRenderer } from './gl';
+import { Compositor, FSPass, W, H, PW, PH, SS_TAP, FRAME_SKEW, COPY_FRAG, collectPasses, takePasses, makeRT, clearRT, setLayerRenderer } from './gl';
 import { DEFAULT_POST, Post, type PostParams } from './post';
 import { Hud } from './hud';
 import type { Frame, FrameHook, Overlay, OverlayClass, Scene, SceneClass, SceneCtx, PostOverrides } from './scene';
@@ -155,6 +155,7 @@ export class Engine {
     this.renderer.setSize(PW, PH, false);
     this.renderer.autoClear = false;
     setLayerRenderer(this.renderer);
+    collectPasses();
     this.blit = new FSPass(COPY_FRAG, { src: { value: null } });
     this.xfade = new FSPass(`uniform sampler2D a; uniform sampler2D b; uniform float k;
       void main(){ fragColor = mix(texture(a, vUv), texture(b, vUv), k); }`, { a: { value: null }, b: { value: null }, k: { value: 0 } });
@@ -230,6 +231,7 @@ export class Engine {
     await Promise.all(
       entries.map(async (e) => {
         await this.loadEntry(e);
+        if (warm) this.startPasses();
         done++;
         onProgress?.({
           phase: 'scenes',
@@ -240,8 +242,35 @@ export class Engine {
         });
       }),
     );
-    if (warm) await this.warmClips(entries, onProgress);
+    if (!warm) takePasses();
+    else {
+      await this.warmPasses(onProgress);
+      await this.warmClips(entries, onProgress);
+    }
     onProgress?.({ phase: 'ready', count: 100, total: 100, detail: 'Ready.' });
+  }
+
+  /** The passes that compile now (startPasses), each with the end of its compile. */
+  private compiling: { pass: FSPass; done: Promise<unknown> }[] = [];
+
+  /** Starts the programs of the passes made since the last call: they compile in parallel where the browser can, while other scenes load. */
+  private startPasses() {
+    for (const pass of takePasses()) this.compiling.push({ pass, done: this.renderer.compileAsync(pass.scene, pass.cam) });
+    collectPasses();
+  }
+
+  /**
+   * Makes every FSPass that the engine and the scenes made at load ready. A clip often draws some passes only later than its first frame, and
+   * warmClips does not reach them: they would compile during playback. Each pass draws 1 px, because the GPU driver can finish a program
+   * only at its first draw.
+   */
+  private async warmPasses(onProgress?: (p: InitProgress) => void) {
+    this.startPasses();
+    takePasses();
+    const list = this.compiling.splice(0);
+    onProgress?.({ phase: 'scenes', count: 100, total: 100, detail: `Compiling ${list.length} passes...` });
+    await Promise.all(list.map((c) => c.done));
+    for (const { pass } of list) pass.warm(this.renderer);
   }
 
   /**
