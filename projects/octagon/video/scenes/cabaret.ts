@@ -47,11 +47,15 @@ const cache=perRenderer(async ctx=>{
    await banks
  if(compact){
    let poses:Atlas|undefined, expressions:Atlas|undefined
+   let staging:HTMLCanvasElement[]=[]
    await loadClips((key,clip,a)=>{
      if(key==='poses'||key==='vox'){
+       const replaced=key==='poses'?poses:expressions
+       if(replaced && replaced.canvas!==a.canvas)replaced.canvas.width=0
        if(key==='poses')poses=a
        else expressions=a
        if(!poses||!expressions)return
+       for(const old of staging)old.width=0
        const body=poses,patches=expressions
        // Flatten just the current pose and expression so shadows, opacity
        // and filters apply once, including when two singers overlap.
@@ -61,6 +65,7 @@ const cache=perRenderer(async ctx=>{
        const moving=document.createElement('canvas')
        moving.width=body.w;moving.height=body.h
        const output=moving.getContext('2d',{willReadFrequently:true})!
+       staging=[cv,moving]
        let previous=-1
        lib.puppet=(i)=>{
          if(i===previous)return moving
@@ -76,6 +81,8 @@ const cache=perRenderer(async ctx=>{
        }
        return
      }
+     const old=lib.ims[key]
+     if(old instanceof HTMLCanvasElement && old!==a.canvas)old.width=0
      lib.ims[key]=a.canvas
      for(let i=0;i<clip.frames;i++){
        const x=i%a.cols*a.w,y=Math.floor(i/a.cols)*a.h
