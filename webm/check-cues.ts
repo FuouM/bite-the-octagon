@@ -28,7 +28,11 @@ for(const [key,clip] of Object.entries(manifest)){
     for(const row of clip.cells)db[name][row.cell].src=key
   }
 }
-const library={db,ims,frames,q:assets('cues')}
+const blinks=new Set<number>()
+const library={db,ims,frames,q:assets('cues'),puppet:(index:number)=>{
+  if(index>=60)blinks.add(Math.round(time*30))
+  return 'vox'
+}}
 let time=0,depth=0
 const misses=new Set()
 globalThis.Path2D=class{}
@@ -59,3 +63,14 @@ for(const [i,scene] of video.clips.entries()){
 }
 if(misses.size)process.exit(1)
 console.log('Checked',samples,'samples across',video.clips.length,'scenes')
+
+// Test the original two-frame holds on the actual 30 fps output grid.
+blinks.clear()
+for(let frame=0;frame<660;frame++){
+  time=frame/30
+  const i=video.clips.findLastIndex(scene=>at(scene.at)<=time)
+  const scene=video.clips[i],start=at(scene.at),end=video.clips[i+1]?at(video.clips[i+1].at):timing.duration
+  draw(canvas,library,{t:time,p:(time-start)/(end-start),lt:time-start},scene.id)
+}
+const expected=[131,132,201,202,229,230,299,300,352,353,408,409,466,467,520,521,592,593,625,626]
+if([...blinks].join()!==expected.join())throw Error('Unexpected blink frames: '+[...blinks])

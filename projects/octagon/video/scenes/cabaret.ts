@@ -29,6 +29,54 @@ function articulate(source:HTMLCanvasElement, output:CanvasRenderingContext2D, i
   return output.canvas
 }
 
+// Eye centres on the 384x432 expression sheets. The last three portraits
+// include a head tilt or an existing squint, so use their own lid contours.
+const eyes = [
+  [110,70,252,71,0],[132,61,281,64,0],[121,79,267,80,0],[108,65,260,65,0],
+  [115,64,253,70,.05],[106,63,248,67,.04],[117,89,263,88,-.05],
+  [105,42,235,102,.43],[126,81,271,46,-.24],[111,85,249,88,.04]
+]
+function applyLids(ctx:CanvasRenderingContext2D,pose:number,x:number,y:number,w:number,h:number,paint:()=>void){
+  // Read the same portrait before and after the original blink patch.
+  // Keep the brows and bridge from the base and feather just the eyelids.
+  const height=Math.ceil(h*150/432)
+  const base=ctx.getImageData(x,y,Math.ceil(w),height)
+  if(pose<8)paint()
+  const closed=ctx.getImageData(x,y,base.width,height)
+  const [lx,ly,rx,ry,angle]=eyes[pose]
+  const cos=Math.cos(angle),sin=Math.sin(angle)
+  const a=base.data,b=closed.data
+  for(const [cx,cy] of [[lx,ly],[rx,ry]]){
+    const samples:number[]=[], weights:number[]=[]
+    let delta=0,total=0
+    for(let j=0;j<height;j++)for(let k=0;k<base.width;k++){
+      const dx=(k+.5)*384/w-cx,dy=(j+.5)*432/h-cy
+      const radius=((dx*cos+dy*sin)/59)**2+((dy*cos-dx*sin)/(pose>=8?21:31))**2
+      if(radius>=1)continue
+      const i=(j*base.width+k)*4
+      const t=Math.min(1,(1-radius)/.52),weight=t*t*(3-2*t)
+      if(pose>=8){
+        // The photographed lids are already shut. Lift their crease slightly
+        // with the cheek, sampling only this portrait, never a second lash.
+        const row=Math.min(height-1,j+3.8*h/432*(1-radius)**2)
+        const lo=(Math.floor(row)*base.width+k)*4,hi=Math.min(b.length-4,lo+4*base.width)
+        for(let c=0;c<3;c++)a[i+c]=b[lo+c]+(b[hi+c]-b[lo+c])*(row-Math.floor(row))
+        continue
+      }
+      samples.push(i);weights.push(weight)
+      delta+=weight*(.213*(a[i]-b[i])+.715*(a[i+1]-b[i+1])+.072*(a[i+2]-b[i+2]))
+      total+=weight
+    }
+    // Correct a darker exposure without painting over the natural lash line.
+    const lift=Math.max(0,Math.min(24,delta/Math.max(1,total)))
+    for(let n=0;n<samples.length;n++){
+      const i=samples[n]
+      for(let c=i;c<i+3;c++)a[c]+=weights[n]*(b[c]+lift-a[c])
+    }
+  }
+  ctx.putImageData(base,x,y)
+}
+
 const cache=perRenderer(async ctx=>{
  const path=ctx.assets, get=(file:string)=>fetch(path+file+'.json').then(r=>r.json())
  const compact=useClips()
@@ -73,8 +121,10 @@ const cache=perRenderer(async ctx=>{
          ctx.clearRect(0,0,body.w,body.h)
          ctx.drawImage(body.getFrame!(pose),0,0)
          const sx=body.w/720, sy=body.h/400
-         const patch=(n:number)=>ctx.drawImage(patches.getFrame!(n),Math.round((cell.x-72)*sx),Math.round((cell.y-28)*sy),144*sx,160*sy)
+         const x=Math.round((cell.x-72)*sx), y=Math.round((cell.y-28)*sy)
+         const patch=(n:number)=>ctx.drawImage(patches.getFrame!(n),x,y,144*sx,160*sy)
          patch(i%60)
+         if(i>=60)applyLids(ctx,pose,x,y,144*sx,160*sy,()=>patch(60+pose))
          previous=i
          return articulate(cv,output,i,cell.y)
        }

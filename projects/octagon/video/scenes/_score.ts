@@ -288,8 +288,8 @@ export function draw(c:C,L:Library,f:Frame,id:string){
     return db.jmid.find(a=>a.index===i)??whole
  }
  const onFilm=(i:number)=>round(i*2)*.5
- // Preserve the original eyelids. Only the mouth follows the phoneme track.
- const vox=(pose:number,time=t)=>pose*6+alphabet.indexOf(mouthAt(time))
+ const blink=[4.335,6.693,7.616,9.957,11.713,13.569,15.52,17.32,19.705,20.81].some(start=>t>=start&&t<start+.068)
+ const vox=(pose:number,time=t)=>pose*6+alphabet.indexOf(mouthAt(time))+(blink?60:0)
  const swing=(n:number,d:number)=>d-abs(mod(n,2*d)-d)
  const mic=()=>take(t,[
   [21.57,55],[21.76,60],[21.89,62],[21.94,74],[21.976,77],[22,82],[22.14,88],[22.20,87],[22.222,17],[22.47,22],[22.65,26],[22.713,30],

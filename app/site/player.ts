@@ -73,7 +73,7 @@ $('controls').prepend(seek.el);
 // the loading screen is up from the first moment; main() fills it
 let loader: Loader | null = null;
 
-const recording = './bite-the-octagon.webm?v=6dc073ff9a';
+const recording = './bite-the-octagon.webm?v=c1cb7cfe96';
 const videoOnly = document.querySelector<HTMLAnchorElement>('a[href="./watch.html"]')!;
 
 // Before Play the native controls are a last resort for a device that
