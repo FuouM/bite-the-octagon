@@ -22,7 +22,7 @@ Build the site first with `bun run site:build`. The scripts need Chrome, and FFm
 
 - `bun webm/compare-live.ts --profile desktop` holds the player on 61 fixed frames across the 19 scenes and compares them with the published WebM. Each frame must look more like its own moment than like the frames around it. Add `--save name` before a change and `--against name` after it for a strict comparison.
 - `bun webm/profile-live.ts --profile mobile --runs 3` records dropped frames, long tasks, decode time and upload time. Name two builds, `--site a,b`, to let them take turns. A busy computer changes the numbers more than most edits do.
-- `bun webm/export-live.ts` renders the live player to a WebM without dropping frames. Unlike the published WebM, it has the bloom, halation and grain of the player.
+- `bun webm/export-live.ts` renders the live player to a WebM without dropping frames. The published WebM was made this way. After replacing it, put the first ten digits of its SHA-256 in the `?v=` links of `watch.html` and `player.ts`.
 
 ## Original editing clips
 

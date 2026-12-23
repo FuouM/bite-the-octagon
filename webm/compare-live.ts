@@ -2,16 +2,15 @@
 //   bun webm/compare-live.ts [--profile desktop|mobile] [--site out/site]
 //   --save name      also keep these live frames in out/perf/frames-name
 //   --against name   also compare with kept live frames. This one is strict: it has no video compression to forgive
-// The published WebM is a 720p30 render of the score without the bloom, halation and grain of the live player. It judges
-// pose, timing and layout: each live frame must look more like its own WebM frame than like the frames around it.
-// The colour limit is wide for the same reason. Use --against for an exact look.
+// The published WebM is a 720p30 recording of the live desktop player (export-live.ts), so it judges the whole look. Each
+// live frame must also look more like its own WebM frame than like the frames around it, which judges pose and timing.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { arg, launch, open, root, scenes, seek, SEEK_INIT, serve, type ProfileName } from './live-page';
 
 const W = 1280, H = 720, SIZE = W * H * 3;
-// The player of commit ab74b92 measured .916 or more and 13.9 or less here, on all 61 frames.
-export const LIMITS = { ssim: .88, colour: 18, tile: Infinity };
+// Measured on all 61 frames: desktop .994, 2.1 and 4 at worst, mobile .957, 2.8 and 26. Phones draw 960x540 from smaller clips.
+export const LIMITS = { desktop: { ssim: .985, colour: 3.5, tile: 8 }, mobile: { ssim: .945, colour: 4, tile: 32 } };
 /** How much better a neighbouring WebM frame may score. Held poses make neighbours equal, and compression adds a little noise. */
 const TIMING = .003;
 const STRICT = { ssim: .985, colour: 1.5, tile: 14 };
@@ -137,7 +136,7 @@ if (import.meta.main) {
     const late = near.ssim > s.ssim + TIMING ? near.d : 0;
     const old = against ? new Uint8Array(await Bun.file(kept(against, m.at)).arrayBuffer()) : null, d = old ? score(old, b) : null;
     const bad = (x: Score, l: Score) => x.ssim < l.ssim || x.colour > l.colour || x.tile > l.tile;
-    const wrong = [bad(s, LIMITS) && 'webm', late && `closer to frame ${late > 0 ? '+' : ''}${late}`, d && bad(d, STRICT) && against].filter(Boolean).join(', ');
+    const wrong = [bad(s, LIMITS[profile]) && 'webm', late && `closer to frame ${late > 0 ? '+' : ''}${late}`, d && bad(d, STRICT) && against].filter(Boolean).join(', ');
     if (wrong) failed.push(`${m.scene} ${m.at / 10}`);
     rows.push({ ...m, s, d, a: d && wrong === against ? old! : a, b, wrong });
   }

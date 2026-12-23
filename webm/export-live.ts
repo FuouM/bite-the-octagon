@@ -1,6 +1,6 @@
 // Renders the live player to a WebM, one frame at a time: bun webm/export-live.ts [--site out/site] [--out out/perf/live.webm]
 // It steps the player's own audio clock by 1/30 s and waits for each draw, so a slow computer drops nothing. The picture is
-// what a visitor sees, with bloom, halation and grain. The published app/public/bite-the-octagon.webm has none of the three.
+// what a visitor sees, with bloom, halation and grain. The published app/public/bite-the-octagon.webm was made this way.
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { arg, launch, open, root, scenes, serve } from './live-page';
@@ -11,7 +11,7 @@ mkdirSync(dirname(file), { recursive: true });
 const ff = Bun.spawn(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${W}x${H}`, '-r', '30', '-i', '-',
   '-i', join(root, 'projects/octagon/user_input/mix.wav'), '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuv420p', '-crf', '24', '-b:v', '0', '-row-mt', '1', '-cpu-used', '3', '-g', '60',
   '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-vf', 'scale=out_color_matrix=bt709:out_range=tv',
-  '-c:a', 'libopus', '-b:a', '160k', file], { stdin: 'pipe', stderr: 'inherit' });
+  '-c:a', 'libopus', '-b:a', '160k', '-cues_to_front', '1', file], { stdin: 'pipe', stderr: 'inherit' });
 const server = serve(site, { '/__frame': async r => { ff.stdin.write(new Uint8Array(await r.arrayBuffer())); await ff.stdin.flush(); return new Response('ok'); } });
 const browser = await launch(false);
 try {
