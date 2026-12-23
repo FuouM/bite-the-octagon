@@ -35,7 +35,7 @@ import { listProjects, PROJECTS } from '@pve/core/projects';
 import { renderName } from '@pve/core';
 import { runPerf } from './perf';
 import { formatLive, liveAngle, runLive } from './live';
-import { encodeVideo, parseSamples, probeEncoder, readManifest as readRenderManifest, renderFrames, renderRecord, sheet, stills, type SegmentCodec, type SheetTile } from './render';
+import { ENCODERS, encodeVideo, FORMAT_ENCODER, isEncoder, parseSamples, probeEncoder, readManifest as readRenderManifest, renderFrames, renderRecord, sheet, stills, type SegmentCodec, type SheetTile } from './render';
 import { jobSettings } from './renderjob';
 import { segmentSignatures } from '@pve/core/versions';
 import { camStep, cropStrip, frameState, framesAt, judgeSyllable, jumps, JUMP_FLOOR, mainCamera, lyricTargets, marksAt, nameMatcher, union, type LyricCheck, type Rect } from './probe';
@@ -2022,7 +2022,7 @@ const COMMANDS: Record<string, Command> = {
   },
   render: {
     args: '',
-    summary: 'MP4 of a range or the whole video: lossless segments per clip first, then one encode (NVENC on the GPU by default); writes frames.jsonl and a render record (out/bench/results.jsonl)',
+    summary: 'MP4 or WebM of a range or the whole video: lossless segments per clip first, then one encode (H.264 with NVENC on the GPU by default); writes frames.jsonl and a render record (out/bench/results.jsonl)',
     options: {
       ...PROJECT_OPT, ...SAMPLE_OPT,
       from: sOpt('start: seconds or a time expression (default 0)'),
@@ -2030,24 +2030,25 @@ const COMMANDS: Record<string, Command> = {
       name: sOpt('render folder out/render/<name>/ (default <from>_<to> for a range, else full, 4k at --scale 2, or <height>p). The master names (full, 4k, <height>p) take only the whole edit at their own scale'),
       clips: sOpt('render the segments of these clips (comma-separated) of the render --name again, then encode. It keeps the fps and scale of the job, and the range of a job that is not a master'),
       resume: bOpt('render the segments of the render --name that are not complete, then encode. It keeps the frames and settings of the job (render.json): a different --samples, --shutter, --fps or --scale is an error'),
-      'no-encode': bOpt('render the segments only, no MP4'),
-      'encode-only': bOpt('render nothing: encode the segments of the render --name'),
+      'no-encode': bOpt('render the segments only, no MP4 or WebM'),
+      'encode-only': bOpt('render nothing: encode the segments of the render --name. With --format webm it makes the WebM of a finished render'),
       frames: sOpt('root folder of the segments (default PVE_FRAMES, else out/render/<name>/frames): the segments go to <root>/<project>/<name>'),
       fps: sOpt('frames per second (default video.json)'),
       'segment-codec': sOpt('codec of the lossless segments: ffv1 (default), x264 or nvenc'),
       webcodecs: bOpt('the pages encode H.264 with WebCodecs: the segments and the MP4 copy that stream (no lossless segments, no second encode)'),
-      encoder: sOpt('nvenc (H.264 on the GPU, default) or x264 (on the CPU, about 3 times slower)'),
-      quality: sOpt('constant quality: NVENC -cq, x264 -crf (default 16)'),
-      preset: sOpt('x264 preset (default slow)'),
+      format: sOpt('mp4 (default) or webm'),
+      encoder: sOpt('mp4: nvenc (H.264 on the GPU, default) or x264 (on the CPU, about 3 times slower). webm, on the CPU: av1 (SVT-AV1, default) or vp9 (slower, for players without AV1). av1 and vp9 set --format webm'),
+      quality: sOpt(`constant quality, lower is better: NVENC -cq, the others -crf (default ${Object.entries(ENCODERS).map(([n, e]) => `${n} ${e.quality}`).join(', ')})`),
+      preset: sOpt(`speed: x264 preset name (default ${ENCODERS.x264.preset}), av1 0 to 13 (default ${ENCODERS.av1.preset}), vp9 0 to 5 (default ${ENCODERS.vp9.preset}). Higher is faster and less exact`),
       x264: sOpt('x264 parameters (default aq-mode=3)'),
       workers: sOpt('Chrome pages that render at the same time (default 2)'),
       chunk: sOpt('most frames that a page renders per request (default 32, fewer when the reorder buffer of --mem-gb is small, and at the end)'),
       'mem-gb': sOpt('GB of finished frames that may wait for the segment writer before the pages pause (default 1)'),
-      noaudio: bOpt('no audio track (default: the song mix, AAC)'),
-      out: sOpt('MP4 file (default out/render/<name>/<project>-<name>.mp4). The encode writes a temporary file next to it and replaces it only after a check'),
+      noaudio: bOpt('no audio track (default: the song mix, AAC in MP4, Opus in WebM)'),
+      out: sOpt('output file (default out/render/<name>/<project>-<name>.mp4 or .webm). The encode writes a temporary file next to it and replaces it only after a check'),
       headed: bOpt('show the Chrome windows'),
       'progress-json': bOpt('print PROGRESS: <json> lines (frames, fps, eta, clips) for a UI'),
-      'first-frame': sOpt('after the encode, replace frame 0 of the MP4 with this image (thumbnail, as pve first-frame)'),
+      'first-frame': sOpt('after the encode, replace frame 0 of the MP4 with this image (thumbnail, as pve first-frame). Not for WebM'),
     },
     async run(a) {
       const p = await openProject(projectOf(a));
@@ -2063,8 +2064,17 @@ const COMMANDS: Record<string, Command> = {
       if (redo && a.values.resume) throw new UsageError('give --clips or --resume, not both');
       const segCodec = str(a, 'segment-codec', 'ffv1') as SegmentCodec;
       if (segCodec !== 'ffv1' && segCodec !== 'x264' && segCodec !== 'nvenc') throw new UsageError('--segment-codec takes ffv1, x264 or nvenc');
-      const encoder = str(a, 'encoder', 'nvenc');
-      if (encoder !== 'nvenc' && encoder !== 'x264') throw new UsageError('--encoder takes nvenc or x264');
+      const wanted = str(a, 'format', '');
+      if (wanted && wanted !== 'mp4' && wanted !== 'webm') throw new UsageError('--format takes mp4 or webm');
+      const encoder = str(a, 'encoder', FORMAT_ENCODER[wanted === 'webm' ? 'webm' : 'mp4']);
+      if (!isEncoder(encoder)) throw new UsageError(`--encoder takes ${Object.keys(ENCODERS).join(', ')}`);
+      const { format } = ENCODERS[encoder];
+      if (wanted && wanted !== format) throw new UsageError(`--encoder ${encoder} writes ${format}, not ${wanted}`);
+      if (typeof a.values.out === 'string' && format === 'webm' !== (path.extname(a.values.out).toLowerCase() === '.webm')) {
+        throw new UsageError(`--out ${path.basename(a.values.out)}: this render writes ${format}. ${format === 'webm' ? 'Give a .webm file' : 'Add --format webm for a WebM file'}`);
+      }
+      if (format === 'webm' && a.values.webcodecs) throw new UsageError('--webcodecs makes H.264, which WebM cannot hold: leave out --webcodecs or --format webm');
+      if (format === 'webm' && a.values['first-frame'] !== undefined) throw new UsageError('--first-frame works on MP4 only');
       const thumb = a.values['first-frame'] as string | undefined;
       // a new frame 0 goes into the encoded file before its check, so a failure leaves the earlier MP4
       const finish = thumb ? (file: string) => {
@@ -2078,7 +2088,7 @@ const COMMANDS: Record<string, Command> = {
         }
         console.log(`replaced frame 0 with ${path.relative(process.cwd(), path.resolve(thumb))}`);
       } : undefined;
-      const encode = { mix: a.values.noaudio ? null : p.song.prompt.mixPath, encoder, quality: str(a, 'quality', '16'), preset: str(a, 'preset', 'slow'), x264: str(a, 'x264', 'aq-mode=3'), out: typeof a.values.out === 'string' ? path.resolve(a.values.out) : undefined, finish } as const;
+      const encode = { mix: a.values.noaudio ? null : p.song.prompt.mixPath, encoder, quality: a.values.quality as string | undefined, preset: a.values.preset as string | undefined, x264: a.values.x264 as string | undefined, out: typeof a.values.out === 'string' ? path.resolve(a.values.out) : undefined, finish } as const;
       const root = typeof a.values.frames === 'string' ? a.values.frames : process.env.PVE_FRAMES;
       const framesDir = root ? path.resolve(root, id, name) : path.join(dir, 'frames');
       // the range and settings of the job: --resume and --clips keep those of the earlier job (render.json)
@@ -2091,17 +2101,17 @@ const COMMANDS: Record<string, Command> = {
           shutter: a.values.shutter !== undefined, webcodecs: a.values.webcodecs !== undefined,
         },
       }, mode !== 'new' && existsSync(path.join(dir, 'render.json')) ? readRenderManifest(dir) : null);
-      // only the master job writes a master MP4, also through --out
-      const masterOut = encode.out ? /-(full|4k|\d+p)\.mp4$/.exec(encode.out)?.[1] : undefined;
-      if (masterOut && masterOut !== name && encode.out === path.join(p.dir, 'out/render', masterOut, `${id}-${masterOut}.mp4`)) {
-        throw new UsageError(`--out is the master MP4 of '${masterOut}': only the render of the whole edit with --name ${masterOut} writes it`);
+      // only the master job writes a master MP4 or WebM, also through --out
+      const masterOut = encode.out ? /-(full|4k|\d+p)\.(?:mp4|webm)$/.exec(encode.out)?.[1] : undefined;
+      if (masterOut && masterOut !== name && encode.out === path.join(p.dir, 'out/render', masterOut, `${id}-${masterOut}.${format}`)) {
+        throw new UsageError(`--out is the master file of '${masterOut}': only the render of the whole edit with --name ${masterOut} writes it`);
       }
       // the encoder of the encode stage must work before the frames render, not at the end of a long render. The
       // command keeps the encoder that it gets (no fallback to another one): the error names the other choice.
       if (!a.values['no-encode']) {
         const copies = mode === 'new' && !a.values['encode-only'] ? a.values.webcodecs === true : existsSync(path.join(dir, 'render.json')) && readRenderManifest(dir).webcodecs === true;
         const probe = copies ? null : probeEncoder(encode);
-        if (probe && !probe.ok) throw new Error(`--encoder ${encoder}: ${probe.detail}. ${encoder === 'nvenc' ? 'Render with --encoder x264 (H.264 on the CPU), or run' : 'Run'} pve doctor --encoder ${encoder}`);
+        if (probe && !probe.ok) throw new Error(`--encoder ${encoder}: ${probe.detail}. ${encoder === 'nvenc' ? 'Render with --encoder x264 (H.264 on the CPU), or run' : encoder === 'av1' ? 'Render with --encoder vp9 (WebM without SVT-AV1), or run' : 'Run'} pve doctor --encoder ${encoder}`);
       }
 
       if (!a.values['encode-only']) {
@@ -2395,11 +2405,11 @@ const COMMANDS: Record<string, Command> = {
   doctor: {
     args: '',
     summary: 'Bun, ffmpeg and a short encode with the encoder of pve render, ffprobe, Chrome (PVE_CHROME), GPU, timer query support, Lyric-Sync link, Vite and the command that starts it',
-    options: { ...JSON_OPT, encoder: sOpt('the encoder to check: nvenc (default, as pve render) or x264') },
+    options: { ...JSON_OPT, encoder: sOpt('the encoder to check: nvenc (default, as pve render), x264, av1 or vp9') },
     async run(a) {
       const t0 = performance.now();
       const encoder = str(a, 'encoder', 'nvenc');
-      if (encoder !== 'nvenc' && encoder !== 'x264') throw new UsageError('--encoder takes nvenc or x264');
+      if (!isEncoder(encoder)) throw new UsageError(`--encoder takes ${Object.keys(ENCODERS).join(', ')}`);
       const found = await doctor({ encoder });
       if (a.values.json) print(found);
       else {
@@ -2790,8 +2800,8 @@ const COMMANDS: Record<string, Command> = {
   },
   'verify-export': {
     args: '',
-    summary: 'check a full render: it decodes with no stream errors, its duration is the song duration (within 0.05 s), the video is H.264 at the size and fps of video.json (fps compared as a number), the audio is AAC with 2 channels at the sample rate of the mix, the video and the audio each start at 0 s and end at the song duration (within 0.05 s)',
-    options: { ...PROJECT_OPT, input: sOpt('MP4 file (default <project>/out/render/full/<id>-full.mp4, the render with no range)') },
+    summary: 'check a full render: it decodes with no stream errors, its duration is the song duration (within 0.05 s), the video is H.264 (WebM: AV1 or VP9) at the size and fps of video.json (fps compared as a number), the audio is AAC with 2 channels at the sample rate of the mix (WebM: Opus, always 48000 Hz), the video and the audio each start at 0 s and end at the song duration (within 0.05 s)',
+    options: { ...PROJECT_OPT, input: sOpt('MP4 or WebM file (default <project>/out/render/full/<id>-full.mp4, the render with no range)') },
     async run(a) {
       if (a.positionals.length) throw new UsageError('verify-export takes no arguments');
       return verifyExport(await openProject(projectOf(a)), typeof a.values.input === 'string' ? a.values.input : undefined) ? EXIT.ok : EXIT.error;

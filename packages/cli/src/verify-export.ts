@@ -1,8 +1,8 @@
 // pve verify-export: checks a full render of a project (DESIGN 14, Phase 3):
 //   1. the file decodes with no stream errors (ffmpeg -f null)
 //   2. duration = the song duration (timing.ai.json) within 0.05 s
-//   3. video: h264 at the video.json size and fps (the rates are compared as numbers, see @pve/core/rate)
-//   4. audio: AAC, 2 channels, the sample rate of the song's mix
+//   3. video: h264 (WebM: av1 or vp9) at the video.json size and fps (the rates are compared as numbers, see @pve/core/rate)
+//   4. audio: AAC, 2 channels, the sample rate of the song's mix (WebM: Opus, which always decodes at 48000 Hz)
 //   5. video timing and audio timing: each stream starts at 0 s and ends at the song duration, within 0.05 s
 // Default input: projects/<id>/out/render/full/<id>-full.mp4 (pve render with no range).
 //
@@ -134,10 +134,12 @@ export function exportChecks(p: ExportTarget, file: string): Check[] {
   const [w, h] = p.resolved.size;
   const fps = p.resolved.fps;
   const got = parseRate(v?.r_frame_rate);
-  add('video', v?.codec_name === 'h264' && v.width === w && v.height === h && ratesMatch(v.r_frame_rate, fps),
-    v ? `${v.codec_name} ${v.width}x${v.height} ${v.r_frame_rate} = ${got === undefined ? 'unknown' : +got.toFixed(6)} fps (want h264 ${w}x${h} ${fps} fps)` : 'no video stream');
-  add('audio', a?.codec_name === 'aac' && a.channels === 2 && a.sample_rate === mixRate,
-    a ? `${a.codec_name} ${a.channels} ch ${a.sample_rate} Hz (want aac 2 ch ${mixRate} Hz, the mix)` : 'no audio stream');
+  const webm = path.extname(file).toLowerCase() === '.webm';
+  const codecs = webm ? ['av1', 'vp9'] : ['h264'], audio = webm ? 'opus' : 'aac', wantRate = webm ? '48000' : mixRate;
+  add('video', codecs.includes(v?.codec_name ?? '') && v!.width === w && v!.height === h && ratesMatch(v!.r_frame_rate, fps),
+    v ? `${v.codec_name} ${v.width}x${v.height} ${v.r_frame_rate} = ${got === undefined ? 'unknown' : +got.toFixed(6)} fps (want ${codecs.join(' or ')} ${w}x${h} ${fps} fps)` : 'no video stream');
+  add('audio', a?.codec_name === audio && a.channels === 2 && a.sample_rate === wantRate,
+    a ? `${a.codec_name} ${a.channels} ch ${a.sample_rate} Hz (want ${audio} 2 ch ${wantRate} Hz${webm ? '' : ', the mix'})` : 'no audio stream');
 
   const all = v || a ? packets(file) : [];
   checks.push(spanCheck('video timing', v && streamSpan(v, all), want, !!v));
@@ -147,7 +149,7 @@ export function exportChecks(p: ExportTarget, file: string): Check[] {
 
 const WORD: Record<CheckStatus, string> = { pass: 'PASS', fail: 'FAIL', indeterminate: 'INDETERMINATE' };
 
-/** Checks the MP4 `input` (default: the full render of `p`) and prints one line per check. Returns true when every check passes. */
+/** Checks the MP4 or WebM `input` (default: the full render of `p`) and prints one line per check. Returns true when every check passes. */
 export function verifyExport(p: ExportTarget, input: string | undefined): boolean {
   const file = path.resolve(input ?? path.join(p.dir, 'out/render/full', `${p.id}-full.mp4`));
   if (!existsSync(file)) {
