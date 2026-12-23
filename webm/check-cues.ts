@@ -7,7 +7,7 @@ const root=resolve(import.meta.dir,'..')
 const read=(file:string)=>JSON.parse(readFileSync(resolve(root,file+'.json'),'utf8'))
 const {video,timing}=read('projects/octagon/site/inputs')
 const assets=(file:string)=>read('projects/octagon/video/assets/'+file)
-const manifest=read('webm/clips/live/stage/adaptive')
+const manifest=read('webm/clips/live/stage/perform')
 const db={},ims={'peek.png':true,'stop.png':true},frames={}
 for(let i=0;i<27;i++)ims['bg'+i+'.jpg']=true
 for(const [key,clip] of Object.entries(manifest)){

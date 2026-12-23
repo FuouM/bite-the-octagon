@@ -7,6 +7,28 @@ import { draw } from './_score'
 type Cell = {frame?:()=>HTMLCanvasElement,rect?:[number,number,number,number],x:number,y:number,w:number,h:number,sx:number,sy:number,sw:number,sh:number,src:string,sign?:number[],mouth?:string,index?:number}
 type Score = {phrases:{text:string,start:number,end:number,chars:number[],sounds:string[],onsets:number[]}[],words:[number,string][],lead:number[],snare:number[],gong:number[],kick:number[],bass:number[],hat:number[]}
 export type Library = {puppet?:(i:number)=>HTMLCanvasElement,db:Record<string,Cell[]>, ims:Record<string,CanvasImageSource>, frames:Record<string,[CanvasImageSource,number,number,number,number]>, q:Score}
+// A second, continuous stretch follows the lower-face patch. Keep the eye
+// anchor stationary and let the jaw carry the collar and shoulders with it.
+function articulate(source:HTMLCanvasElement, output:CanvasRenderingContext2D, i:number, eye:number){
+  const jaw=[
+    [0,11,10,8,5,13],[0,15,14,10,6,18],[0,12,12,7,5,15],[0,12,12,7,6,15],
+    [0,6,7,3,2,9],[0,10,10,7,3,13],[-3,4,6,2,1,7],[-3,4,6,2,1,7],
+    [-10,-2,-1,-6,-7,2],[-3,3,3,0,0,5]
+  ]
+  const pose=Math.floor((i%60)/6)
+  const lift=(jaw[pose][i%6]-jaw[pose][0])*.66-2.7
+  const w=source.width,h=source.height
+  output.clearRect(0,0,w,h)
+  let top=0,dest=0
+  for(const [y,weight] of [[eye+16,0],[eye+48,.12],[eye+90,.94],[eye+108,1],[eye+149,.57],[eye+207,.23],[400,0]]){
+    const bottom=Math.round(y*h/400), edge=Math.round((y-weight*lift)*h/400)
+    output.drawImage(source,0,top,w,bottom-top,0,dest,w,edge-dest)
+    top=bottom
+    dest=edge
+  }
+  return output.canvas
+}
+
 const cache=perRenderer(async ctx=>{
  const path=ctx.assets, get=(file:string)=>fetch(path+file+'.json').then(r=>r.json())
  const compact=useClips()
@@ -36,9 +58,12 @@ const cache=perRenderer(async ctx=>{
        const cv=document.createElement('canvas')
        cv.width=body.w;cv.height=body.h
        const ctx=cv.getContext('2d',{willReadFrequently:true})!
+       const moving=document.createElement('canvas')
+       moving.width=body.w;moving.height=body.h
+       const output=moving.getContext('2d',{willReadFrequently:true})!
        let previous=-1
        lib.puppet=(i)=>{
-         if(i===previous)return cv
+         if(i===previous)return moving
          const pose=Math.floor((i%60)/6), cell=lib.db.vox![i]!
          ctx.clearRect(0,0,body.w,body.h)
          ctx.drawImage(body.getFrame!(pose),0,0)
@@ -47,7 +72,7 @@ const cache=perRenderer(async ctx=>{
          patch(i%60)
          if(i>=60)patch(60+pose)
          previous=i
-         return cv
+         return articulate(cv,output,i,cell.y)
        }
        return
      }

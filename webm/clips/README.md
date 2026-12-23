@@ -2,13 +2,13 @@
 
 ## Live player
 
-The [playback manifest](live/stage/index.json) lists the WebM files and the time by which each take must be ready. The player fetches up to four clips at once and decodes one at a time. The audio mix and cue positions are unchanged.
+The [playback manifest](live/stage/perform.json) lists the WebM files and the time by which each take must be ready. The player fetches up to four clips at once and decodes one at a time. The audio mix and cue positions are unchanged.
 
 The opening uses the wire clip. The player prepares the vocal cutouts next, including the custom mouth and blink combinations. The 27 held backgrounds share one JPEG sheet. The live manifest includes only the exposures needed for the B arrangement. The unused takes stay available for editing. Recheck the playback manifest when changing the arrangement or switching panel versions.
 
 ### Live singer
 
-All ten [poses](live/stage/poses.webm) are keyed from Mortdani’s 1080p blue-screen footage. The live puppet uses 1920×1080 poses on desktop and 960×540 on phones. The [expression clip](live/stage/expressions.webm) contains 60 lower-face frames followed by 10 blinks. Each lower face moves the HD jaw and blends the mouth inside it. The beard and neckline come from one source. The score still addresses all 120 combinations. Pose frame numbers are 50, 131, 237, 322, 479, 515, 36, 637, 451 and 543.
+All ten [poses](live/stage/poses.webm) are keyed from Mortdani’s 1080p blue-screen footage. The live puppet uses 1920×1080 poses on desktop and 960×540 on phones. The [expression clip](live/stage/jaw.webm) contains 60 lower-face frames followed by 10 blinks. Each lower face moves the HD jaw and blends the mouth inside it. A continuous warp carries jaw motion through the neck and shoulders while the eye anchor stays fixed. The score still addresses all 120 combinations. Pose frame numbers are 50, 131, 237, 322, 479, 515, 36, 637, 451 and 543.
 
 The 244 moving Octagon exposures use the same blue-screen source. Each cell records a zero-based sourceFrame and keeps the original eye and sign anchors. The rect field places a trimmed clip in the original 720×400 coordinate system. The microphone, hat, throw and backing performances use sharpened frames from the original project sheets. Those performances were filmed separately.
 
@@ -20,7 +20,7 @@ The 27 transparent clips are cropped from the performer sheets using their nativ
 
 The 12 fps and 15 fps sequences follow the scene sampling rates. For banks triggered by cues without a source clock, 30 fps is a preview rate. Use the cell numbers, offsets and original TypeScript cues for exact placement and timing. The cutouts keep their native pixel size, which can differ from their display size.
 
-All clips are silent. The PVE project retains the original mix and frame sources for exact seeking. The complete 1080p30 WebM includes the soundtrack and is available from [the player](https://mistermeangreen.github.io/bite-the-octagon/watch.html).
+All clips are silent. The PVE project retains the original mix and frame sources for exact seeking. The complete 720p30 WebM includes the soundtrack and is available from [the player](https://mistermeangreen.github.io/bite-the-octagon/watch.html).
 
 | Clip | Pixels | Frames | FPS | Alpha |
 |---|---:|---:|---:|---|

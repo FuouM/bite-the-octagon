@@ -327,7 +327,7 @@ function request(file:string){
 type Entry=[string,Clip];
 let plan:Promise<Entry[]>|undefined;
 export function primeClips(){
-  if(!plan)plan=request('live/stage/adaptive.json').then(data=>{
+  if(!plan)plan=request('live/stage/perform.json').then(data=>{
     const index:Record<string,Clip>=JSON.parse(new TextDecoder().decode(data));
     const list=Object.entries(index).sort((a,b)=>a[1].at-b[1].at);
     for(const [,clip] of list)if(mobile()&&clip.mobile)Object.assign(clip,clip.mobile);
@@ -345,7 +345,7 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
   // the same cell IDs and anchors as their full-resolution replacements.
   async function previews(){
     const img=new Image();
-    img.src=new URL('live/stage/preview.webp',base()).href;
+    img.src=new URL('live/stage/perform.webp',base()).href;
     await img.decode();
     for(const [key,clip] of entries){
       if(!clip.at)continue;

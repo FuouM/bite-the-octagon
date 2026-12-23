@@ -2,7 +2,7 @@
 
 [Live WebGL](https://mistermeangreen.github.io/bite-the-octagon/?project=octagon&playback=live) · [Source clips](webm/clips) · [Watch WebM](https://mistermeangreen.github.io/bite-the-octagon/watch.html)
 
-The live WebGL player starts with the opening WebM clips and prepares later shots in the background. When a shot loads late, smaller frames keep the scene moving on the audio clock. The player adjusts the frame rate to the rendering cost. Phones default to 960×540. [Live clip details](webm/clips/README.md) · [Watch WebM](https://mistermeangreen.github.io/bite-the-octagon/watch.html) plays the 1080p30 render with the updated Jack poses, expressions and cutouts.
+The live WebGL player starts with the opening WebM clips and prepares later shots in the background. When a shot loads late, smaller frames keep the scene moving on the audio clock. The player adjusts the frame rate to the rendering cost. Phones default to 960×540. [Live clip details](webm/clips/README.md) · [Watch WebM](https://mistermeangreen.github.io/bite-the-octagon/watch.html) plays the 720p30 render with the updated Jack poses, expressions and cutouts.
 
 | Video | Live in your browser | YouTube |
 |---|---|---|
