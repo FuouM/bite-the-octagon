@@ -279,9 +279,10 @@ export function scaleContext2D(c: CanvasRenderingContext2D, s: number) {
     const d = Object.getOwnPropertyDescriptor(proto, k)!;
     Object.defineProperty(c, k, { configurable: true, get() { return d.get!.call(this) / s; }, set(v: number) { d.set!.call(this, v * s); } });
   }
-  const fd = Object.getOwnPropertyDescriptor(proto, 'filter')!;
+  // Safari has no `filter`: there a scene sets a plain property that does nothing, as at scale 1
+  const fd = Object.getOwnPropertyDescriptor(proto, 'filter');
   const px = (v: string, k: number) => v.replace(/(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)px/gi, (_, n: string) => `${+n * k}px`);
-  Object.defineProperty(c, 'filter', { configurable: true, get() { return px(fd.get!.call(this), 1 / s); }, set(v: string) { fd.set!.call(this, px(String(v), s)); } });
+  if (fd) Object.defineProperty(c, 'filter', { configurable: true, get() { return px(fd.get!.call(this), 1 / s); }, set(v: string) { fd.set!.call(this, px(String(v), s)); } });
   setT.call(c, s, 0, 0, s, 0, 0);
   return c;
 }
