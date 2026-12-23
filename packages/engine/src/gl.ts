@@ -74,6 +74,18 @@ export function warmTarget(): THREE.WebGLRenderTarget {
   return (warmRT ??= new THREE.WebGLRenderTarget(1, 1));
 }
 
+let newPasses: FSPass[] | null = null;
+/** From now on, every new FSPass is kept in a list until `takePasses` (the engine compiles its passes and those of its scenes at load). */
+export function collectPasses() {
+  newPasses ??= [];
+}
+/** The passes made since `collectPasses`. Ends the collection. */
+export function takePasses(): FSPass[] {
+  const list = newPasses ?? [];
+  newPasses = null;
+  return list;
+}
+
 /**
  * A fullscreen fragment-shader pass. Write `frag` as the body of a GLSL ES 3.0 shader that
  * declares its own uniforms and `void main()` writing `fragColor`. `vUv` (0..1) is provided,
@@ -98,6 +110,7 @@ export class FSPass {
     this.mesh = new THREE.Mesh(fullscreenGeometry(), this.mat);
     this.mesh.frustumCulled = false;
     this.scene.add(this.mesh);
+    newPasses?.push(this);
   }
   get u() { return this.mat.uniforms; }
   /** Draw the pass once into 1 px now (at load): its program is then ready, and its first render in playback does

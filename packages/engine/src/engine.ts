@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { Assets } from './assets';
 import { AudioData } from './audio';
 import { Lyrics } from './lyrics';
-import { Compositor, FSPass, W, H, PW, PH, SS_TAP, FRAME_SKEW, COPY_FRAG, makeRT, clearRT, setLayerRenderer } from './gl';
+import { Compositor, FSPass, W, H, PW, PH, SS_TAP, FRAME_SKEW, COPY_FRAG, collectPasses, takePasses, makeRT, clearRT, setLayerRenderer } from './gl';
 import { DEFAULT_POST, Post, type PostParams } from './post';
 import { Hud } from './hud';
 import type { Frame, FrameHook, Overlay, OverlayClass, Scene, SceneClass, SceneCtx, PostOverrides } from './scene';
@@ -155,6 +155,7 @@ export class Engine {
     this.renderer.setSize(PW, PH, false);
     this.renderer.autoClear = false;
     setLayerRenderer(this.renderer);
+    collectPasses();
     this.blit = new FSPass(COPY_FRAG, { src: { value: null } });
     this.xfade = new FSPass(`uniform sampler2D a; uniform sampler2D b; uniform float k;
       void main(){ fragColor = mix(texture(a, vUv), texture(b, vUv), k); }`, { a: { value: null }, b: { value: null }, k: { value: 0 } });
@@ -240,8 +241,28 @@ export class Engine {
         });
       }),
     );
-    if (warm) await this.warmClips(entries, onProgress);
+    this.coldPasses = takePasses();
+    if (warm) {
+      await this.warmPasses(onProgress);
+      await this.warmClips(entries, onProgress);
+    }
     onProgress?.({ phase: 'ready', count: 100, total: 100, detail: 'Ready.' });
+  }
+
+  /** The passes that the constructor and `init` made and that have no warm program yet (warmPasses, warmNext). */
+  private coldPasses: FSPass[] = [];
+
+  /**
+   * Compiles every FSPass that the engine and the scenes made at load. A clip often draws some passes only later than its first frame, and warmClips does
+   * not reach them: they would compile during playback. All programs start first and compile in parallel where the browser can
+   * (`compileAsync`). Then each pass draws 1 px, because the GPU driver can finish a program only at its first draw.
+   */
+  private async warmPasses(onProgress?: (p: InitProgress) => void) {
+    const passes = this.coldPasses.splice(0);
+    if (!passes.length) return;
+    onProgress?.({ phase: 'scenes', count: 100, total: 100, detail: `Compiling ${passes.length} passes...` });
+    await Promise.all(passes.map((p) => this.renderer.compileAsync(p.scene, p.cam)));
+    for (const p of passes) p.warm(this.renderer);
   }
 
   /**
@@ -279,7 +300,8 @@ export class Engine {
    * Warms one more clip (see warmClips) and returns true, or false when all are warm: for a player that opens before that
    * (`init` without `warm`) and has nothing to draw. The clips after `t` come first. It holds up the page for one frame of the clip,
    * the shader compiles included. While the GPU still draws the clip before, it only returns true: Play then waits for one
-   * clip at most. A clip whose frame has asynchronous steps (footage) is left to playback.
+   * clip at most. A clip whose frame has asynchronous steps (footage) is left to playback. After the clips come the passes that no first
+   * frame drew (see warmPasses), one for each call.
    */
   warmNext(t: number): boolean {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
@@ -290,7 +312,14 @@ export class Engine {
     }
     const cold = this.timeline.filter((e) => !e.over && !this.warmed.has(e.id) && this.loaded.get(e.id)?.scene);
     const e = cold.find((x) => x.end > t) ?? cold[0];
-    if (!e) return false;
+    if (!e) {
+      const pass = this.coldPasses.shift();
+      if (!pass) return false;
+      pass.warm(this.renderer);
+      this.warmFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      return true;
+    }
     if (this.prepare(e.start)) this.warmed.add(e.id);
     else {
       this.warmClip(e.id);
