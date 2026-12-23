@@ -14,7 +14,8 @@ import { fitView } from 'swfkit/geom';
 import { SwfGpuRenderer } from 'swfkit/gpu';
 import { loadSwfMovie, videoFrames, type SwfMedia } from 'swfkit/library';
 import { clipPlayback, frameAt, type SwfPlayer } from 'swfkit/play';
-import { fmtTime, ICON, timeSeek } from '../ui/fs-controls';
+import { formatTime, TRANSPORT_ICONS as ICON } from 'soulwindow/runtime';
+import { timeSeek } from 'soulwindow/vanilla';
 import { SoundClock } from '../ui/sound-clock';
 import type { SwfMovieSummary } from './movies';
 
@@ -88,8 +89,8 @@ let renderMs = 0;
 const duration = () => (open ? open.movie.play.frames / open.movie.fps : 0);
 const keyOf = (m: SwfMovieSummary) => `${m.project}/${m.name}`;
 
-const seek = timeSeek({ id: 'seek', onSeek: (t) => setTime(t), onScrubStart: () => {}, onScrubEnd: () => {} });
-$('controls').prepend(seek.el);
+const seek = timeSeek({ id: 'seek', ariaLabel: 'Seek', onSeek: (t) => setTime(t) });
+$('controls').prepend(seek);
 $('btn-prev').innerHTML = ICON.prev;
 $('btn-next').innerHTML = ICON.next;
 
@@ -100,7 +101,7 @@ function showStatus(text: string, error = false) {
 }
 
 function tags(m: SwfMovieSummary): string {
-  const t: string[] = [`${fmtTime(m.play.frames / m.fps)}`, `${m.fps} fps`, `${m.stage[0]}x${m.stage[1]}`];
+  const t: string[] = [`${formatTime(m.play.frames / m.fps)}`, `${m.fps} fps`, `${m.stage[0]}x${m.stage[1]}`];
   if (m.video) t.push('<span class="swf-tag-warn">video</span>');
   if (m.held) t.push('<span class="swf-tag-warn">held</span>');
   if (!m.sound) t.push('<span class="swf-tag-err">silent</span>');
@@ -343,7 +344,7 @@ function loop(now: number) {
   }
   $('mon-ms').textContent = `${renderMs.toFixed(1)} ms`;
   seek.setTime(t);
-  $('time').textContent = `${fmtTime(t)} / ${fmtTime(duration())}`;
+  $('time').textContent = `${formatTime(t)} / ${formatTime(duration())}`;
 }
 
 list.addEventListener('click', (e) => {

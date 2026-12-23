@@ -1,6 +1,6 @@
 // Transport bar of the studio: SoulWindow pro `.daw-transport` with a VFD readout (`seg7Html`, updated by `seg7Set`).
 import { seg7Html, seg7Set } from 'soulwindow/runtime';
-import { ICON } from './fs-controls';
+import { TRANSPORT_ICONS as ICON } from 'soulwindow/runtime';
 import type { Volume } from './volume';
 import { fmtBarBeatLcd, frameAt, type BarBeat } from './timecode';
 

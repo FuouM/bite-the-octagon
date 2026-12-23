@@ -11,7 +11,7 @@ import { fetchInputs } from './inputs';
 import { NleStudio } from './ui/nle';
 import { StudioAudioEngine } from './ui/audio';
 import { Loader } from './ui/loader';
-import { mountThemeMenu } from './ui/theme-menu';
+import { themeMenu } from './ui/soulwindow';
 
 const params = new URLSearchParams(location.search);
 const EXPORT = params.has('export');
@@ -24,7 +24,7 @@ canvas.width = PW;
 canvas.height = PH;
 
 const themeHost = document.getElementById('menu-right');
-if (themeHost && !EXPORT) mountThemeMenu(themeHost);
+if (themeHost && !EXPORT) themeHost.append(themeMenu());
 
 const engine = new Engine(canvas, loadProject);
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { NleFullscreenControls, fmtTime } from '../app/src/ui/fs-controls';
+import { formatTime } from 'soulwindow/runtime';
+import { NleFullscreenControls } from '../app/src/ui/fs-controls';
 import { Volume } from '../app/src/ui/volume';
 
 // Minimal mock DOM node for testing UI logic in headless node/bun environment
@@ -160,10 +161,10 @@ testGlobal.localStorage = mockStorage;
 
 describe('NleFullscreenControls', () => {
   it('formats time in mm:ss format', () => {
-    expect(fmtTime(0)).toBe('0:00');
-    expect(fmtTime(5)).toBe('0:05');
-    expect(fmtTime(65)).toBe('1:05');
-    expect(fmtTime(3600)).toBe('60:00');
+    expect(formatTime(0)).toBe('0:00');
+    expect(formatTime(5)).toBe('0:05');
+    expect(formatTime(65)).toBe('1:05');
+    expect(formatTime(3600)).toBe('60:00');
   });
 
   it('mounts into DOM and wires up buttons and controls', () => {
