@@ -122,7 +122,9 @@ export class StudioAudioEngine {
   private isBufferReady = false;
   private playId = 0;
   private mediaStarted = false;
-  /** The element was given a position before it could seek. It reports that position, but Safari then plays from 0. */
+  /** The element has made sound since its file was set. Until then an iPhone reports the position it was given, but plays from 0. */
+  private mediaBegan = false;
+  /** A position was set before that, so it has to be set again. */
   private unplaced = false;
   private mediaClock?: MediaClock;
   private loading: AbortController | null = null;
@@ -157,11 +159,10 @@ export class StudioAudioEngine {
         }
       });
     }
-    for (const event of ['loadedmetadata', 'canplay', 'playing']) media.addEventListener(event, () => {
-      if (!this.unplaced || this.isBufferReady || (event !== 'playing' && !media.seekable.length)) return;
-      this.placeMedia();
-      this.unplaced = false;
+    for (const event of ['loadedmetadata', 'canplay']) media.addEventListener(event, () => {
+      if (this.unplaced && !this.isBufferReady && media.seekable.length) this.placeMedia();
     });
+    media.addEventListener('playing', () => this.soundBegan());
     media.addEventListener('ended', () => {
       if (!this.isPlaying || this.isBufferReady) return;
       this.pause();
@@ -184,13 +185,24 @@ export class StudioAudioEngine {
   private prepareMedia() {
     const media = this.fallbackAudio;
     if (media.src && !media.error) return;
+    this.mediaBegan = false;
     media.preload = 'auto';
     media.src = this.url;
   }
 
+  private soundBegan() {
+    this.mediaBegan = true;
+    if (!this.unplaced || this.isBufferReady) return;
+    this.unplaced = false;
+    // Other browsers are already there. Safari ignores a seek to the time it reports, so aim just past it.
+    if (!this.mediaClock && Math.abs(this.fallbackAudio.currentTime - this.currentT) < .25) return;
+    this.currentT += .02;
+    this.placeMedia();
+  }
+
   private placeMedia() {
     const media = this.fallbackAudio;
-    this.unplaced = media.readyState < 1 || !media.seekable.length;
+    this.unplaced = !this.mediaBegan;
     media.currentTime = this.currentT;
     this.mediaClock?.reset(this.currentT);
   }
@@ -225,10 +237,10 @@ export class StudioAudioEngine {
       };
       const decoded = await bounded(decode(), this.webAudioTimeoutMs);
       if (this.disposed) return;
+      const cur = this.unplaced ? this.currentT : this.fallbackAudio.currentTime;
       this.buffer = decoded;
       this.isBufferReady = true;
       if (this.isPlaying) {
-        const cur = this.fallbackAudio.currentTime;
         this.fallbackAudio.pause();
         this.playAt(cur);
       }
@@ -385,6 +397,7 @@ export class StudioAudioEngine {
       await this.fallbackAudio.play();
       if (token === this.playId) {
         this.mediaStarted = true;
+        this.soundBegan();
         this.mediaClock?.start();
       }
     } catch (err) {

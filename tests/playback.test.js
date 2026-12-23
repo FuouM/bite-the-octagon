@@ -54,29 +54,31 @@ test('native audio starts inside the gesture and the clock advances even without
   expect(audio.playing).toBe(false);
 });
 
-test('a start position set before the file can seek is applied once it can', async () => {
-  // Safari on a phone loads nothing before the tap. It reports the position it was given, then plays from 0.
+test('a start position is set again once an iPhone makes sound', async () => {
+  // Until then it reports the position it was given, but plays from 0. A seek to the reported time does nothing.
   const audio = new StudioAudioEngine('mix', undefined, undefined, undefined, true, 0, true);
-  element.readyState = 0;
-  element.seekable = { length: 0 };
+  let reported = 0, sound = 0, began = false;
+  Object.defineProperty(element, 'currentTime', { get: () => reported, set: v => {
+    if (began && v !== reported) sound = v;
+    reported = v;
+  } });
   element.played = { length: 0 };
   audio.seek(20);
-  await audio.play();
-  const seeks = [];
-  let real = 0;
-  Object.defineProperty(element, 'currentTime', { get: () => real, set: v => { seeks.push(v); real = v; } });
-  element.readyState = 1;
+  const starting = audio.play();
   element.dispatchEvent(new Event('loadedmetadata'));
-  expect(seeks).toEqual([]);          // metadata alone is not enough on iOS
-  real = .2;                          // sound has begun at the start
-  expect(audio.currentTime).toBe(20); // the picture does not follow it there
-  element.readyState = 4;
-  element.seekable = { length: 1 };
   element.dispatchEvent(new Event('canplay'));
+  expect(audio.currentTime).toBe(20); // the picture waits there for the sound
+  expect(sound).toBe(0);
+  began = true; // even without a 'playing' event
+  await starting;
+  expect(sound).toBeCloseTo(20, 1);
+  expect(audio.currentTime).toBeCloseTo(20, 1);
+  // Buffering later on must not move it back.
+  reported = sound = 24;
   element.dispatchEvent(new Event('playing'));
-  expect(seeks).toEqual([20]);
-  real = 20.4;
-  expect(audio.currentTime).toBe(20.4);
+  expect(sound).toBe(24);
+  audio.seek(5);
+  expect(sound).toBe(5);
 });
 
 test('a delayed resume cannot restart audio after pause', async () => {
@@ -135,6 +137,7 @@ async function guardedMedia(at = 11) {
   element.playbackRate = 1;
   audio.seek(at);
   await audio.play();
+  audio.seek(at); // the first start lands slightly later
   return { audio, advance(ms) { now += ms; return audio.currentTime; } };
 }
 
