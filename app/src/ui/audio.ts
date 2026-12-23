@@ -122,6 +122,8 @@ export class StudioAudioEngine {
   private isBufferReady = false;
   private playId = 0;
   private mediaStarted = false;
+  /** The element was given a position before it could seek. It reports that position, but Safari then plays from 0. */
+  private unplaced = false;
   private mediaClock?: MediaClock;
   private loading: AbortController | null = null;
   private disposed = false;
@@ -155,6 +157,11 @@ export class StudioAudioEngine {
         }
       });
     }
+    for (const event of ['loadedmetadata', 'canplay', 'playing']) media.addEventListener(event, () => {
+      if (!this.unplaced || this.isBufferReady || (event !== 'playing' && !media.seekable.length)) return;
+      this.placeMedia();
+      this.unplaced = false;
+    });
     media.addEventListener('ended', () => {
       if (!this.isPlaying || this.isBufferReady) return;
       this.pause();
@@ -179,6 +186,13 @@ export class StudioAudioEngine {
     if (media.src && !media.error) return;
     media.preload = 'auto';
     media.src = this.url;
+  }
+
+  private placeMedia() {
+    const media = this.fallbackAudio;
+    this.unplaced = media.readyState < 1 || !media.seekable.length;
+    media.currentTime = this.currentT;
+    this.mediaClock?.reset(this.currentT);
   }
 
   private useMedia(error: unknown) {
@@ -291,7 +305,7 @@ export class StudioAudioEngine {
 
     // currentTime already exposes the requested seek destination. Waiting
     // for seeked can pin the picture if the seek was issued before metadata.
-    if (this.fallbackAudio.paused) return this.currentT;
+    if (this.fallbackAudio.paused || this.unplaced) return this.currentT;
     return this.mediaClock?.read() ?? this.fallbackAudio.currentTime;
   }
 
@@ -367,7 +381,7 @@ export class StudioAudioEngine {
     try {
       // Keep native play() in the original tap handler on mobile.
       this.prepareMedia();
-      if (this.fallbackAudio.currentTime !== this.currentT) this.fallbackAudio.currentTime = this.currentT;
+      if (this.unplaced || this.fallbackAudio.currentTime !== this.currentT) this.placeMedia();
       await this.fallbackAudio.play();
       if (token === this.playId) {
         this.mediaStarted = true;
@@ -390,7 +404,7 @@ export class StudioAudioEngine {
       this.currentT = this.source.loop && this.loopRange ? t % this.loopRange[1] : Math.min(this.duration || Infinity, t);
       this.stopBufferSource();
     } else if (!this.isBufferReady) {
-      this.currentT = this.mediaClock?.read() ?? this.fallbackAudio.currentTime;
+      if (!this.unplaced) this.currentT = this.mediaClock?.read() ?? this.fallbackAudio.currentTime;
       this.mediaClock?.stop();
       this.fallbackAudio.pause();
     }
@@ -414,8 +428,7 @@ export class StudioAudioEngine {
         this.startOffset = this.currentT;
       }
     } else {
-      if (this.fallbackAudio.src) this.fallbackAudio.currentTime = this.currentT;
-      this.mediaClock?.reset(this.currentT);
+      if (this.fallbackAudio.src) this.placeMedia();
     }
 
     this.onTimeUpdate?.(this.currentT);

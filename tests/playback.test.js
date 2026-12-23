@@ -7,6 +7,8 @@ class Media extends EventTarget {
   paused = true;
   currentTime = 0;
   duration = 42;
+  readyState = 4;
+  seekable = { length: 1 };
   src = '';
   constructor() { super(); element = this; }
   async play() { this.paused = false; }
@@ -50,6 +52,31 @@ test('native audio starts inside the gesture and the clock advances even without
   element.play = async () => { throw new DOMException('interrupted', 'AbortError'); };
   await expect(audio.play()).rejects.toThrow('interrupted');
   expect(audio.playing).toBe(false);
+});
+
+test('a start position set before the file can seek is applied once it can', async () => {
+  // Safari on a phone loads nothing before the tap. It reports the position it was given, then plays from 0.
+  const audio = new StudioAudioEngine('mix', undefined, undefined, undefined, true, 0, true);
+  element.readyState = 0;
+  element.seekable = { length: 0 };
+  element.played = { length: 0 };
+  audio.seek(20);
+  await audio.play();
+  const seeks = [];
+  let real = 0;
+  Object.defineProperty(element, 'currentTime', { get: () => real, set: v => { seeks.push(v); real = v; } });
+  element.readyState = 1;
+  element.dispatchEvent(new Event('loadedmetadata'));
+  expect(seeks).toEqual([]);          // metadata alone is not enough on iOS
+  real = .2;                          // sound has begun at the start
+  expect(audio.currentTime).toBe(20); // the picture does not follow it there
+  element.readyState = 4;
+  element.seekable = { length: 1 };
+  element.dispatchEvent(new Event('canplay'));
+  element.dispatchEvent(new Event('playing'));
+  expect(seeks).toEqual([20]);
+  real = 20.4;
+  expect(audio.currentTime).toBe(20.4);
 });
 
 test('a delayed resume cannot restart audio after pause', async () => {
