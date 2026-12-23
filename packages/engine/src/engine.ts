@@ -179,7 +179,6 @@ export class Engine {
   async init(
     only?: (e: TimelineEntry) => boolean,
     onProgress?: (p: InitProgress) => void,
-    warm = false,
   ) {
     onProgress?.({ phase: 'manifest', count: 5, total: 100, detail: 'Loading manifest & project inputs...' });
     const project = await this.loadProject();
@@ -241,67 +240,49 @@ export class Engine {
         });
       }),
     );
-    this.coldPasses = takePasses();
-    if (warm) {
-      await this.warmPasses(onProgress);
-      await this.warmClips(entries, onProgress);
-    }
+    this.coldPasses = new Set(takePasses());
     onProgress?.({ phase: 'ready', count: 100, total: 100, detail: 'Ready.' });
   }
 
-  /** The passes that the constructor and `init` made and that have no warm program yet (warmPasses, warmNext). */
-  private coldPasses: FSPass[] = [];
-
   /**
-   * Compiles every FSPass that the engine and the scenes made at load. A clip often draws some passes only later than its first frame, and warmClips does
-   * not reach them: they would compile during playback. All programs start first and compile in parallel where the browser can
-   * (`compileAsync`). Then each pass draws 1 px, because the GPU driver can finish a program only at its first draw.
+   * Renders the first frame of loaded clip `id` once, off screen. `renderer.compile` only starts the programs: the link, the shadow programs
+   * and the texture uploads wait for the first draw, which then stalls playback at the clip boundary (50-250 ms). Every clip then seeks on
+   * its next frame, so the warm frame changes no picture.
    */
-  private async warmPasses(onProgress?: (p: InitProgress) => void) {
-    const passes = this.coldPasses.splice(0);
-    if (!passes.length) return;
-    onProgress?.({ phase: 'scenes', count: 100, total: 100, detail: `Compiling ${passes.length} passes...` });
-    await Promise.all(passes.map((p) => this.renderer.compileAsync(p.scene, p.cam)));
-    for (const p of passes) p.warm(this.renderer);
-  }
-
-  /**
-   * Renders the first frame of each clip once, off screen. `renderer.compile` only starts the programs: the link, the shadow programs and
-   * the texture uploads wait for the first draw, which then stalls playback at the clip boundary (50-250 ms). After the warm frames every
-   * clip seeks again on its next frame, so the warm frames change no picture.
-   */
-  private async warmClips(entries: TimelineEntry[], onProgress?: (p: InitProgress) => void) {
-    const clips = entries.filter((e) => !e.over && this.loaded.get(e.id)?.scene);
-    for (const [i, e] of clips.entries()) {
-      onProgress?.({ phase: 'scenes', count: 100, total: 100, detail: `Warming the first frame of ${e.id} (${i + 1}/${clips.length})...` });
-      const ready = this.prepare(e.start);
-      if (ready) await ready;
-      this.warmClip(e.id);
-      // (the loader paints between the clips)
-      const { promise, resolve } = Promise.withResolvers<void>();
-      setTimeout(resolve, 0);
-      await promise;
-    }
-  }
-
-  /** Renders the first frame of loaded clip `id` once, off screen (see warmClips). Every clip then seeks on its next frame. */
   private warmClip(id: string) {
     const e = this.timeline.find((x) => x.id === id);
     if (!e || e.over || !this.loaded.get(id)?.scene) return;
     this.warmed.add(id);
+    const generation = this.generation;
     this.render(e.start, 1 / 60, false);
+    // (the frame on the canvas is still the last one: a paused caller does not draw it again)
+    this.generation = generation;
     this.lastT = -1;
     for (const rec of this.loaded.values()) rec.lastT = -1;
   }
 
   private warmed = new Set<string>();
   private warmFence: WebGLSync | null = null;
+  /** The passes that the constructor and `init` made and that are not warm yet, and those of them whose program is compiled. */
+  private coldPasses = new Set<FSPass>();
+  private readyPasses: FSPass[] = [];
+  private passesStarted = false;
+
+  /** Starts the programs of all cold passes at once: they compile in parallel and off the main thread. */
+  private startPasses() {
+    this.passesStarted = true;
+    // (Firefox and the software renderer of Chrome cannot do that: there each pass compiles in its own warmNext)
+    if (!this.renderer.extensions.has('KHR_parallel_shader_compile')) { this.readyPasses = [...this.coldPasses]; return; }
+    for (const p of this.coldPasses) void this.renderer.compileAsync(p.scene, p.cam).then(() => { this.readyPasses.push(p); });
+  }
+
   /**
-   * Warms one more clip (see warmClips) and returns true, or false when all are warm: for a player that opens before that
-   * (`init` without `warm`) and has nothing to draw. The clips after `t` come first. It holds up the page for one frame of the clip,
-   * the shader compiles included. While the GPU still draws the clip before, it only returns true: Play then waits for one
-   * clip at most. A clip whose frame has asynchronous steps (footage) is left to playback. After the clips come the passes that no first
-   * frame drew (see warmPasses), one for each call.
+   * Warms one more pass or clip and returns true, or false when all are warm: for a live page (the studio, the web player) that opens
+   * before that and has nothing to draw. First the passes: a clip often draws some of them only later than its first frame, so they would
+   * compile during playback. Each one draws 1 px, because the GPU driver can finish a program only at its first draw. Then the first frames
+   * of the clips (see warmClip), those after `t` first. A call holds up the page for one pass or one clip. While programs compile or the GPU
+   * still draws, it only returns true: Play then waits for one step at most. A clip whose frame has asynchronous steps (footage) is left to
+   * playback.
    */
   warmNext(t: number): boolean {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
@@ -310,22 +291,21 @@ export class Engine {
       gl.deleteSync(this.warmFence);
       this.warmFence = null;
     }
-    const cold = this.timeline.filter((e) => !e.over && !this.warmed.has(e.id) && this.loaded.get(e.id)?.scene);
-    const e = cold.find((x) => x.end > t) ?? cold[0];
-    if (!e) {
-      const pass = this.coldPasses.shift();
-      if (!pass) return false;
+    if (!this.passesStarted) this.startPasses();
+    if (this.coldPasses.size) {
+      const pass = this.readyPasses.shift();
+      if (!pass) return !gl.isContextLost();
+      this.coldPasses.delete(pass);
       pass.warm(this.renderer);
-      this.warmFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      return true;
-    }
-    if (this.prepare(e.start)) this.warmed.add(e.id);
-    else {
+    } else {
+      const cold = this.timeline.filter((e) => !e.over && !this.warmed.has(e.id) && this.loaded.get(e.id)?.scene);
+      const e = cold.find((x) => x.end > t) ?? cold[0];
+      if (!e) return false;
+      if (this.prepare(e.start)) { this.warmed.add(e.id); return true; }
       this.warmClip(e.id);
-      this.warmFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
     }
+    this.warmFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
     return true;
   }
 
