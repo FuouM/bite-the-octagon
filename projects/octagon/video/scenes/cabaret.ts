@@ -119,7 +119,7 @@ const cache=perRenderer(async ctx=>{
 export default class Cabaret extends Scene{
   bank!:Awaited<ReturnType<typeof cache>>
   override async init(){this.bank=await cache(this.ctx)}
-  override render(f:Frame,out:THREE.WebGLRenderTarget){
+  override drawLayer(f:Frame){
     const {layer,lib}=this.bank
     layer.clear('#100f14')
     let post
@@ -130,6 +130,10 @@ export default class Cabaret extends Scene{
       layer.canvas.width=layer.canvas.width
       throw error
     }
+    return {layer,post}
+  }
+  override render(f:Frame,out:THREE.WebGLRenderTarget){
+    const {layer,post}=this.drawLayer(f)
     this.ctx.comp.draw(this.ctx.renderer,layer.upload(),out,{mode:'replace'})
     return post
   }
