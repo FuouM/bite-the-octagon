@@ -2,7 +2,7 @@
 // audio clock (Web Audio) sets the song time. Controls: play/pause, seek bar with section ticks, section
 // jumps, volume, loop, speed, video, subtitles (language, word highlight), the options of the project
 // (projects/<id>/video/player.ts), resolution (0.5x, 1x, 2x), fullscreen, the Theme menu and keyboard shortcuts. The look
-// is SoulWindow (./player.css); the transport and its seek bar are shared with the studio (../src/ui/fs-controls.ts).
+// is SoulWindow (./player.css); so are the transport and its seek bar (.daw-player, timeSeek).
 // Resolution is the engine's output SCALE, which it reads once from the page URL: a change reloads the page
 // at the same song time. A video is a project: the palette is baked into the engine modules, so a change of video
 // loads the page again with ?project=.
@@ -15,8 +15,9 @@ import { loadProject, project } from '../src/project';
 import { lineAt, type SubLine, type SubTrack, type Subtitles } from '../src/subtitles';
 import { Loader } from '../src/ui/loader';
 import { StudioAudioEngine } from '../src/ui/audio';
-import { ICON, fmtTime as fmt, timeSeek } from '../src/ui/fs-controls';
-import { mountThemeMenu } from '../src/ui/theme-menu';
+import { themeMenu } from '../src/ui/soulwindow';
+import { formatTime as fmt, TRANSPORT_ICONS as ICON } from 'soulwindow/runtime';
+import { timeSeek } from 'soulwindow/vanilla';
 import { DOWNLOAD, failedUrls } from './failure';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -62,15 +63,13 @@ function videoUrl(id: string): string {
 
 // the Theme menu sits before the Fullscreen item at the right of the menu bar
 {
-  const right = $('menu-right');
-  mountThemeMenu(right);
-  right.append($('menu-fullscreen'));
+  $('menu-right').prepend(themeMenu());
 }
 
 // the seek bar is in place from the first moment (inert until the song is known); main() connects it
 let scrub: { seek: (t: number) => void; start: () => void; end: () => void } | null = null;
-const seek = timeSeek({ id: 'seek', onSeek: (t) => scrub?.seek(t), onScrubStart: () => scrub?.start(), onScrubEnd: () => scrub?.end() });
-$('controls').prepend(seek.el);
+const seek = timeSeek({ id: 'seek', ariaLabel: 'Seek', onSeek: (t) => scrub?.seek(t), onScrubStart: () => scrub?.start(), onScrubEnd: () => scrub?.end() });
+$('controls').prepend(seek);
 
 // the loading screen is up from the first moment; main() fills it
 let loader: Loader | null = null;
@@ -299,7 +298,7 @@ async function main() {
   const optionsEl = $('options');
   const optionSelects = new Map<string, HTMLSelectElement>();
   optionsEl.innerHTML = options
-    .map((o) => `<label class="pl-field"><span class="pl-muted">${esc(o.label)}:</span><select class="input-field ds-select pl-select" data-option="${esc(o.id)}" aria-label="${esc(o.label)}">${o.values.map((v) => `<option value="${esc(v.id)}"${v.id === chosen.get(o.id) ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>`)
+    .map((o) => `<label class="daw-player-field"><span class="sw-muted">${esc(o.label)}:</span><select class="input-field ds-select" data-option="${esc(o.id)}" aria-label="${esc(o.label)}">${o.values.map((v) => `<option value="${esc(v.id)}"${v.id === chosen.get(o.id) ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>`)
     .join('');
   for (const sel of optionsEl.querySelectorAll<HTMLSelectElement>('select')) {
     const o = options.find((x) => x.id === sel.dataset.option)!;

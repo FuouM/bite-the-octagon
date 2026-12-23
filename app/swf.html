@@ -13,20 +13,20 @@
     <span class="daw-brand"><span>PVE</span> <span class="daw-chip daw-chip--accent">SWF</span></span>
     <span class="daw-menu-btn sw-muted" id="count"></span>
     <div class="daw-menubar-right">
-      <label class="pl-field">Renderer
-        <select class="pl-select" id="renderer">
+      <label class="daw-player-field">Renderer
+        <select id="renderer">
           <option value="gpu">GPU</option>
           <option value="2d">Canvas2D</option>
         </select>
       </label>
-      <label class="pl-field">View
-        <select class="pl-select" id="view" title="Flash Player frames come from pve swf oracle (F toggles pve / Flash Player)">
+      <label class="daw-player-field">View
+        <select id="view" title="Flash Player frames come from pve swf oracle (F toggles pve / Flash Player)">
           <option value="pve">pve</option>
           <option value="split">Side by side</option>
           <option value="flash">Flash Player</option>
         </select>
       </label>
-      <label class="pl-field"><input type="checkbox" id="auto-next" /> Play next at end</label>
+      <label class="daw-player-field"><input type="checkbox" id="auto-next" /> Play next at end</label>
     </div>
   </header>
 
@@ -41,28 +41,28 @@
       <div class="group-box swf-monitor">
         <div class="group-box-title">
           <span id="title">No movie</span>
-          <span class="pl-muted">&middot;</span>
+          <span class="sw-muted">&middot;</span>
           <span class="pl-fps" id="mon-fps"></span>
-          <span class="pl-muted">&middot;</span>
-          <span class="pl-muted" id="mon-ms"></span>
+          <span class="sw-muted">&middot;</span>
+          <span class="sw-muted" id="mon-ms"></span>
         </div>
-        <div class="swf-frame">
-          <div class="swf-view">
+        <div class="daw-player">
+          <div class="daw-player-view swf-view">
             <canvas id="c-gpu" width="1920" height="1080"></canvas>
             <canvas id="c-2d" width="1920" height="1080" hidden></canvas>
             <canvas id="c-oracle" width="1920" height="1080" hidden></canvas>
             <div class="swf-status" id="status" hidden></div>
           </div>
           <!-- the seek bar (#seek) is built by gallery.ts (SoulWindow seekBar) as the first child -->
-          <div class="pl-controls" id="controls">
-            <div class="daw-transport pl-bar">
+          <div class="daw-player-controls" id="controls">
+            <div class="daw-transport">
               <div class="daw-transport-group">
                 <button class="daw-tbtn" id="btn-prev" title="Previous movie (Up)" aria-label="Previous movie"></button>
                 <button class="daw-tbtn" id="btn-play" title="Play / pause (Space)" aria-label="Play"></button>
                 <button class="daw-tbtn" id="btn-next" title="Next movie (Down)" aria-label="Next movie"></button>
               </div>
-              <span class="pl-time" id="time">0:00 / 0:00</span>
-              <span class="pl-time pl-muted" id="frame"></span>
+              <span class="daw-player-time" id="time">0:00 / 0:00</span>
+              <span class="daw-player-time sw-muted" id="frame"></span>
             </div>
           </div>
         </div>
@@ -70,7 +70,7 @@
 
       <div class="group-box swf-info-box">
         <div class="group-box-title"><span>Movie</span></div>
-        <dl class="swf-info" id="info"></dl>
+        <dl class="sw-facts swf-info" id="info"></dl>
       </div>
     </div>
   </div>

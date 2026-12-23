@@ -485,7 +485,7 @@ export class NleStudio {
     });
 
     document.getElementById('canvas-frame')?.addEventListener('dblclick', (e) => {
-      if ((e.target as HTMLElement).closest('button, select, input, #snippet-overlay, .pl-controls')) return;
+      if ((e.target as HTMLElement).closest('button, select, input, #snippet-overlay, .daw-player-controls')) return;
       this.toggleFullscreen();
     });
 

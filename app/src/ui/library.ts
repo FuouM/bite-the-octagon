@@ -6,7 +6,7 @@
 import type { AssetMap } from '@pve/engine/assets';
 import type { TimelineEntry } from '@pve/engine/engine';
 import { carriedUse, searchAssets, USE_RANK, type Asset, type AssetKind, type AssetUse, type Library } from '@pve/core/library';
-import { progressBar, segmented } from 'soulwindow/vanilla';
+import { progressBar, segmented, splitter } from 'soulwindow/vanilla';
 import { apiUrl } from './api';
 import { trackDialog } from './track-dialog';
 
@@ -100,6 +100,8 @@ const STORAGE_VIEW = 'pve.studio.library.view';
 const STORAGE_WIDTH = 'pve.studio.library.width';
 const STORAGE_BINS = 'pve.studio.library.bins';
 const STORAGE_INSPECTOR = 'pve.studio.library.inspector';
+/** The sizes before the first drag, in px. A double click on a splitter restores them. */
+const WIDTH = 520, BINS_WIDTH = 132, INSPECTOR_HEIGHT = 220;
 
 /** Names in natural order: `take 9` before `take 10`, case ignored. */
 const NAMES = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -204,7 +206,17 @@ async function askText(o: { title: string; label: string; value: string; ok: str
 
 export class LibraryPane {
   private pane = h('aside', 'nle-side-pane nle-lib-pane sw-hidden');
-  private resizer = h('div', 'daw-splitter daw-splitter--v nle-lib-resizer sw-hidden');
+  private resizer = splitter({
+    vertical: true,
+    class: 'sw-hidden',
+    ariaLabel: 'Width of the Library',
+    size: () => this.pane.getBoundingClientRect().width,
+    min: 320,
+    max: () => window.innerWidth * 0.6,
+    defaultSize: WIDTH,
+    onInput: (v) => { this.pane.style.flexBasis = `${v}px`; },
+    onCommit: (v) => localStorage.setItem(STORAGE_WIDTH, String(v)),
+  });
   private menuBtn = document.getElementById('menu-library');
   private search = h('input', 'input-field nle-lib-search');
   private countChip = h('span', 'daw-chip', '0');
@@ -372,13 +384,31 @@ export class LibraryPane {
     bar2.append(this.clipBtn, save, h('span', 'nle-lib-grow'), this.sortSel);
 
     const main = h('div', 'nle-lib-main');
-    const binSplit = h('div', 'daw-splitter daw-splitter--v');
+    const binSplit = splitter({
+      vertical: true,
+      ariaLabel: 'Width of the bins',
+      size: () => this.bins.getBoundingClientRect().width,
+      min: 80,
+      max: 260,
+      defaultSize: BINS_WIDTH,
+      onInput: (v) => { this.bins.style.flexBasis = `${v}px`; },
+      onCommit: (v) => localStorage.setItem(STORAGE_BINS, String(v)),
+    });
     const right = h('div', 'nle-lib-right');
     this.view.tabIndex = 0;
     this.view.setAttribute('role', 'listbox');
     this.view.setAttribute('aria-label', 'Assets');
     this.view.append(this.spacer);
-    const inspSplit = h('div', 'daw-splitter');
+    const inspSplit = splitter({
+      before: true,
+      ariaLabel: 'Height of the inspector',
+      size: () => this.inspector.getBoundingClientRect().height,
+      min: 120,
+      max: 600,
+      defaultSize: INSPECTOR_HEIGHT,
+      onInput: (v) => { this.inspector.style.flexBasis = `${v}px`; },
+      onCommit: (v) => localStorage.setItem(STORAGE_INSPECTOR, String(v)),
+    });
     this.tabsEl.setAttribute('role', 'tablist');
     this.inspector.append(this.tabsEl, this.body);
     right.append(this.view, inspSplit, this.inspector);
@@ -393,19 +423,9 @@ export class LibraryPane {
     row.prepend(pane, this.resizer);
 
     // sizes
-    const width = Number(localStorage.getItem(STORAGE_WIDTH)) || 520;
-    pane.style.flexBasis = `${width}px`;
-    this.bins.style.flexBasis = `${Number(localStorage.getItem(STORAGE_BINS)) || 132}px`;
-    this.inspector.style.flexBasis = `${Number(localStorage.getItem(STORAGE_INSPECTOR)) || 220}px`;
-    this.drag(this.resizer, 'x', () => pane.getBoundingClientRect().width, (v) => {
-      pane.style.flexBasis = `${Math.max(320, Math.min(window.innerWidth * 0.6, v))}px`;
-    }, () => localStorage.setItem(STORAGE_WIDTH, String(Math.round(pane.getBoundingClientRect().width))));
-    this.drag(binSplit, 'x', () => this.bins.getBoundingClientRect().width, (v) => {
-      this.bins.style.flexBasis = `${Math.max(80, Math.min(260, v))}px`;
-    }, () => localStorage.setItem(STORAGE_BINS, String(Math.round(this.bins.getBoundingClientRect().width))));
-    this.drag(inspSplit, 'y', () => -this.inspector.getBoundingClientRect().height, (v) => {
-      this.inspector.style.flexBasis = `${Math.max(120, Math.min(600, -v))}px`;
-    }, () => localStorage.setItem(STORAGE_INSPECTOR, String(Math.round(this.inspector.getBoundingClientRect().height))));
+    pane.style.flexBasis = `${Number(localStorage.getItem(STORAGE_WIDTH)) || WIDTH}px`;
+    this.bins.style.flexBasis = `${Number(localStorage.getItem(STORAGE_BINS)) || BINS_WIDTH}px`;
+    this.inspector.style.flexBasis = `${Number(localStorage.getItem(STORAGE_INSPECTOR)) || INSPECTOR_HEIGHT}px`;
 
     // list events: one listener each on the view, not per row
     this.view.addEventListener('scroll', () => {
@@ -530,26 +550,6 @@ export class LibraryPane {
     });
     window.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') this.closeMenu();
-    });
-  }
-
-  /** A splitter: `get` the size at the start, `set` with the size plus the pointer travel, `done` at the end. */
-  private drag(el: HTMLElement, axis: 'x' | 'y', get: () => number, set: (v: number) => void, done: () => void) {
-    el.addEventListener('pointerdown', (ev) => {
-      ev.preventDefault();
-      el.setPointerCapture(ev.pointerId);
-      el.classList.add('is-dragging');
-      const start = axis === 'x' ? ev.clientX : ev.clientY, base = get();
-      const move = (e: PointerEvent) => set(base + (axis === 'x' ? e.clientX : e.clientY) - start);
-      const up = () => {
-        el.classList.remove('is-dragging');
-        el.removeEventListener('pointermove', move);
-        el.removeEventListener('pointerup', up);
-        done();
-        this.queueRender();
-      };
-      el.addEventListener('pointermove', move);
-      el.addEventListener('pointerup', up);
     });
   }
 
@@ -1227,7 +1227,7 @@ export class LibraryPane {
       };
       for (const f of a.derived.from) walk(f, 0, new Set([a.id]));
       root.append(tree);
-      const grid = h('dl', 'nle-lib-fields');
+      const grid = h('dl', 'sw-facts nle-lib-fields');
       const field = (label: string, value: HTMLElement | string) => {
         grid.append(h('dt', '', label));
         const dd = h('dd');
@@ -1301,7 +1301,7 @@ export class LibraryPane {
     if (a.linked && missing) {
       root.append(h('p', 'nle-lib-note', 'The linked file is not on this machine. Relink searches folders for it.'), this.relinkBox());
     }
-    const grid = h('dl', 'nle-lib-fields');
+    const grid = h('dl', 'sw-facts nle-lib-fields');
     const field = (label: string, value: HTMLElement | string) => {
       grid.append(h('dt', '', label));
       const dd = h('dd');
@@ -1439,7 +1439,7 @@ export class LibraryPane {
 
   private rights(a: Asset): HTMLElement {
     const root = h('div', 'nle-lib-info');
-    const grid = h('dl', 'nle-lib-fields');
+    const grid = h('dl', 'sw-facts nle-lib-fields');
     const field = (label: string, value: HTMLElement) => {
       grid.append(h('dt', '', label));
       const dd = h('dd');

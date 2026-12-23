@@ -1,9 +1,8 @@
-/* The movie page (app/swf.html): every converted Flash movie in a list, the picked one in a monitor. SoulWindow, the
-   shared transport (controls.css), then the page's own rules. */
+/* The movie page (app/swf.html): every converted Flash movie in a list, the picked one in a monitor. SoulWindow
+   (its .daw-player is the monitor and the transport), then the page's own rules. */
 @import 'soulwindow/css';
 @import 'soulwindow/css/pro/daw.css';
 @import './tokens.css';
-@import './controls.css';
 
 @layer app {
   [hidden] {
@@ -89,27 +88,6 @@
     display: flex;
     flex-direction: column;
   }
-  .swf-frame {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .swf-view {
-    position: relative;
-    flex: 1 1 auto;
-    min-height: 0;
-    /* picture content: the frame around the stage is black, as in a render */
-    background: black;
-  }
-  .swf-view canvas {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    display: block;
-  }
   /* side by side: the pve frame on the left, the Flash Player frame on the right */
   .swf-view[data-view='split'] canvas {
     width: 50%;
@@ -139,18 +117,7 @@
   .swf-info {
     min-height: 0;
     overflow-y: auto;
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: var(--space-1) var(--space-4);
     margin: var(--space-3);
     font: var(--font-sm) var(--sw-font-mono);
-  }
-  .swf-info dt {
-    color: var(--sys-text-muted);
-  }
-  .swf-info dd {
-    margin: 0;
-    color: var(--sys-text-primary);
-    overflow-wrap: anywhere;
   }
 }

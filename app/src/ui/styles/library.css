@@ -1,12 +1,11 @@
 /* The Library pane (ui/library.ts): left of the Program Monitor. SoulWindow gives the parts (.ds-item, .daw-tabs,
- * .daw-splitter, .daw-chip, .daw-menu-pop, .ds-drop-active); these rules place them. */
+ * splitter(), .sw-facts, .daw-chip, .daw-menu-pop, .ds-drop-active); these rules place them. */
 @layer app {
   .nle-lib-pane {
     flex: 0 0 520px;
     min-width: 320px;
     border-left: none;
   }
-  .nle-lib-resizer { flex: none; }
   .nle-lib-bar {
     display: flex;
     align-items: center;
@@ -174,15 +173,9 @@
   .nle-lib-preview audio { width: 100%; }
   .nle-lib-font { padding: 8px; font-size: 28px; line-height: 1.2; white-space: nowrap; overflow: hidden; }
   .nle-lib-font.is-error { color: var(--sw-err); font-size: var(--font-sm); }
-  .nle-lib-fields {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: 3px 8px;
-    align-items: center;
-    margin: 0;
-  }
-  .nle-lib-fields dt { color: var(--sys-text-muted); font-size: var(--font-xs); text-transform: uppercase; letter-spacing: 0.04em; }
-  .nle-lib-fields dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+  /* .sw-facts with form controls as values */
+  .nle-lib-fields { gap: 3px 8px; align-items: center; }
+  .nle-lib-fields dt { font-size: var(--font-xs); text-transform: uppercase; letter-spacing: 0.04em; }
   .nle-lib-input { width: 100%; min-width: 0; }
   .nle-lib-id { display: flex; align-items: center; gap: 6px; }
   .nle-lib-id code { font: var(--font-sm) var(--sw-font-mono); }
