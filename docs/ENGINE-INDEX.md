@@ -997,7 +997,7 @@ Global post-processing: bloom + halation, chromatic aberration, tone shoulder, f
 - const `DEFAULT_POST: PostParams` post.ts:42
 - const `NO_FILM_POST: Partial<PostParams>` post.ts:64 — Post overrides with no film effects: every post effect that would soften or tint the pixels is off.
 - class `class Post` post.ts:68
-  - prefilter, down, up, final, mips, ups, render(), dispose()
+  - prefilter, down, up, final, plain, mips, ups, render(), dispose()
 - types: `PostParams` :16
 
 ## @pve/engine/print

@@ -17,7 +17,7 @@ const nonEffect: readonly string[] = NON_EFFECT_MODULES;
 const effectModules = modules.filter((m) => !nonEffect.includes(m));
 
 const REQUIRED = [
-  'post.prefilter', 'post.down', 'post.up', 'post.final', 'post.chain',
+  'post.prefilter', 'post.down', 'post.up', 'post.final', 'post.plain', 'post.chain',
   'blur.accum', 'blur.err', 'blur.max', 'blur.mask', 'blur.errTile', 'blur.gain',
   'engine.xfade', 'engine.blit',
   'read.sync', 'read.async', 'read.rgbPack', 'read.pipelined',
