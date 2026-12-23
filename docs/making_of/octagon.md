@@ -1,6 +1,6 @@
 # 八角形を噛む · Bite the Octagon · V9
 
-**Audio by mortdani**  ·  41.58 seconds  ·  1920 × 1080  ·  30 fps project timeline  ·  60 fps comparison exports
+**Audio by mortdani**  ·  41.58 seconds  ·  1920 × 1080  ·  30 fps project timeline  ·  60 fps clean export
 
 Open the editor or run **Render.cmd** from the repository root. The selected cut is **B · Cut paper**. The table uses the clock iris. The STOP sign stays clear as Jack turns toward it. The end card credits the audio to mortdani. No older project is needed.
 
@@ -16,11 +16,11 @@ The [live clips](../../webm/clips/README.md) separate ten HD poses from the mout
 
 At 27.994 seconds the tunnel cuts to “What’s the word on the street?” The HD footage contains a different performance. The original 640 × 360 take keeps the right mouth shapes. [street.py](../../webm/street.py) trims the black edge, holds the clean end frames and sharpens the shot at 1248 × 702 for desktop and 768 × 432 for phones. Each word still follows its own cue.
 
-## Comparing the two 60 fps exports
+## The clean 60 fps export and optional blur
 
-Both MP4s use the same 2,495 frame times and stereo mix. The clean pass draws the score once at each frame time. The blur pass draws 12 evenly spaced moments across a 1/120-second exposure, a 180° shutter at 60 fps. The samples stay inside the active scene so a cut cannot bring the next shot in early. The exposure is averaged before flash and vignette. The comparison uses the canvas render of the score, so the live WebGL grain can differ.
+The 60 fps MP4 uses 2,495 frames and the original stereo mix. The clean pass draws the score once at each frame time. A separate 12-sample blur test was stopped before completion. To reproduce that test, draw 12 evenly spaced moments across a 1/120-second exposure, a 180° shutter at 60 fps. The samples stay inside the active scene so a cut cannot bring the next shot in early. The exposure is averaged before flash and vignette. The comparison uses the canvas render of the score, so the live WebGL grain can differ.
 
-Compare the edge of the clock iris, the sideways portrait exit at 18.10 seconds and the gates after 22.50. The sharp pass makes individual lettering easier to inspect. The blur pass shows the direction of travel. Held source frames stay held. All frame numbers in the editing notes below use the original 30 fps timeline. Double them to locate the same instant in the 60 fps files.
+Compare the edge of the clock iris, the sideways portrait exit at 18.10 seconds and the gates after 22.50. The sharp pass makes individual lettering easier to inspect. The blur pass shows the direction of travel. Held source frames stay held. All frame numbers in the editing notes below use the original 30 fps timeline. Double them to locate the same instant in the 60 fps file.
 
 The [video-only page](https://mistermeangreen.github.io/bite-the-octagon/watch.html) retains the lighter 720p30 WebM. The live player draws the score against the audio clock and can skip picture updates if rendering falls behind.
 
