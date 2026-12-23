@@ -159,6 +159,7 @@ async function cutoutBank(clip:Clip, list:Packet[], codecs:boolean):Promise<Atla
       return;
     }
     const a=mattes[i]!, spans:number[]=[];
+    delete mattes[i];
     let start=-1,end=0,total=0;
     for(let p=0;p<a.length;p++){
       const opacity=a[p]!;
@@ -190,7 +191,7 @@ async function cutoutBank(clip:Clip, list:Packet[], codecs:boolean):Promise<Atla
         const buffer=pool.pop()??ctx.createImageData(w,h);
         await unpack(v,buffer,0,0,w,h,mask);
         save(i,mask,buffer.data);
-        pool.push(buffer);
+        if(pool.length<2)pool.push(buffer);
       });
     }else{
       await native(list,plane,clip,vpaint);
@@ -289,15 +290,37 @@ async function videoBank(clip:Clip,packets:Packet[]):Promise<Atlas>{
     frames[i]=copy;
   });
   const target=surface(w,h);
-  let current=-1;
-  const getFrame=(i:number)=>{
-    if(i!==current){
-      const v=new VideoFrame(frames[i]!,{format:'I420',codedWidth:w,codedHeight:h,timestamp:i,layout,
-        colorSpace:{matrix:'smpte170m',fullRange:false,primaries:'bt709',transfer:'bt709'}});
-      try{target.drawImage(v,0,0);current=i}finally{v.close()}
+  let current=-1, software:ImageData|undefined;
+  function getFrame(i:number){
+    if(i===current)return target.canvas;
+    const bytes=frames[i]!;
+    if(!software){
+      try{
+        const v=new VideoFrame(bytes,{format:'I420',codedWidth:w,codedHeight:h,timestamp:i,layout,
+          colorSpace:{matrix:'smpte170m',fullRange:false,primaries:'bt709',transfer:'bt709'}});
+        try{target.drawImage(v,0,0)}finally{v.close()}
+        current=i;
+        return target.canvas;
+      }catch{
+        // Some mobile implementations decode VP9 but cannot reconstruct
+        // a VideoFrame from raw planes. Keep the exact decoded dimensions.
+        software=target.createImageData(w,h);
+      }
     }
+    const dst=software.data, size=w*h;
+    for(let y=0,p=0;y<h;y++)for(let x=0;x<w;x++,p++){
+      const uv=(y>>1)*(w>>1)+(x>>1);
+      const l=1.16438356*(bytes[p]!-16);
+      const u=bytes[size+uv]!-128, v=bytes[size+size/4+uv]!-128;
+      dst[4*p]=l+1.596027*v;
+      dst[4*p+1]=l-.391762*u-.812968*v;
+      dst[4*p+2]=l+2.017232*u;
+      dst[4*p+3]=255;
+    }
+    target.putImageData(software,0,0);
+    current=i;
     return target.canvas;
-  };
+  }
   getFrame(0);
   return {canvas:target.canvas,getFrame,cols:1,w,h,bytes:w*h*(4+frames.length*1.5)};
 }
@@ -311,9 +334,13 @@ function request(file:string){
     const job=(async()=>{
       for(let attempt=0;;attempt++){
         try{
-          const response=await fetch(new URL(file,base()),{signal:AbortSignal.timeout(30000)});
-          if(!response.ok)throw Error('HTTP '+response.status);
-          return await response.arrayBuffer();
+          const controller=new AbortController();
+          const timer=setTimeout(()=>controller.abort(),30000);
+          try{
+            const response=await fetch(new URL(file,base()),{signal:controller.signal});
+            if(!response.ok)throw Error('HTTP '+response.status);
+            return await response.arrayBuffer();
+          }finally{clearTimeout(timer)}
         }catch(e){
           if(attempt===1)throw Error('WebM '+file+' failed: '+String(e));
         }
@@ -326,12 +353,61 @@ function request(file:string){
 }
 type Entry=[string,Clip];
 let plan:Promise<Entry[]>|undefined;
+let preview:HTMLImageElement|undefined;
+function image(file:string){
+  const img=new Image();
+  img.fetchPriority='high';
+  img.src=new URL(file,base()).href;
+  return img;
+}
+async function readImage(img:HTMLImageElement){
+  let timer:number|undefined;
+  try{
+    await Promise.race([img.decode(),new Promise<never>((_,reject)=>{
+      timer=window.setTimeout(()=>reject(Error('Image timed out: '+img.src)),15000);
+    })]);
+    if(!img.naturalWidth)throw Error('Empty image: '+img.src);
+    return img;
+  }finally{clearTimeout(timer)}
+}
+// Lossless copy of the opening WebM's decoded mobile atlas. This takes
+// the 46 native video seeks out of the critical path on iOS.
+async function mobileOpening(clip:Clip):Promise<Atlas>{
+  async function cached(){
+    const img=await readImage(image('live/stage/opening.webp'));
+    if(img.naturalWidth!==1500||img.naturalHeight!==1300||clip.frames!==46)
+      throw Error('Unexpected opening atlas');
+    const ctx=surface(1500,1300);
+    ctx.drawImage(img,0,0);
+    return {canvas:ctx.canvas,cols:5,w:300,h:130};
+  }
+  const webm=async()=>atlas(clip,new Uint8Array(await request(clip.file)));
+  if(typeof VideoDecoder==='undefined'||location.search.includes('decoder=native'))
+    return cached().catch(webm);
+  // Do not wait for a stalled fetch or flush. Only the winner is installed.
+  let timer:number|undefined;
+  const first=webm();
+  const backup=new Promise<Atlas>((resolve,reject)=>{
+    let started=false;
+    function start(){
+      if(started)return;
+      started=true;
+      cached().then(resolve,reject);
+    }
+    timer=window.setTimeout(start,1500);
+    void first.catch(start);
+  });
+  try{return await Promise.any([first,backup])}
+  finally{clearTimeout(timer)}
+}
 export function primeClips(){
+  if(!plan)preview=image('live/stage/perform.webp');
   if(!plan)plan=request('live/stage/perform.json?v=street').then(data=>{
     const index:Record<string,Clip>=JSON.parse(new TextDecoder().decode(data));
     const list=Object.entries(index).sort((a,b)=>a[1].at-b[1].at);
     for(const [,clip] of list)if(mobile()&&clip.mobile)Object.assign(clip,clip.mobile);
-    for(const [,clip] of list.filter(([,v])=>!v.at).slice(0,4))void request(clip.file);
+    if(!mobile() || (typeof VideoDecoder!=='undefined' && !location.search.includes('decoder=native')))
+      void request(list[0]![1].file);
     return list;
   });
   return plan;
@@ -344,9 +420,9 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
   // Populate every later take before enabling Play. These small frames use
   // the same cell IDs and anchors as their full-resolution replacements.
   async function previews(){
-    const img=new Image();
-    img.src=new URL('live/stage/perform.webp',base()).href;
-    await img.decode();
+    const img=await readImage(preview??image('live/stage/perform.webp'))
+      .catch(()=>readImage(image('live/stage/perform.webp?retry=1')));
+    preview=undefined;
     for(const [key,clip] of entries){
       if(!clip.at)continue;
       const [w,h,boxes]=clip.preview!;
@@ -372,8 +448,9 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
   async function upgrade(i:number){
     const [key,clip]=entries[i]!;
     try{
-      const file=await request(clip.file);
-      const sheet=await atlas(clip,new Uint8Array(file));
+      const sheet=key==='in' && mobile()
+        ? await mobileOpening(clip)
+        : await atlas(clip,new Uint8Array(await request(clip.file)));
       accept(key,clip,sheet);
       bytes+=sheet.bytes??sheet.canvas.width*sheet.canvas.height*4;
       count+=clip.frames;
@@ -387,7 +464,10 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
     }
   }
   if(status)status.textContent='Preparing playback';
-  await Promise.all([previews(),upgrade(0)]);
+  const [hasPreview]=await Promise.all([
+    previews().then(()=>true,e=>{console.warn('Loading original WebMs without preview',e);return false}),
+    upgrade(0)
+  ]);
   data.openingFrames=String(count);
   position=1;
   async function ahead(){
@@ -396,8 +476,12 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
       for(const [,v] of entries.slice(i,i+3))void request(v.file);
       await new Promise(resolve=>setTimeout(resolve,4));
       try{await upgrade(i)}
-      catch(e){data.previewFallback='true';console.warn('Keeping preview for '+entries[i]![0],e)}
+      catch(e){if(!hasPreview)throw e;data.previewFallback='true';console.warn('Keeping preview for '+entries[i]![0],e)}
     }
   }
-  void Promise.all([ahead(),ahead()]).then(()=>{data.clipsReady='true'});
+  // Native seeking uses a video element per plane. Avoid contending for
+  // hardware decoder slots on phones, but keep parallel network prefetch.
+  const serial=mobile() && (typeof VideoDecoder==='undefined'||location.search.includes('decoder=native'));
+  const jobs=Promise.all(serial?[ahead()]:[ahead(),ahead()]).then(()=>{data.clipsReady='true'});
+  if(!hasPreview)await jobs;
 }
