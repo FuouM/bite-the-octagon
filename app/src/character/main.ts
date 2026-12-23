@@ -206,12 +206,13 @@ function openBoard(key: string) {
 /** The pose of `cell` in version `v` over time, with the settings that this character has. */
 function poseOf(v: Version, cell: Cell): PoseAt {
   const { fig } = v.h, me = mine();
-  const name = [cell.pose, me.pose].find((p) => p && Object.hasOwn(fig.poses, p)) ?? Object.keys(fig.poses)[0]!;
+  const named = Object.entries(fig.poses), find = (name?: string) => named.find(([n]) => n === name)?.[1];
+  const pose = find(cell.pose) ?? find(me.pose) ?? named[0]![1];
   const set = [...Object.entries(me.set), ...(cell.set ?? [])].filter(([k, x]) => {
     const r = fig.params[k];
     return r && (!('choices' in r) || r.choices.includes(String(x)));
   });
-  return (t) => set.reduce((p, [k, x]) => fig.set(p, k, x), fig.poses[name]!(t));
+  return (t) => set.reduce((p, [k, x]) => fig.set(p, k, x), pose(t));
 }
 
 function draw() {
