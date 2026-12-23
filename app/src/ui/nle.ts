@@ -572,12 +572,6 @@ export class NleStudio {
         this.renderMsAvg = this.renderMsAvg * 0.85 + renderMs * 0.15;
         this.drawnT = this.t;
         this.drawnGen = this.engine.generation;
-        this.warmAt = tickT + 300;
-      } else if (this.warmAt && !this.playing && tickT > this.warmAt && !document.hidden && !this.renderDialog.isWebCodecsRendering()) {
-        // nothing to draw (before Play, or in a pause): one more pass or clip gets ready, so that playback does not stall on it
-        this.warmAt = this.engine.warmNext(this.t) ? tickT : 0;
-        // (`pve live` waits for this)
-        if (!this.warmAt) document.documentElement.dataset.warm = '1';
       }
       // a reload of an edited scene may run in the time this frame left over
       const until = tickT + NleStudio.FRAME_MS;
@@ -623,8 +617,6 @@ export class NleStudio {
   /** The time and the engine generation of the frame on the canvas (see startTick). */
   private drawnT = -1;
   private drawnGen = -1;
-  /** When the next pass or clip may warm (page time; 0: all are warm). */
-  private warmAt = 1;
   /** The paused time whose async scene work (Engine.prepare) already drew its frame again. */
   private preparedT = -1;
   private reloadTimer = 0;

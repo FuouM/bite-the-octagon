@@ -49,9 +49,8 @@ const READY = () => /FPS/.test(document.getElementById('monitor-fps')?.textConte
 async function load(page: Page, url: string, project: string, t: number): Promise<void> {
   await page.goto(`${url}/?project=${encodeURIComponent(project)}&t=${t}`, { timeout: READY_MS });
   await page.waitForFunction(READY, null, { timeout: READY_MS });
-  // the studio compiles shaders and draws the first frame of each clip while it is paused: let that pass before playing
-  await page.waitForFunction(() => document.documentElement.dataset.warm === '1', null, { timeout: READY_MS });
-  await page.waitForTimeout(1000);
+  // the first frames compile shaders and paint pictures: let them pass before playing
+  await page.waitForTimeout(3000);
   // Space toggles playback; nothing has the focus yet, so the key goes to the studio
   await page.keyboard.press('Space');
   await page.waitForTimeout(1000);

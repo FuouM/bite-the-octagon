@@ -53,8 +53,8 @@ async function boot() {
       // the studio downloads and decodes the mix while the scenes load
       audio = new StudioAudioEngine((await fetchInputs()).mix, undefined, undefined, (f) => loader?.audio(f));
     }
-    // (the studio warms the passes and the clips after it opens, while it draws nothing: Engine.warmNext)
-    await engine.init(onlySet ? (e) => onlySet.has(e.id) : undefined, onProgress);
+    // (the live player warms the first frame of each clip: no stall at a clip boundary. Exports render every frame anyway.)
+    await engine.init(onlySet ? (e) => onlySet.has(e.id) : undefined, onProgress, !EXPORT);
   } catch (e) {
     loader?.fail(String((e as Error)?.message ?? e));
     throw e;

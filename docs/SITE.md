@@ -35,7 +35,7 @@ One box (`app/src/ui/loader.ts`, `.ld-*` in `app/src/ui/styles/loader.css`) in t
 
 The load compiles the shaders and does not draw full frames. A clip that keeps a picture of another clip (`keepOnce` in `projects/god_ish/video/scenes/_page.ts`) draws it before its own first frame. Firefox has no `KHR_parallel_shader_compile`: there the programs compile one after the other and hold up the page, so each program that a clip adds makes the load longer.
 
-While the player has nothing to draw (before Play, and in a pause), it makes the shaders of the scenes ready, then draws the first frame of the other clips off screen, one at a time (`Engine.warmNext`). Playback then does not stall on them. The studio does the same.
+While the player has nothing to draw (before Play, and in a pause), it draws the first frame of the other clips off screen, one at a time (`Engine.warmNext`). Playback then does not stall at their first frames.
 
 ## Clock
 
