@@ -484,7 +484,25 @@ export function draw(c:C,L:Library,f:Frame,id:string){
     const pull=u(3.397,3.546)
     point(1220-175*pull,702-114*pull,-.15*(1-b)+.124*pull,z*(.8+1.4*b+.94*pull))
     disk(0,0,91,D,0);ring(0,0,85,G,3);ring(0,0,91,D,1)
-    c.save();oct(0,0,80);c.clip();cut('j',18,0,-18,232);done();done()
+    c.save();oct(0,0,80);c.clip();cut('j',18,0,-18,232);(()=>{
+      // Hold the eye anchor and silhouette. Ease three nearby mouth
+      // exposures over the pull-in, feathering only inside the beard.
+      const u=Math.max(0,Math.min(1,(t-3.105)/.405))
+      const progress=3*u*u*(3-2*u)
+      for(let step=1;step<=3;step++){
+        const weight=Math.min(1,progress-step+1)
+        if(weight<=0)break
+        for(const edge of [3,2,1,0]){
+          c.save()
+          c.beginPath()
+          c.ellipse(-3,13,15+edge*2,7+edge*2,0,0,Math.PI*2)
+          c.clip()
+          c.globalAlpha*=weight/(4-(3-edge)*weight)
+          cut('j',18-step,0,-18,232)
+          c.restore()
+        }
+      }
+    })();done();done()
    }
    // WIRE_BASE_END
  }else if(id==='breath'){

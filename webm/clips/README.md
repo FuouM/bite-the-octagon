@@ -6,7 +6,7 @@ The [playback manifest](live/stage/perform.json) lists the WebM files and the ti
 
 The opening uses the wire clip. The player prepares the vocal cutouts next, including the custom mouth and blink combinations. The 27 held backgrounds share one JPEG sheet. The live manifest includes only the exposures needed for the B arrangement. The unused takes stay available for editing. Recheck the playback manifest when changing the arrangement or switching panel versions.
 
-The first octagon holds exposure 18 as the frame moves. The [Street shot](live/stage/street.webm) keeps the separate performance from the 640×360 edit. Run `python webm/street.py` to remove the border, sharpen and upscale that take to 1248×702 or 768×432. The live renderer now reads each frame at the selected clip size on WebCodecs browsers.
+The first octagon holds pose 18 and eases just the lips through exposures 17 to 15 as the frame moves. The [Street shot](live/stage/street.webm) keeps the separate performance from the 640×360 edit. Run `python webm/street.py` to remove the border, sharpen and upscale that take to 1248×702 or 768×432. The live renderer now reads each frame at the selected clip size on WebCodecs browsers.
 
 ### Live singer
 
