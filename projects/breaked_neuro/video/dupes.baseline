@@ -1,0 +1,4 @@
+# Copies of engine exports that were here before pve check failed on new ones (pve dupes --baseline).
+# Replace a copy with an import, then run the command again: the list only gets shorter.
+scenes/_kit.ts:idSeed  # @pve/engine/figure/gpu keyOrd
+scenes/dust.ts:convexHull  # @pve/engine/puppet convexHull

@@ -243,7 +243,16 @@ export async function checkProject(ref: ProjectRef): Promise<CheckReport> {
   if (kitStale(ref)) {
     problems.push({ severity: 'warning', rule: 'kit-stale', file: KIT_FILE, message: 'the kit index does not match the scene modules', fix: `pve kit -p ${ref.id}` });
   }
-  const dupes = findDupes(ref);
+  const found = findDupes(ref);
+  // a new copy is an error: import the export. The copies of the baseline and the weak findings are one warning
+  for (const d of found.filter((f) => f.fresh)) {
+    problems.push({
+      severity: 'error', rule: 'engine-dupe', file: d.file, at: `line ${d.line}`,
+      message: `${d.symbol} repeats the engine export ${d.engine.export} (${d.engine.file}:${d.engine.line}, ${d.reason})`,
+      fix: `import { ${d.engine.export.split(/[. ]/)[0]} } from '${d.engine.module}' and remove the copy. If it does something else, mark it // ${IGNORE_MARK} <reason>`,
+    });
+  }
+  const dupes = found.filter((f) => !f.fresh);
   if (dupes.length) {
     const top = dupes[0]!;
     problems.push({
