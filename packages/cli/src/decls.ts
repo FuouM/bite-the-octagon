@@ -27,6 +27,8 @@ export interface Decl {
   sig: string;
   /** The first sentence of the doc comment. */
   doc?: string;
+  /** The whole doc comment, on one line (`pve api` searches it). */
+  about?: string;
   /** Public members of a class, or the keys of an object literal. */
   members: string[];
   /** The value is a function (a function declaration, an arrow or a function expression). */
@@ -224,13 +226,13 @@ export class SourceFile {
     return to;
   }
 
-  /** The doc comment right before token i: a `/** *\/` block, or `//` lines that end on the line before. */
-  docBefore(i: number): string | undefined {
+  /** The first sentence and the whole text of the doc comment right before token i: a `/** *\/` block, or `//` lines that end on the line before. */
+  docBefore(i: number): { doc?: string; about?: string } {
     const t = this.toks[i]!;
     const ranges = getLeadingCommentRanges(this.src, t.full) ?? [];
-    if (!ranges.length) return undefined;
+    if (!ranges.length) return {};
     const last = ranges[ranges.length - 1]!;
-    if (this.line(last.end) < this.line(t.start) - 1) return undefined;
+    if (this.line(last.end) < this.line(t.start) - 1) return {};
     let text: string;
     if (this.src.startsWith('/**', last.pos)) text = commentText(this.src.slice(last.pos, last.end));
     else {
@@ -244,8 +246,8 @@ export class SourceFile {
       }
       text = lines.join(' ');
     }
-    if (!text || isBanner(text)) return undefined;
-    return sentence(text);
+    if (!text || isBanner(text)) return {};
+    return { doc: sentence(text), about: text.replace(/\s+/g, ' ') };
   }
 
   /**
@@ -353,7 +355,7 @@ function objectMembers(f: SourceFile, owner: string, exported: boolean, b: numbe
         const t = f.toks[k]!;
         out.push({
           name: `${owner}.${key}`, kind: 'function', exported, line: f.line(t.start), sig: collapse(`${owner}.${key}${sig}`),
-          doc: f.docBefore(k), members: [], fn: true, fp: f.fingerprint(from, end - 1), start: t.start, end: f.toks[end - 1]!.end,
+          ...f.docBefore(k), members: [], fn: true, fp: f.fingerprint(from, end - 1), start: t.start, end: f.toks[end - 1]!.end,
         });
       }
     }
@@ -389,7 +391,7 @@ export function scanDecls(f: SourceFile): Decl[] {
         const name = named ? f.text(nm) : 'default';
         out.push({
           name, kind: 'function', exported, line: f.line(f.toks[named ? nm : i]!.start), sig: collapse(`${name}${f.span(named ? nm + 1 : p, body)}`),
-          doc: doc(), members: [], fn: true, fp: f.fingerprint(p, end), start: f.toks[s]!.start, end: f.toks[end]!.end,
+          ...doc(), members: [], fn: true, fp: f.fingerprint(p, end), start: f.toks[s]!.start, end: f.toks[end]!.end,
         });
         i = end + 1;
       } else i = body + 1;
@@ -401,7 +403,7 @@ export function scanDecls(f: SourceFile): Decl[] {
       const end = f.match(b);
       const name = named ? f.text(i + 1) : 'default';
       out.push({
-        name, kind: 'class', exported, line: f.line(f.toks[named ? i + 1 : i]!.start), sig: collapse(f.span(i, b)), doc: doc(),
+        name, kind: 'class', exported, line: f.line(f.toks[named ? i + 1 : i]!.start), sig: collapse(f.span(i, b)), ...doc(),
         members: classMembers(f, b, end), fn: false, fp: f.fingerprint(b, end), start: f.toks[s]!.start, end: f.toks[end]!.end,
       });
       i = end + 1;
@@ -429,7 +431,7 @@ export function scanDecls(f: SourceFile): Decl[] {
         }
         out.push({
           name, kind: 'const', exported, line: f.line(f.toks[nm]!.start), sig: collapse(sig, fsig === undefined && !members.length ? 90 : SIG_MAX),
-          doc: doc(), members, fn: fsig !== undefined, fp: eq <= last ? f.fingerprint(v, last) : [], start: f.toks[s]!.start, end: f.toks[end]!.end,
+          ...doc(), members, fn: fsig !== undefined, fp: eq <= last ? f.fingerprint(v, last) : [], start: f.toks[s]!.start, end: f.toks[end]!.end,
         });
       }
       i = end + 1;
@@ -438,7 +440,7 @@ export function scanDecls(f: SourceFile): Decl[] {
     if ((k === K.InterfaceKeyword || k === K.TypeKeyword || k === K.EnumKeyword) && f.kind(i + 1) === K.Identifier) {
       const end = k === K.TypeKeyword ? f.statementEnd(i) : f.match(f.find(i, K.OpenBraceToken));
       out.push({
-        name: f.text(i + 1), kind: 'type', exported, line: f.line(f.toks[i + 1]!.start), sig: f.text(i + 1), doc: doc(), members: [],
+        name: f.text(i + 1), kind: 'type', exported, line: f.line(f.toks[i + 1]!.start), sig: f.text(i + 1), ...doc(), members: [],
         fn: false, fp: [], start: f.toks[s]!.start, end: f.toks[end]!.end,
       });
       i = end + 1;

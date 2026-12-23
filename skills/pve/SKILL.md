@@ -136,9 +136,9 @@ export default class Drop extends Scene {
 
 The engine has many helpers: easing, springs, seeded random, render targets, passes, GLSL functions, text and figure parts. Do not write a second copy in a scene.
 
-1. Before you write a helper, search `docs/ENGINE-INDEX.md` for its name or its job. Each export has its module (`@pve/engine/<x>`), its signature, its `file:line` and the first sentence of its doc. A shader text lists its GLSL functions.
-2. Import the export. Read only its range when you need the details.
-3. `pve dupes` lists the project code that probably repeats an export, best score first. `pve check` warns when it finds one. Replace the copy with an import. When the copy must stay (it does something else), put `// dupe-ok <reason>` on the line of the symbol or the line before it, or add the symbol to `video/dupes.ignore` (`symbol`, `scenes/file.ts` or `scenes/file.ts:symbol`).
+1. Before you write a helper, run `pve api "<job>"`, such as `pve api "ease out"` or `pve api "wrap text into lines"`. Each hit has its signature, its import line, its doc and a real use in a project. When nothing fits, try other words for the job. `docs/ENGINE-INDEX.md` lists every export by module.
+2. Import the export. Read only its range (`file:line`) when you need the details.
+3. `pve check` fails on a new copy of an engine export and names the import. Replace the copy. When it does something else, put `// dupe-ok <reason>` on the line of the symbol or the line before it. `pve dupes` lists all copies, best score first. The copies in `video/dupes.baseline` are older than this check and give only a warning. When you replace one, run `pve dupes --baseline` to take it off the list. Never add a new copy to the list without the human.
 
 ## Rules for scenes
 

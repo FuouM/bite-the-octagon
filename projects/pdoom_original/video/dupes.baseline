@@ -1,0 +1,21 @@
+# Copies of engine exports that were here before pve check failed on new ones (pve dupes --baseline).
+# Replace a copy with an import, then run the command again: the list only gets shorter.
+scenes/bureau.ts:writtenLen  # @pve/engine/stroke writtenLength
+scenes/ilya-room.ts:add  # @pve/engine/puppet add3
+scenes/ilya-room.ts:cross  # @pve/engine/puppet cross3
+scenes/ilya-room.ts:dot  # @pve/engine/puppet dot3
+scenes/ilya-room.ts:mul  # @pve/engine/puppet mul3
+scenes/ilya-room.ts:sub  # @pve/engine/puppet sub3
+scenes/loss.ts:sminT  # @pve/engine/glsl/common GLSL_COMMON › smin
+scenes/open-geo.ts:rect  # @pve/engine/figure/paint2d rect
+scenes/paperclips.ts:cross  # @pve/engine/puppet cross3
+scenes/paperclips.ts:dot  # @pve/engine/puppet dot3
+scenes/paperclips.ts:sub  # @pve/engine/puppet sub3
+scenes/room.ts:mix3  # @pve/engine/puppet lerp3
+scenes/room.ts:mul  # @pve/engine/puppet mul3
+scenes/room.ts:vadd  # @pve/engine/puppet add3
+scenes/room.ts:vcross  # @pve/engine/puppet cross3
+scenes/room.ts:vdot  # @pve/engine/puppet dot3
+scenes/room.ts:vsc  # @pve/engine/puppet mul3
+scenes/room.ts:vsub  # @pve/engine/puppet sub3
+scenes/shoggoth.ts:v3  # @pve/engine/lit v3

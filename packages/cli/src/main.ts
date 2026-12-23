@@ -55,7 +55,8 @@ import { publish } from './publish';
 import { changedDocs, lintDocs, writeDossier } from './docs';
 import { KIT_FILE, kitIndex } from './kit';
 import { engineIndex, INDEX_FILE, readIndex, REPO } from './engine-index';
-import { findDupes, formatDupe, IGNORE_FILE, IGNORE_MARK, MIN_SCORE } from './dupes';
+import { formatHit, searchApi } from './api';
+import { BASELINE_FILE, findDupes, formatDupe, IGNORE_FILE, IGNORE_MARK, MIN_SCORE, writeBaseline } from './dupes';
 import { findJob, listJobs, logPath, MAX_WAIT_S, startJob, tailLog, waitJob, type WaitResult } from './jobs';
 import { CHAT_DIR, clearRoom, formatMessage, openRoom, readMessages, roomStatus, sendMessage, takeUnread, waitUnread, type ChatMsg } from './chat';
 import { decodePng, diffImages, diffPicture, encodePng, type Image, type ImageDiff } from './png';
@@ -1091,17 +1092,41 @@ const COMMANDS: Record<string, Command> = {
       return EXIT.ok;
     },
   },
+  api: {
+    args: '<job or name...>',
+    summary: 'find an engine export by its job, before you write a helper: "ease out", "cross product", "random with a seed", "wrap text into lines". Searches the names, signatures and docs of the engine exports and their GLSL functions, with synonyms. Each hit has its signature, file:line, the import line, the doc and a real use in a project. Reads the sources, so it is never out of date. Exit 1 when nothing fits',
+    options: { ...JSON_OPT, n: sOpt('at most this many hits (default 5)') },
+    async run(a) {
+      const query = a.positionals.join(' ').trim();
+      if (!query) throw new UsageError('api needs a job or a name, for example: pve api "ease out"');
+      const hits = searchApi(query, { max: num(a, 'n', 5) });
+      if (a.values.json) print(hits);
+      else if (hits.length) console.log(hits.map(formatHit).join('\n\n'));
+      else console.log(`no engine export fits "${query}". Try other words for the job. When the engine does not have it, write it in the project`);
+      return hits.length ? EXIT.ok : EXIT.error;
+    },
+  },
   dupes: {
     args: '',
-    summary: `project code that probably repeats an engine export: top-level functions, classes, values and GLSL functions of video/**/*.ts with the same or a close body or name as an export. One line per finding: project file:line, symbol, engine module, export and file:line, score, reason. Best score first. A "${IGNORE_MARK}" comment on the line of the symbol or on the line before, or an entry in ${IGNORE_FILE} (symbol, file.ts or file.ts:symbol, relative to video/), leaves a symbol out. Exit 0 also with findings`,
+    summary: `project code that probably repeats an engine export: top-level functions, classes, values and GLSL functions of video/**/*.ts with the same or a close body or name as an export. One line per finding: project file:line, symbol, engine module, export and file:line, score, reason. Best score first. A "${IGNORE_MARK}" comment on the line of the symbol or on the line before, or an entry in ${IGNORE_FILE} (symbol, file.ts or file.ts:symbol, relative to video/), leaves a symbol out. NEW marks a strong finding that ${BASELINE_FILE} does not list: pve check fails on it. Exit 0 also with findings`,
     options: {
       ...PROJECT_OPT, ...JSON_OPT,
       min: sOpt(`lowest score 0..1 (default ${MIN_SCORE})`),
       top: sOpt('print at most this many findings (default: all)'),
       all: bOpt(`also show the symbols that a "${IGNORE_MARK}" mark or ${IGNORE_FILE} leaves out`),
+      baseline: bOpt(`take the copies that are gone off ${BASELINE_FILE}. Run it after you replaced copies with imports`),
+      accept: bOpt(`with --baseline: also add every NEW copy, so that pve check lets it pass. Only when the human agrees`),
     },
     async run(a) {
       const ref = findProject(projectOf(a));
+      if (a.values.accept && !a.values.baseline) throw new UsageError('--accept goes with --baseline');
+      if (a.values.baseline) {
+        const b = writeBaseline(ref, { accept: a.values.accept === true });
+        console.log(`${BASELINE_FILE}: ${b.total} known cop${b.total === 1 ? 'y' : 'ies'} (${b.added.length} added, ${b.removed.length} removed)`);
+        for (const k of b.added) console.log(`  added  ${k}`);
+        for (const k of b.fresh) console.log(`  new, not added  ${k}`);
+        return EXIT.ok;
+      }
       const found = findDupes(ref, { min: num(a, 'min', MIN_SCORE), all: a.values.all === true });
       const shown = found.slice(0, num(a, 'top', found.length));
       if (a.values.json) print(shown);
