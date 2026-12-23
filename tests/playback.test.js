@@ -54,31 +54,51 @@ test('native audio starts inside the gesture and the clock advances even without
   expect(audio.playing).toBe(false);
 });
 
-test('a start position is set again once an iPhone makes sound', async () => {
-  // Until then it reports the position it was given, but plays from 0. A seek to the reported time does nothing.
+test('an iPhone is not asked to seek before it makes sound', async () => {
+  // Safari loads nothing before the tap. A seek made then never ends, and holds back every later one.
   const audio = new StudioAudioEngine('mix', undefined, undefined, undefined, true, 0, true);
-  let reported = 0, sound = 0, began = false;
-  Object.defineProperty(element, 'currentTime', { get: () => reported, set: v => {
-    if (began && v !== reported) sound = v;
-    reported = v;
+  let sound = 0, stuck, began = false;
+  Object.defineProperty(element, 'currentTime', { get: () => stuck ?? sound, set: v => {
+    if (!began || stuck !== undefined) stuck = v;
+    else sound = v;
   } });
   element.played = { length: 0 };
+  audio.seek(12);
   audio.seek(20);
   const starting = audio.play();
   element.dispatchEvent(new Event('loadedmetadata'));
+  sound = .02; // WebKit can report this much before it plays
   element.dispatchEvent(new Event('canplay'));
+  element.dispatchEvent(new Event('timeupdate'));
   expect(audio.currentTime).toBe(20); // the picture waits there for the sound
-  expect(sound).toBe(0);
-  began = true; // even without a 'playing' event
-  await starting;
-  expect(sound).toBeCloseTo(20, 1);
-  expect(audio.currentTime).toBeCloseTo(20, 1);
-  // Buffering later on must not move it back.
-  reported = sound = 24;
   element.dispatchEvent(new Event('playing'));
+  await starting;
+  expect(audio.currentTime).toBe(20);
+  expect(sound).toBe(.02);
+  began = true;
+  sound = .05;
+  expect(audio.currentTime).toBe(20);
+  expect(sound).toBe(20);
+  sound = 24;
+  element.dispatchEvent(new Event('playing')); // buffering later on must not move it back
   expect(sound).toBe(24);
   audio.seek(5);
   expect(sound).toBe(5);
+  expect(stuck).toBeUndefined();
+});
+
+test('an iPhone whose clock stands still is still moved to the start position', async () => {
+  let now = 0;
+  original.push(['performance', Object.getOwnPropertyDescriptor(globalThis, 'performance')]);
+  Object.defineProperty(globalThis, 'performance', { value: { now: () => now }, configurable: true });
+  const audio = new StudioAudioEngine('mix', undefined, undefined, undefined, true, 0, true);
+  element.played = { length: 0 };
+  audio.seek(20);
+  await audio.play();
+  now = 200;
+  expect([audio.currentTime, element.currentTime]).toEqual([20, 0]);
+  now = 500;
+  expect([audio.currentTime, element.currentTime]).toEqual([20, 20]);
 });
 
 test('a delayed resume cannot restart audio after pause', async () => {
@@ -137,7 +157,8 @@ async function guardedMedia(at = 11) {
   element.playbackRate = 1;
   audio.seek(at);
   await audio.play();
-  audio.seek(at); // the first start lands slightly later
+  element.currentTime = .01; // sound begins, and moves to the start position
+  audio.currentTime;
   return { audio, advance(ms) { now += ms; return audio.currentTime; } };
 }
 

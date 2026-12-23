@@ -122,10 +122,12 @@ export class StudioAudioEngine {
   private isBufferReady = false;
   private playId = 0;
   private mediaStarted = false;
-  /** The element has made sound since its file was set. Until then an iPhone reports the position it was given, but plays from 0. */
+  /** The element has made sound since its file was set. */
   private mediaBegan = false;
-  /** A position was set before that, so it has to be set again. */
+  /** The element still has to be moved to currentT once it makes sound. */
   private unplaced = false;
+  /** The clock and the element's position when it reported playing. */
+  private playingSince: [number, number] | null = null;
   private mediaClock?: MediaClock;
   private loading: AbortController | null = null;
   private disposed = false;
@@ -159,10 +161,11 @@ export class StudioAudioEngine {
         }
       });
     }
-    for (const event of ['loadedmetadata', 'canplay']) media.addEventListener(event, () => {
-      if (this.unplaced && !this.isBufferReady && media.seekable.length) this.placeMedia();
+    media.addEventListener('playing', () => {
+      this.playingSince ??= [performance.now(), media.currentTime];
+      this.soundBegan();
     });
-    media.addEventListener('playing', () => this.soundBegan());
+    media.addEventListener('timeupdate', () => this.soundBegan());
     media.addEventListener('ended', () => {
       if (!this.isPlaying || this.isBufferReady) return;
       this.pause();
@@ -186,25 +189,41 @@ export class StudioAudioEngine {
     const media = this.fallbackAudio;
     if (media.src && !media.error) return;
     this.mediaBegan = false;
+    this.playingSince = null;
     media.preload = 'auto';
     media.src = this.url;
   }
 
   private soundBegan() {
+    const media = this.fallbackAudio;
+    if (this.mediaBegan || media.paused || this.isBufferReady) return;
+    // On Apple devices, wait for the clock to move as well. It can also stand still, so not for long.
+    const since = this.playingSince;
+    if (this.mediaClock && (!since || (media.currentTime === since[1] && performance.now() - since[0] < 400))) return;
     this.mediaBegan = true;
-    if (!this.unplaced || this.isBufferReady) return;
+    const move = this.unplaced && Math.abs(media.currentTime - this.currentT) > .25;
     this.unplaced = false;
-    // Other browsers are already there. Safari ignores a seek to the time it reports, so aim just past it.
-    if (!this.mediaClock && Math.abs(this.fallbackAudio.currentTime - this.currentT) < .25) return;
-    this.currentT += .02;
-    this.placeMedia();
+    if (move) this.placeMedia();
   }
 
+  /**
+   * Moves the element to currentT. Safari on an iPhone loads nothing before the tap, and a seek made then never ends:
+   * the element reports the new time, plays from 0 and holds back every later seek. So there the first one waits for sound.
+   */
   private placeMedia() {
-    const media = this.fallbackAudio;
-    this.unplaced = !this.mediaBegan;
-    media.currentTime = this.currentT;
+    this.unplaced = !this.mediaBegan && this.currentT > 0;
+    if (this.mediaBegan || !this.mediaClock) this.fallbackAudio.currentTime = this.currentT;
     this.mediaClock?.reset(this.currentT);
+  }
+
+  /** Reports each step of the media element, for phones without a console. */
+  trace(log: (line: string) => void) {
+    const media = this.fallbackAudio, from = performance.now();
+    const spans = (r: TimeRanges) => Array.from({ length: r.length }, (_, i) => `${r.start(i).toFixed(1)}-${r.end(i).toFixed(1)}`).join(' ') || 'none';
+    for (const event of ['loadedmetadata', 'canplay', 'play', 'playing', 'pause', 'waiting', 'stalled', 'seeking', 'seeked', 'error', 'timeupdate']) {
+      media.addEventListener(event, () => log(`${((performance.now() - from) / 1000).toFixed(2)} ${event}: element ${media.currentTime.toFixed(2)}, picture ${this.currentTime.toFixed(2)}, ` +
+        `state ${media.readyState}${media.seeking ? ' seeking' : ''}, played ${spans(media.played)}`));
+    }
   }
 
   private useMedia(error: unknown) {
@@ -317,6 +336,7 @@ export class StudioAudioEngine {
 
     // currentTime already exposes the requested seek destination. Waiting
     // for seeked can pin the picture if the seek was issued before metadata.
+    if (this.unplaced) this.soundBegan();
     if (this.fallbackAudio.paused || this.unplaced) return this.currentT;
     return this.mediaClock?.read() ?? this.fallbackAudio.currentTime;
   }
@@ -397,6 +417,7 @@ export class StudioAudioEngine {
       await this.fallbackAudio.play();
       if (token === this.playId) {
         this.mediaStarted = true;
+        this.playingSince ??= [performance.now(), this.fallbackAudio.currentTime];
         this.soundBegan();
         this.mediaClock?.start();
       }

@@ -179,6 +179,16 @@ async function main() {
   let guardHD = appleTouch && SCALE >= 1;
   const audio = new StudioAudioEngine(inputs.mix, undefined, () => ended(), (f) => loader?.audio(f), nativeMedia, 8000, appleTouch);
   void audio.ready.then(() => loader?.audio(1, true));
+  if (new URLSearchParams(location.search).get('debug') === 'audio') {
+    const box = document.body.appendChild(document.createElement('pre')), lines: string[] = [];
+    box.style.cssText = 'position:fixed;left:0;right:0;bottom:0;margin:0;padding:6px;z-index:99;background:#000c;color:#fff;font:11px/1.4 monospace;white-space:pre-wrap;pointer-events:none';
+    // Keep the start. After that, show only the latest time update.
+    audio.trace((line) => {
+      if (line.includes('timeupdate') && lines.at(-1)?.includes('timeupdate')) lines.pop();
+      if (lines.length < 24) lines.push(line);
+      box.textContent = lines.join('\n');
+    });
+  }
 
   // the options of the project (a remembered choice takes effect before the first scene loads) and the look of its subtitles
   const playerModules = import.meta.glob<{ options: PlayerOption[]; subtitles?: SubtitleStyle; motionBlur?: boolean }>('../../projects/*/video/player.ts');
