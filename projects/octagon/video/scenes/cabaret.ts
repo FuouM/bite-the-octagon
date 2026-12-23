@@ -66,7 +66,14 @@ export default class Cabaret extends Scene{
   override render(f:Frame,out:THREE.WebGLRenderTarget){
     const {layer,lib}=this.bank
     layer.clear('#100f14')
-    const post=draw(layer.ctx,lib,f,this.ctx.id)
+    let post
+    try {
+      post=draw(layer.ctx,lib,f,this.ctx.id)
+    } catch(error) {
+      // The layer is shared. Clear any nested clips left by an interrupted draw.
+      layer.canvas.width=layer.canvas.width
+      throw error
+    }
     this.ctx.comp.draw(this.ctx.renderer,layer.upload(),out,{mode:'replace'})
     return post
   }

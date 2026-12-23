@@ -1,0 +1,52 @@
+// Run with bun webm/check-cues.ts. Replay the actual score with a recording
+// canvas so a missing WebM or a late preload fails before publication.
+import {draw} from '../projects/octagon/video/scenes/_score'
+import {readFileSync} from 'node:fs'
+import {resolve} from 'node:path'
+const root=resolve(import.meta.dir,'..')
+const read=(file:string)=>JSON.parse(readFileSync(resolve(root,file+'.json'),'utf8'))
+const {video,timing}=read('projects/octagon/site/inputs')
+const assets=(file:string)=>read('projects/octagon/video/assets/'+file)
+const manifest=read('webm/clips/live/index')
+const db={},ims={'peek.png':true,'stop.png':true},frames={}
+for(let i=0;i<27;i++)ims['bg'+i+'.jpg']=true
+for(const [key,clip] of Object.entries(manifest)){
+  ims[key]=key
+  if(clip.sequence){
+    for(const file of clip.sequence)frames[file]=[key,0,0,0,0]
+  }else{
+    const name=key.split('-')[0]
+    db[name]??=assets(name)
+    for(const row of clip.cells)db[name][row.cell].src=key
+  }
+}
+const library={db,ims,frames,q:assets('cues')}
+let time=0,depth=0
+const misses=new Set()
+globalThis.Path2D=class{}
+const canvas=new Proxy({
+  save(){depth++},
+  restore(){if(--depth<0)throw Error('Unmatched restore at '+time)},
+  drawImage(src){
+    if(src===true)return
+    if(!src||manifest[src].at>time){
+      const msg='Unavailable '+src
+      if(!misses.has(msg))console.error(msg,'at',time)
+      misses.add(msg)
+    }
+  },
+  measureText:()=>({width:100,actualBoundingBoxAscent:10,actualBoundingBoxDescent:10})
+},{get:(obj,key)=>obj[key]??(()=>({addColorStop(){}}))})
+const at=value=>typeof value==='number'?value:value.startsWith('@')?video.markers[value.slice(1)].at:timing.downbeats[Number(value.slice(4))-1]
+let samples=0
+for(const [i,scene] of video.clips.entries()){
+  const start=at(scene.at),end=video.clips[i+1]?at(video.clips[i+1].at):timing.duration
+  if(!(end>start))throw Error('Invalid time for '+scene.id)
+  for(time=start;time<end;time+=1/120){
+    draw(canvas,library,{t:time,p:(time-start)/(end-start),lt:time-start},scene.id)
+    if(depth!==0)throw Error('Unbalanced canvas state at '+time)
+    samples++
+  }
+}
+if(misses.size)process.exit(1)
+console.log('Checked',samples,'samples across',video.clips.length,'scenes')

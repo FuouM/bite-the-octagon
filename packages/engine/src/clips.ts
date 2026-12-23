@@ -243,7 +243,7 @@ function request(file:string){
 type Entry=[string,Clip];
 let plan:Promise<Entry[]>|undefined;
 export function primeClips(){
-  if(!plan)plan=request('live/index.json').then(data=>{
+  if(!plan)plan=request('live/index.json?v=heart').then(data=>{
     const index:Record<string,Clip>=JSON.parse(new TextDecoder().decode(data));
     const list=Object.entries(index).sort((a,b)=>a[1].at-b[1].at);
     for(const [,clip] of list)if(mobile()&&clip.mobile)Object.assign(clip,clip.mobile);

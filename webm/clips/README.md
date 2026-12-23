@@ -4,7 +4,7 @@
 
 The [playback manifest](live/index.json) lists the WebM files and the time by which each take must be ready. The player fetches up to four clips at once and decodes one at a time. The audio mix and cue positions are unchanged.
 
-The opening uses the wire clip. The player prepares the vocal cutouts next, including the custom mouth and blink combinations. The 27 held backgrounds share one JPEG sheet. The B arrangement uses 28 of the 32 original takes. The unused takes stay available for editing. Recheck the playback manifest when changing the arrangement or switching panel versions.
+The opening uses the wire clip. The player prepares the vocal cutouts next, including the custom mouth and blink combinations. The 27 held backgrounds share one JPEG sheet. The B arrangement uses 29 of the 32 original takes. The unused takes stay available for editing. Recheck the playback manifest when changing the arrangement or switching panel versions.
 
 ## Original editing clips
 
