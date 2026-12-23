@@ -149,6 +149,7 @@ Each message turn re-reads the full conversation context from prompt cache (ofte
 | Command | Does |
 |---|---|
 | `cd app && bunx --bun vite` | Serve live preview at `http://localhost:5173/?project=<id>` (`&t=40` starts at 40 s). |
+| `cd app && bunx --bun vite`, then `/character.html` | The character page: one character rig, drawn large, that changes on the screen at each save and never reloads the page. It compares with the version before the save, a pinned version or another character. See "The character page" in `docs/ENGINE.md`. |
 | `cd app && bunx --bun vite`, then `/swf.html` | The movie page: every converted Flash movie of every project, each played alone with its sound (GPU or Canvas2D renderer). View shows the Flash Player frames of `pve swf oracle` in place of the pve frame or next to it. See `docs/SWF.md`. |
 | `pae open projects/<id>` (in Probable Audio Editor) | The studio follows the playhead of the audio editor while it runs (the `PAE` button of the transport bar), and a scene that extends `PaeScene` shows the movie cuts of the session. See `docs/PAE.md`. |
 | `bun run site:data -- <project>` | Write static player data to `projects/<id>/site/` (`--keep-audio` keeps existing MP3). See `docs/SITE.md`. |
