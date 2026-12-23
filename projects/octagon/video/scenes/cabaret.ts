@@ -4,7 +4,7 @@ import { Scene, perRenderer, type Frame } from '@pve/engine/scene'
 import { Layer2D } from '@pve/engine/gl'
 import { draw } from './_score'
 
-type Cell = {x:number,y:number,w:number,h:number,sx:number,sy:number,sw:number,sh:number,src:string,sign?:number[],mouth?:string,index?:number}
+type Cell = {frame?:()=>HTMLCanvasElement,rect?:[number,number,number,number],x:number,y:number,w:number,h:number,sx:number,sy:number,sw:number,sh:number,src:string,sign?:number[],mouth?:string,index?:number}
 type Score = {phrases:{text:string,start:number,end:number,chars:number[],sounds:string[],onsets:number[]}[],words:[number,string][],lead:number[],snare:number[],gong:number[],kick:number[],bass:number[],hat:number[]}
 export type Library = {puppet?:(i:number)=>HTMLCanvasElement,db:Record<string,Cell[]>, ims:Record<string,CanvasImageSource>, frames:Record<string,[CanvasImageSource,number,number,number,number]>, q:Score}
 const cache=perRenderer(async ctx=>{
@@ -39,16 +39,16 @@ const cache=perRenderer(async ctx=>{
        lib.puppet=(i)=>{
          if(i===previous)return cv
          const pose=Math.floor((i%60)/6), cell=lib.db.vox![i]!
-         const place=(bank:Atlas,n:number,x:number,y:number,w:number,h:number)=>{
-           ctx.drawImage(bank.canvas,n%bank.cols*bank.w,Math.floor(n/bank.cols)*bank.h,bank.w,bank.h,x,y,w,h)
-         }
          ctx.clearRect(0,0,body.w,body.h)
-         place(body,pose,0,0,body.w,body.h)
+         ctx.drawImage(body.getFrame!(pose),0,0)
          const sx=body.w/720, sy=body.h/400
-         place(a,i,(cell.x-72)*sx,(cell.y-32)*sy,144*sx,140*sy)
+         const patch=(n:number)=>ctx.drawImage(a.getFrame!(n),Math.round((cell.x-72)*sx),Math.round((cell.y-28)*sy),144*sx,160*sy)
+         patch(i%60)
+         if(i>=60)patch(60+pose)
          previous=i
          return cv
        }
+       return
      }
      lib.ims[key]=a.canvas
      for(let i=0;i<clip.frames;i++){
@@ -56,7 +56,10 @@ const cache=perRenderer(async ctx=>{
        if(clip.sequence)lib.frames[clip.sequence[i]!]=[a.canvas,x,y,a.w,a.h]
        else {
          const cell=lib.db[key.split('-')[0]!]![clip.cells![i]!.cell]!
-         Object.assign(cell,{src:key,sx:x,sy:y,sw:a.w,sh:a.h})
+         if(a.getFrame){
+           cell.frame=()=>a.getFrame!(i)
+           if(clip.rect)cell.rect=clip.rect
+         }else Object.assign(cell,{src:key,sx:x,sy:y,sw:a.w,sh:a.h})
        }
      }
    })

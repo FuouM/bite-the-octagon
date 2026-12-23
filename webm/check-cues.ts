@@ -7,12 +7,18 @@ const root=resolve(import.meta.dir,'..')
 const read=(file:string)=>JSON.parse(readFileSync(resolve(root,file+'.json'),'utf8'))
 const {video,timing}=read('projects/octagon/site/inputs')
 const assets=(file:string)=>read('projects/octagon/video/assets/'+file)
-const manifest=read('webm/clips/live/hd/index')
+const manifest=read('webm/clips/live/stage/index')
 const db={},ims={'peek.png':true,'stop.png':true},frames={}
 for(let i=0;i<27;i++)ims['bg'+i+'.jpg']=true
 for(const [key,clip] of Object.entries(manifest)){
   ims[key]=key
   if(key==='poses')continue
+  if(key==='vox'){
+    if(clip.frames!==70 || manifest.poses.frames!==10)throw Error('Incomplete singer')
+    db.vox=assets('vox')
+    for(const cell of db.vox)cell.src=key
+    continue
+  }
   if(clip.sequence){
     for(const file of clip.sequence)frames[file]=[key,0,0,0,0]
   }else{
@@ -44,7 +50,7 @@ let samples=0
 for(const [i,scene] of video.clips.entries()){
   const start=at(scene.at),end=video.clips[i+1]?at(video.clips[i+1].at):timing.duration
   if(!(end>start))throw Error('Invalid time for '+scene.id)
-  for(time=start;time<end;time+=1/120){
+  for(time=start;time<end;time+=1/600){
     draw(canvas,library,{t:time,p:(time-start)/(end-start),lt:time-start},scene.id)
     if(depth!==0)throw Error('Unbalanced canvas state at '+time)
     samples++

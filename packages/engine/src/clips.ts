@@ -1,6 +1,6 @@
 // The static player uses the actual VP9 takes. The studio keeps full-resolution
 // source cells for exports. The scene still chooses the cell on every draw.
-type Clip = {at:number; mobile?:{file:string;width:number;height:number}; planar?:boolean; sized?:boolean; file:string; width:number; height:number; frames:number; alpha:boolean; sequence?:string[]; cells?:{cell:number}[]};
+type Clip = {packed?:boolean; rect?:[number,number,number,number]; at:number; mobile?:{file:string;width:number;height:number}; planar?:boolean; sized?:boolean; file:string; width:number; height:number; frames:number; alpha:boolean; sequence?:string[]; cells?:{cell:number}[]};
 type Packet = {color:Uint8Array; mask?:Uint8Array; ms:number};
 export type Atlas = {canvas:HTMLCanvasElement; getFrame?:(index:number)=>HTMLCanvasElement; bytes?:number; cols:number; w:number; h:number};
 export const mobile = () => matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/.test(navigator.userAgent);
@@ -141,10 +141,95 @@ function surface(w:number,h:number){
   if(!a)throw Error('Not enough canvas memory');
   return a;
 }
+// A transparent HD sheet can exceed the canvas limit. Keep just the visible
+// spans and restore a frame on demand. The score may revisit any frame.
+async function cutoutBank(clip:Clip, list:Packet[], codecs:boolean):Promise<Atlas>{
+  const {width:w,height:h}=clip;
+  const ctx=surface(w,h);
+  const image=ctx.createImageData(w,h);
+  const pixels=new Uint32Array(image.data.buffer);
+  const mattes:Uint8Array[]=[];
+  const frames:{runs:Uint32Array;values:Uint32Array}[]=[];
+  let bytes=2*image.data.byteLength;
+  function save(i:number, mask:boolean, data:Uint8ClampedArray){
+    if(mask){
+      const a=new Uint8Array(w*h);
+      for(let p=0;p<a.length;p++)a[p]=data[p*4+3]!;
+      mattes[i]=a;
+      return;
+    }
+    const a=mattes[i]!, spans:number[]=[];
+    let start=-1,end=0,total=0;
+    for(let p=0;p<a.length;p++){
+      const opacity=a[p]!;
+      data[p*4+3]=opacity;
+      if(opacity>6){
+        if(start<0)start=p;
+        end=p+1;
+      }else if(start>=0 && p-end>=8){
+        spans.push(start,end);total+=end-start;start=-1;
+      }
+    }
+    if(start>=0){spans.push(start,end);total+=end-start}
+    const values=new Uint32Array(total),runs=new Uint32Array(spans);
+    const source=new Uint32Array(data.buffer,data.byteOffset,w*h);
+    for(let r=0,off=0;r<runs.length;r+=2){
+      const l=runs[r]!,u=runs[r+1]!;
+      values.set(source.subarray(l,u),off);off+=u-l;
+    }
+    frames[i]={runs,values};
+    bytes+=runs.byteLength+values.byteLength;
+  }
+  for(const plane of ['mask','color'] as const){
+    const mask=plane==='mask';
+    if(codecs){
+      // Frame copies can complete in a different order. Each write needs
+      // its own scratch buffer until the copy has resolved.
+      const pool:ImageData[]=[];
+      await decode(list,plane,async (v,i)=>{
+        const buffer=pool.pop()??ctx.createImageData(w,h);
+        await unpack(v,buffer,0,0,w,h,mask);
+        save(i,mask,buffer.data);
+        pool.push(buffer);
+      });
+    }else{
+      await native(list,plane,clip,vpaint);
+    }
+    function vpaint(v:CanvasImageSource,i:number){
+      ctx.drawImage(v,0,0,w,h);
+      const data=ctx.getImageData(0,0,w,h).data;
+      if(mask)for(let j=0;j<data.length;j+=4)image.data[j+3]=data[j]!;
+      save(i,mask,mask?image.data:data);
+    }
+  }
+  mattes.length=0;
+  let current=-1;
+  function getFrame(i:number){
+    if(current!==i){
+      const {runs,values}=frames[i]!;
+      pixels.fill(0);
+      for(let r=0,off=0;r<runs.length;r+=2){
+        const l=runs[r]!,n=runs[r+1]!-l;
+        pixels.set(values.subarray(off,off+n),l);off+=n;
+      }
+      ctx.putImageData(image,0,0);current=i;
+    }
+    return ctx.canvas;
+  }
+  return {canvas:ctx.canvas,w,h,cols:1,getFrame,bytes};
+}
+
 async function atlas(clip:Clip,data:Uint8Array,cols?:number){
   const packetsIn=packets(data);
   if(packetsIn.length!==clip.frames||packetsIn.some(f=>!!f.mask!==clip.alpha))throw Error('Mismatched clip '+clip.file);
   const codecs=typeof VideoDecoder!=='undefined' && !location.search.includes('decoder=native');
+  if(clip.packed){
+    if(codecs){
+      try{return await cutoutBank(clip,packetsIn,true)}
+      catch(e){console.warn('Native WebM fallback',clip.file,e)}
+    }
+    return cutoutBank(clip,packetsIn,false);
+  }
   if(clip.planar && codecs){
     try{return await videoBank(clip,packetsIn)}
     catch(e){console.warn('Using canvas frame bank',clip.file,e)}
@@ -242,7 +327,7 @@ function request(file:string){
 type Entry=[string,Clip];
 let plan:Promise<Entry[]>|undefined;
 export function primeClips(){
-  if(!plan)plan=request('live/hd/index.json').then(data=>{
+  if(!plan)plan=request('live/stage/index.json').then(data=>{
     const index:Record<string,Clip>=JSON.parse(new TextDecoder().decode(data));
     const list=Object.entries(index).sort((a,b)=>a[1].at-b[1].at);
     for(const [,clip] of list)if(mobile()&&clip.mobile)Object.assign(clip,clip.mobile);

@@ -2,13 +2,17 @@
 
 ## Live player
 
-The [playback manifest](live/hd/index.json) lists the WebM files and the time by which each take must be ready. The player fetches up to four clips at once and decodes one at a time. The audio mix and cue positions are unchanged.
+The [playback manifest](live/stage/index.json) lists the WebM files and the time by which each take must be ready. The player fetches up to four clips at once and decodes one at a time. The audio mix and cue positions are unchanged.
 
-The opening uses the wire clip. The player prepares the vocal cutouts next, including the custom mouth and blink combinations. The 27 held backgrounds share one JPEG sheet. The B arrangement uses 29 of the 32 original takes. The unused takes stay available for editing. Recheck the playback manifest when changing the arrangement or switching panel versions.
+The opening uses the wire clip. The player prepares the vocal cutouts next, including the custom mouth and blink combinations. The 27 held backgrounds share one JPEG sheet. The live manifest includes only the exposures needed for the B arrangement. The unused takes stay available for editing. Recheck the playback manifest when changing the arrangement or switching panel versions.
 
 ### Live singer
 
-The live puppet combines ten [HD poses](live/poses.webm) keyed from Mortdani’s 1080p blue-screen footage with 120 [expression patches](live/expressions.webm) from the original puppet. Each pose has six mouth shapes and two blink states. The source frame numbers in pose order are 50, 131, 237, 322, 479, 515, 36, 637, 451 and 543. The player composites one pose at a time at 1280×720 on desktop or 960×540 on mobile. Run `bun webm/check-cues.ts` from the root to check the live arrangement.
+All ten [poses](live/stage/poses.webm) are keyed from Mortdani’s 1080p blue-screen footage. The live puppet uses 1920×1080 poses on desktop and 960×540 on phones. The [expression clip](live/stage/expressions.webm) contains 60 lower-face frames followed by 10 blinks. Each lower face moves the HD jaw and blends the mouth inside it. The beard and neckline come from one source. The score still addresses all 120 combinations. Pose frame numbers are 50, 131, 237, 322, 479, 515, 36, 637, 451 and 543.
+
+The 244 moving Octagon exposures use the same blue-screen source. Each cell records a zero-based sourceFrame and keeps the original eye and sign anchors. The rect field places a trimmed clip in the original 720×400 coordinate system. The microphone, hat, throw and backing performances use sharpened frames from the original project sheets. Those performances were filmed separately.
+
+The player chooses smaller mobile WebMs before fetching. It stores visible pixel runs so each clip only needs one drawable canvas. Run `bun webm/check-cues.ts` from the root to check all 19 scenes when editing the score.
 
 ## Original editing clips
 
