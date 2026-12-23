@@ -514,7 +514,7 @@ async function main() {
   const timeNow = $('time-now'), sectionEl = $('section'), monFps = $('mon-fps'), monMs = $('mon-ms'), stat = $('stat');
   let lastDrawn = -1, shownPlaying: boolean | null = null, renderMs = 0, frameMs = 16.7, lastStats = 0;
   let revision=-1, nextDraw=0, lastPaint=0, cost=0;
-  const liveHD = useClips() && mobile() && SCALE === 1;
+  const liveMobile = useClips() && mobile() && (SCALE === 0.5 || SCALE === 1);
   const gl = engine.renderer.getContext() as WebGL2RenderingContext;
   let fence: WebGLSync | null = null, submitted = 0, retryAt = 0;
   let visibleLayer: HTMLCanvasElement | null = null;
@@ -540,8 +540,8 @@ async function main() {
     dirty = true;
   });
   function drawFrame(now: number) {
-    let recovery = liveHD && (gl.isContextLost() || now < retryAt);
-    if (liveHD && !recovery && fence) {
+    let recovery = liveMobile && (gl.isContextLost() || now < retryAt);
+    if (liveMobile && !recovery && fence) {
       // Never block the audio clock or queue uploads behind an unfinished frame.
       const state = gl.clientWaitSync(fence, 0, 0);
       if (state === gl.TIMEOUT_EXPIRED) {
@@ -552,7 +552,7 @@ async function main() {
         fence = null;
       }
     }
-    const layer = liveHD && (!blur || recovery) ? engine.liveLayer(t, recovery) : null;
+    const layer = liveMobile && (!blur || recovery) ? engine.liveLayer(t, recovery) : null;
     if (recovery && layer) {
       present(layer);
       return true;
@@ -561,7 +561,7 @@ async function main() {
       if (blur) engine.render(t, frameDt, true, blur, 0.5);
       else engine.render(t, 1 / 60);
     }
-    if (liveHD && !recovery) {
+    if (liveMobile && !recovery) {
       fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       submitted = performance.now();
     }
