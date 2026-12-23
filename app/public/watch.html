@@ -27,15 +27,19 @@ nav{margin-top:18px;font-size:15px}
 <script>
 const video = document.querySelector('video');
 const time = Number(new URLSearchParams(location.search).get('t'));
-if (time > 0 && Number.isFinite(time)) {
-  const resume = () => { video.currentTime = Math.min(time, video.duration || time); };
+// A phone may load nothing before the tap. Until the video has reached the linked time, that time is the position.
+let waiting = time > 0 && Number.isFinite(time);
+if (waiting) {
+  const resume = () => { if (waiting) video.currentTime = Math.min(time, video.duration || time); };
   if (video.readyState) resume();
   else video.addEventListener('loadedmetadata', resume, { once: true });
+  video.addEventListener('playing', () => { if (Math.abs(video.currentTime - time) > 1) resume(); }, { once: true });
+  video.addEventListener('timeupdate', () => { if (!video.paused && !video.seeking && Math.abs(video.currentTime - time) < 2) waiting = false; });
 }
 const live = document.querySelector('nav a');
 live.addEventListener('click', () => {
   const url = new URL(live.href);
-  url.searchParams.set('t', video.currentTime.toFixed(2));
+  url.searchParams.set('t', (waiting ? time : video.currentTime).toFixed(2));
   live.href = url.href;
 });
 function failed() { document.querySelector('[role=alert]').hidden = false; }

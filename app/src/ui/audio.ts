@@ -128,6 +128,9 @@ export class StudioAudioEngine {
   private unplaced = false;
   /** The clock and the element's position when it reported playing. */
   private playingSince: [number, number] | null = null;
+  /** Jumps made to currentT while unplaced, and when the last one was. */
+  private jumps = 0;
+  private jumpedAt = 0;
   private mediaClock?: MediaClock;
   private loading: AbortController | null = null;
   private disposed = false;
@@ -196,14 +199,21 @@ export class StudioAudioEngine {
 
   private soundBegan() {
     const media = this.fallbackAudio;
-    if (this.mediaBegan || media.paused || this.isBufferReady) return;
+    if ((this.mediaBegan && !this.unplaced) || media.paused || this.isBufferReady) return;
     // On Apple devices, wait for the clock to move as well. It can also stand still, so not for long.
     const since = this.playingSince;
     if (this.mediaClock && (!since || (media.currentTime === since[1] && performance.now() - since[0] < 400))) return;
     this.mediaBegan = true;
-    const move = this.unplaced && Math.abs(media.currentTime - this.currentT) > .25;
-    this.unplaced = false;
-    if (move) this.placeMedia();
+    // A phone can also drop the jump and play on from 0. Hold the picture and jump again until it lands. The element
+    // shows the new time at once, so that only counts when the seek has ended, or did not take it back for a while.
+    const settled = !this.jumps || !media.seeking || performance.now() - this.jumpedAt > 400;
+    if (!this.unplaced || (settled && media.currentTime > this.currentT - .25) || this.jumps >= 12) this.unplaced = false;
+    else if (!this.jumps || performance.now() - this.jumpedAt > 400) {
+      this.jumps++;
+      this.jumpedAt = performance.now();
+      media.currentTime = this.currentT;
+      this.mediaClock?.reset(this.currentT);
+    }
   }
 
   /**
@@ -211,8 +221,9 @@ export class StudioAudioEngine {
    * the element reports the new time, plays from 0 and holds back every later seek. So there the first one waits for sound.
    */
   private placeMedia() {
-    this.unplaced = !this.mediaBegan && this.currentT > 0;
-    if (this.mediaBegan || !this.mediaClock) this.fallbackAudio.currentTime = this.currentT;
+    this.unplaced = (this.unplaced || !this.mediaBegan) && this.currentT > 0;
+    this.jumps = 0;
+    if (!this.unplaced || !this.mediaClock) this.fallbackAudio.currentTime = this.currentT;
     this.mediaClock?.reset(this.currentT);
   }
 

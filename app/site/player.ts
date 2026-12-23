@@ -245,6 +245,10 @@ async function main() {
     const url = new URL(videoOnly.href);
     url.searchParams.set('t', t.toFixed(2));
     videoOnly.href = url.href;
+    // The browser's own Back button returns here as well.
+    const here = new URL(location.href);
+    here.searchParams.set('t', t.toFixed(2));
+    history.replaceState(history.state, '', here);
   });
   function audioError(error: unknown) {
     console.error(error);

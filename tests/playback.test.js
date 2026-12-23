@@ -87,6 +87,26 @@ test('an iPhone is not asked to seek before it makes sound', async () => {
   expect(stuck).toBeUndefined();
 });
 
+test('a jump that an iPhone drops is made again until it lands', async () => {
+  let now = 0, sound = 0, dropped = 0;
+  original.push(['performance', Object.getOwnPropertyDescriptor(globalThis, 'performance')]);
+  Object.defineProperty(globalThis, 'performance', { value: { now: () => now }, configurable: true });
+  const audio = new StudioAudioEngine('mix', undefined, undefined, undefined, true, 0, true);
+  Object.defineProperty(element, 'currentTime', { get: () => sound, set: v => { if (now < 1000) dropped++; else sound = v; } });
+  element.played = { length: 0 };
+  audio.seek(20);
+  await audio.play();
+  for (now = 100; now < 1000; now += 100) {
+    sound += .1;
+    expect(audio.currentTime).toBe(20); // never follows it to the start of the song
+  }
+  expect(dropped).toBeGreaterThan(1);
+  for (; sound < 20; now += 100) audio.currentTime;
+  expect(now).toBeLessThan(1600);
+  sound = 20.5;
+  expect(audio.currentTime).toBe(20.5);
+});
+
 test('an iPhone whose clock stands still is still moved to the start position', async () => {
   let now = 0;
   original.push(['performance', Object.getOwnPropertyDescriptor(globalThis, 'performance')]);
