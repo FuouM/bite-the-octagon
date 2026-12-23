@@ -219,7 +219,8 @@ export interface FramesOptions {
   mode: RenderMode;
   redo?: string[];
   workers: number;
-  chunk: number;
+  /** Most frames that a page renders per request. Default: chunkFrames. */
+  chunk?: number;
   memGb: number;
   headed?: boolean;
   url?: string;
@@ -255,6 +256,16 @@ export function segmentsOf(f0: number, f1: number, fps: number, clips: { id: str
   const edges = [f0, ...cuts, f1];
   return edges.slice(0, -1).map((a, i) => ({ f0: a, f1: edges[i + 1]!, clip: clipAt(a) }));
 }
+
+/**
+ * The default of the most frames that a page renders per request. A page that does not go on where it stopped renders one
+ * extra frame first, so short chunks cost time: 1 frame in 9 with chunks of 8. The chunks of all workers fit into the
+ * reorder buffer (`cap` frames), or the pages would wait for each other.
+ */
+export const chunkFrames = (workers: number, cap: number): number => Math.max(8, Math.min(32, Math.floor(cap / workers)));
+
+/** The frames of the next chunk with `left` frames to give: short chunks at the end, so that the workers end together. */
+export const nextChunk = (chunk: number, left: number, workers: number): number => Math.min(chunk, Math.max(8, Math.ceil(left / (2 * workers))));
 
 /** Contiguous runs [a, b) of sorted segments. */
 function runs(segs: Segment[]): [number, number][] {
@@ -302,7 +313,7 @@ export interface RenderResult {
 
 /**
  * The render stage: one lossless segment per clip into the segment folder. `workers` headless Chromes take
- * chunks of `chunk` frames in order. The server puts their frames back in order and writes them to the
+ * chunks of at most `chunk` frames in order. The server puts their frames back in order and writes them to the
  * ffmpeg of their segment. A frame is acknowledged once it is written or waits in a reorder buffer of at
  * most `memGb`. Past that, the page waits (each page keeps at most a few frames unacknowledged).
  * Writes frames.jsonl (one line per frame of the range) and render.json.
@@ -441,18 +452,24 @@ async function streamFrames(
 
   const frameBytes = OW * OH * 3;
   const cap = Math.max(4, Math.floor((o.memGb * 1e9) / frameBytes));
-  const workers = Math.max(1, Math.min(o.workers, Math.ceil(total / o.chunk)));
+  const workers = Math.max(1, Math.min(o.workers, Math.ceil(total / (o.chunk ?? 8))));
+  const chunk = o.chunk ?? chunkFrames(workers, cap);
   const waiting = new Map<number, Uint8Array>();
   const owed = new Map<number, number>(); // frames over the cap, not yet acknowledged -> their worker
   const queue: number[][] = Array.from({ length: workers }, () => []); // frame numbers each worker will send, in order
+  // raw frames come as one POST each, and the answer is the acknowledgement; WebCodecs chunks come over a WebSocket
+  const answers = new Map<number, (taken: boolean) => void>();
   const sockets: (Bun.ServerWebSocket<{ k: number }> | undefined)[] = [];
   const ackCount = new Array<number>(workers).fill(0);
-  const ack = (k: number) => { ackCount[k]!++; sockets[k]?.send(String(ackCount[k])); };
+  const ack = (k: number, n: number) => {
+    if (o.webcodecs) { ackCount[k]!++; sockets[k]?.send(String(ackCount[k])); }
+    else { answers.get(n)?.(true); answers.delete(n); }
+  };
   let idx = 0, ending = false;
   const onSignal = () => { writer?.ff.kill(9); process.exit(130); };
   process.once('SIGINT', onSignal);
 
-  // any failure stops the render: closing the sockets makes every page's stream() throw
+  // any failure stops the render: a closed socket or a refused frame makes every page's stream() throw
   let failure: Error | null = null;
   const failedP = Promise.withResolvers<never>();
   failedP.promise.catch(() => {});
@@ -461,6 +478,8 @@ async function streamFrames(
     if (failure) return;
     failure = e instanceof Error ? e : new Error(String(e));
     for (const ws of sockets) ws?.close();
+    for (const answer of answers.values()) answer(false);
+    answers.clear();
     failedP.reject(failure);
   };
 
@@ -497,13 +516,13 @@ async function streamFrames(
           }));
         }
         const k = owed.get(n);
-        if (k !== undefined) { owed.delete(n); ack(k); }
+        if (k !== undefined) { owed.delete(n); ack(k, n); }
         idx++;
         // the oldest owed frames, while there is room
         for (const [m, kk] of owed) {
           if (waiting.size > cap) break;
           owed.delete(m);
-          ack(kk);
+          ack(kk, m);
         }
         if (o.onProgress && (idx % 15 === 0 || idx === total)) {
           const el = (performance.now() - t0) / 1000;
@@ -536,9 +555,39 @@ async function streamFrames(
       }
     } catch (e) { fail(e); } finally { draining = false; }
   };
+  /** Takes frame `n` of worker `k`: its acknowledgement goes out now, or when the reorder buffer has room again. */
+  const receive = (k: number, n: number, data: Uint8Array) => {
+    if (!o.webcodecs && data.length !== frameBytes) throw new Error(`worker ${k} sent ${data.length} bytes for frame ${n}`);
+    waiting.set(n, data);
+    if (waiting.size <= cap || n === order[idx]) ack(k, n);
+    else owed.set(n, k);
+    void drain();
+  };
+  const reply = (status: number) => new Response(null, { status, headers: { 'Access-Control-Allow-Origin': '*' } });
   const server = Bun.serve<{ k: number }>({
     port: 0,
-    fetch(req, srv) { return srv.upgrade(req, { data: { k: +(new URL(req.url).searchParams.get('w') ?? 0) } }) ? undefined : new Response('ws only', { status: 400 }); },
+    // (a frame over the cap waits for its answer as long as the writer needs)
+    idleTimeout: 0,
+    maxRequestBodySize: Math.max(64 * 1024 * 1024, frameBytes + 1024),
+    async fetch(req, srv) {
+      const q = new URL(req.url).searchParams, k = +(q.get('w') ?? 0);
+      if (o.webcodecs) return srv.upgrade(req, { data: { k } }) ? undefined : reply(400);
+      if (req.method !== 'POST' || failure) return reply(failure ? 503 : 400);
+      try {
+        const n = +(q.get('n') ?? NaN), at = queue[k]?.indexOf(n) ?? -1;
+        if (at < 0) throw new Error(`worker ${k} sent frame ${n}, which it was not given`);
+        queue[k]!.splice(at, 1);
+        const data = new Uint8Array(await req.arrayBuffer());
+        if (failure) return reply(503);
+        const { promise, resolve } = Promise.withResolvers<boolean>();
+        answers.set(n, resolve);
+        receive(k, n, data);
+        return reply((await promise) ? 200 : 503);
+      } catch (e) {
+        fail(e);
+        return reply(503);
+      }
+    },
     websocket: {
       maxPayloadLength: Math.max(64 * 1024 * 1024, frameBytes + 1024),
       open(ws) { sockets[ws.data.k] = ws; if (failure) ws.close(); },
@@ -548,23 +597,20 @@ async function streamFrames(
           const k = ws.data.k, n = queue[k]!.shift();
           if (typeof msg === 'string') throw new Error(`worker ${k} sent text`);
           if (n === undefined) throw new Error(`worker ${k} sent a frame it was not given`);
-          if (!o.webcodecs && msg.length !== frameBytes) throw new Error(`worker ${k} sent ${msg.length} bytes for frame ${n}`);
-          waiting.set(n, msg);
-          if (waiting.size <= cap || n === order[idx]) ack(k);
-          else owed.set(n, k);
-          void drain();
+          receive(k, n, msg);
         } catch (e) { fail(e); }
       },
     },
   });
 
   // chunks in order from a shared cursor, never across a gap between runs
-  let ri = 0, cursor = rs[0]![0];
+  let ri = 0, cursor = rs[0]![0], left = total;
   const take = (): [number, number] | null => {
     while (ri < rs.length && cursor >= rs[ri]![1]) { ri++; if (ri < rs.length) cursor = rs[ri]![0]; }
     if (ri >= rs.length) return null;
     const a = cursor;
-    cursor = Math.min(rs[ri]![1], a + o.chunk);
+    cursor = Math.min(rs[ri]![1], a + (o.chunk ?? nextChunk(chunk, left, workers)));
+    left -= cursor - a;
     return [a, cursor];
   };
   let ok = false;
@@ -579,7 +625,7 @@ async function streamFrames(
         for (let r = take(); r && !failure; r = take()) {
           for (let n = r[0]; n < r[1]; n++) queue[k]!.push(n);
           const fr = await deadline(page.evaluate((a) => (window as unknown as PveWindow).__pve!.stream(a), {
-            from: r[0] / o.fps, to: r[1] / o.fps, fps: o.fps, ws: `ws://localhost:${server.port}/?w=${k}`, samples: o.samples, shutter: o.shutter, inflight: o.webcodecs ? 8 : 4, webcodecs: o.webcodecs,
+            from: r[0] / o.fps, to: r[1] / o.fps, fps: o.fps, url: `http://localhost:${server.port}/?w=${k}`, samples: o.samples, shutter: o.shutter, inflight: o.webcodecs ? 8 : 4, webcodecs: o.webcodecs,
           }), FRAME_MS * (r[1] - r[0]), `frames ${r[0]}..${r[1] - 1}`);
           for (const f of fr) stats.push({ ...f, t: f.n / o.fps, clip: segOf(f.n).clip });
         }

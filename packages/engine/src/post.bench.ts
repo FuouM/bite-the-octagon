@@ -68,6 +68,14 @@ export const bench: EffectBench[] = [
     dispose,
   }),
   defineBench({
+    id: 'post.plain',
+    kind: 'pass',
+    setup: primed,
+    // the final pass of a frame without film effects
+    run: ({ engine, renderer }) => engine.post.plain.render(renderer, engine.finalRT),
+    dispose,
+  }),
+  defineBench({
     id: 'post.chain',
     kind: 'pass',
     setup: ({ engine }) => benchFrames(engine),

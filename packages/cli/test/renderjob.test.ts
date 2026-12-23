@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { encodeVideo, renderFrames, type RenderManifest } from '../src/render';
+import { chunkFrames, encodeVideo, nextChunk, renderFrames, type RenderManifest } from '../src/render';
 import { jobSettings, type JobRequest } from '../src/renderjob';
 
 const root = mkdtempSync(path.join(tmpdir(), 'pve-renderjob-'));
@@ -62,6 +62,21 @@ describe('jobSettings (R6)', () => {
     expect(() => fresh({ name: '4k' })).toThrow(/another scale/);
     expect(fresh({ name: '4k', scale: 2 }).scale).toBe(2);
     expect(fresh({ name: 'mini', from: 1 / 30, to: 4 / 30 })).toMatchObject({ from: 1 / 30, to: 4 / 30 });
+  });
+});
+
+describe('the chunks of the workers', () => {
+  test('are as long as the reorder buffer allows, from 8 to 32 frames', () => {
+    expect(chunkFrames(2, 160)).toBe(32);
+    expect(chunkFrames(4, 40)).toBe(10); // 4K with 1 GB
+    expect(chunkFrames(4, 4)).toBe(8);
+  });
+  test('get shorter at the end and cover every frame', () => {
+    const sizes: number[] = [];
+    for (let left = 240; left > 0; left -= sizes.at(-1)!) sizes.push(Math.min(left, nextChunk(32, left, 2)));
+    expect(sizes.reduce((a, b) => a + b)).toBe(240);
+    expect(sizes[0]).toBe(32);
+    expect(sizes.slice(-2).every((n) => n <= 8)).toBe(true);
   });
 });
 
