@@ -14,7 +14,7 @@ All ten [poses](live/stage/poses.webm) are keyed from Mortdani’s 1080p blue-sc
 
 The 244 moving Octagon exposures use the same blue-screen source. Each cell records a zero-based sourceFrame and keeps the original eye and sign anchors. The rect field places a trimmed clip in the original 720×400 coordinate system. The microphone, hat, throw and backing performances use sharpened frames from the original project sheets. Those performances were filmed separately.
 
-The player chooses smaller mobile WebMs before fetching. It stores visible pixel runs and paints a frame into a canvas when the score asks for it. A clip gets as many canvases as one draw shows of its frames. Run `bun webm/check-cues.ts` from the root to check all 19 scenes when editing the score.
+The player chooses smaller mobile WebMs before fetching. Add `&clips=full` to the live player's address to replace them with the full-size ones, one at a time, once playback is ready. The singing puppet stays at phone size. It stores visible pixel runs and paints a frame into a canvas when the score asks for it. A clip gets as many canvases as one draw shows of its frames. Run `bun webm/check-cues.ts` from the root to check all 19 scenes when editing the score.
 
 ### Checking the live player
 

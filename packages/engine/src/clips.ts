@@ -7,6 +7,10 @@ export const mobile = () => matchMedia('(pointer: coarse)').matches || /iPhone|i
 export const useClips = () => document.documentElement.hasAttribute('data-webm-clips') &&
   new URLSearchParams(location.search).get('clips') !== 'original';
 
+// Phones play smaller clips. With ?clips=full they trade each one for its full-size version once playback is ready.
+const originals=new Map<string,Clip>();
+let large=!mobile();
+
 type Paint=(frame:CanvasImageSource,i:number)=>void;
 
 // Decoding, colour conversion and matting happen in a worker. A browser without WebCodecs there, or with a decoder
@@ -166,7 +170,7 @@ async function nativeCutouts(clip:Clip,list:Packet[]){
 
 async function atlas(clip:Clip,data:Uint8Array<ArrayBuffer>):Promise<Atlas>{
   // Reduced opaque takes. A planar take only becomes a sheet when it has to be seeked.
-  const divisor=clip.planar ? Math.max(1,clip.width/(mobile()?608:768)) : mobile()?4:2;
+  const divisor=clip.planar ? Math.max(1,clip.width/(large?768:608)) : large?2:4;
   const w=Math.ceil(clip.width/divisor),h=Math.ceil(clip.height/divisor);
   const cols=Math.ceil(Math.sqrt(clip.frames*h/w));
   const sheet=()=>surface(cols*w,Math.ceil(clip.frames/cols)*h);
@@ -178,7 +182,11 @@ async function atlas(clip:Clip,data:Uint8Array<ArrayBuffer>):Promise<Atlas>{
       const target=sheet();
       target.putImageData(new ImageData(done.sheet!,target.canvas.width),0,0);
       return {canvas:target.canvas,cols,w,h};
-    }catch(e){console.warn('Native WebM fallback',clip.file,e)}
+    }catch(e){
+      // Seeking a hidden video would interrupt playback, and the phone already has a smaller take to keep.
+      if(large&&mobile())throw e;
+      console.warn('Native WebM fallback',clip.file,e);
+    }
   }
   const list=packets(data,clip);
   if(clip.packed)return cutoutBank(clip,await nativeCutouts(clip,list));
@@ -305,7 +313,10 @@ export function primeClips(){
   if(!plan)plan=request('live/stage/perform.json?v=street').then(data=>{
     const index:Record<string,Clip>=JSON.parse(new TextDecoder().decode(data));
     const list=Object.entries(index).sort((a,b)=>a[1].at-b[1].at);
-    for(const [,clip] of list)if(mobile()&&clip.mobile)Object.assign(clip,clip.mobile);
+    for(const [key,clip] of list){
+      originals.set(key,{...clip});
+      if(mobile()&&clip.mobile)Object.assign(clip,clip.mobile);
+    }
     if(!mobile() || (typeof VideoDecoder!=='undefined' && !location.search.includes('decoder=native')))
       void request(list[0]![1].file);
     return list;
@@ -381,13 +392,30 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
       catch(e){if(!hasPreview)throw e;data.previewFallback='true';console.warn('Keeping preview for '+entries[i]![0],e)}
     }
   }
+  async function enlarge(){
+    large=true;
+    for(const [key,small] of entries){
+      if(!webCodecs())return;
+      const clip=originals.get(key)!;
+      // The puppet is composed on the page and drawn small, so its full size would cost frames for little detail.
+      if(key!=='poses' && key!=='vox' && (clip.mobile || !clip.packed))try{
+        accept(key,clip,await atlas(clip,new Uint8Array(await request(clip.file))));
+        stream.revision++;
+      }catch(e){console.warn('Keeping the phone-size '+key,e)}
+      finally{inFlight.delete(clip.file)}
+    }
+    data.clipsFull='true';
+  }
   // Native seeking uses a video element per plane. Avoid contending for
   // hardware decoder slots on phones, but keep parallel network prefetch.
   const serial=mobile() && (typeof VideoDecoder==='undefined'||location.search.includes('decoder=native'));
   const loading=Promise.all(serial?[ahead()]:[ahead(),ahead()]).then(()=>{
-    // Every clip is on the page now, so the decoder's buffers can go. A late original of the opening keeps it.
-    if(worker&&!waiting.size)stopWorker('Clips are loaded');
     data.clipsReady='true';
+    const more=mobile() && new URLSearchParams(location.search).get('clips')==='full';
+    void (more?enlarge():Promise.resolve()).then(()=>{
+      // Every clip is on the page now, so the decoder's buffers can go. A late original of the opening keeps it.
+      if(worker&&!waiting.size)stopWorker('Clips are loaded');
+    });
   });
   if(!hasPreview)await loading;
 }
