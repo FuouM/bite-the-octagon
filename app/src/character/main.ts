@@ -26,23 +26,28 @@ const select = (id: string) => $<HTMLSelectElement>(id);
 
 interface Version { key: string; h: CharacterHandle; frame: HTMLIFrameElement; at: Date }
 
-/** What the page remembers between visits. The settings and the pose belong to a character. */
+/** The pose and the changed settings of a character. */
+interface Pose { pose: string; set: Record<string, RigValue> }
+
+/** What the page remembers between visits, with the `Pose` of each character (`poses`). */
 interface Saved {
   board: string; layout: Layout; framing: Framing; backdrop: string; bones: boolean; speed: number; t: number; cam: Camera;
-  of: Record<string, { pose: string; set: Record<string, RigValue> }>;
 }
 const state: Saved = {
-  board: '', layout: 'one', framing: 'body', backdrop: 'paper', bones: false, speed: 1, t: 0, cam: { zoom: 1, x: 0, y: 0 }, of: {},
+  board: '', layout: 'one', framing: 'body', backdrop: 'paper', bones: false, speed: 1, t: 0, cam: { zoom: 1, x: 0, y: 0 },
 };
+const poses = new Map<string, Pose>();
 try {
-  Object.assign(state, JSON.parse(localStorage.getItem(STORE) ?? '{}'));
+  const { poses: saved, ...rest } = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Saved> & { poses?: [string, Pose][] };
+  for (const [key, pose] of saved ?? []) poses.set(key, pose);
+  Object.assign(state, rest);
 } catch {
   // a broken entry: the defaults
 }
 let saveTimer = 0;
 const remember = () => {
   clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => localStorage.setItem(STORE, JSON.stringify(state)), 200);
+  saveTimer = window.setTimeout(() => localStorage.setItem(STORE, JSON.stringify({ ...state, poses: [...poses] })), 200);
 };
 
 let boards: CharacterBoard[] = [];
@@ -71,7 +76,11 @@ onTheme(() => {
   dirty = true;
 });
 
-const mine = () => (state.of[state.board] ??= { pose: '', set: {} });
+const mine = (): Pose => {
+  let p = poses.get(state.board);
+  if (!p) poses.set(state.board, (p = { pose: '', set: {} }));
+  return p;
+};
 const changed = () => {
   dirty = true;
   remember();
@@ -183,7 +192,7 @@ function openBoard(key: string) {
   const url = new URL(location.href);
   url.searchParams.set('c', key);
   history.replaceState(null, '', url);
-  $<HTMLAnchorElement>('studio').href = `/?project=${key.split('/')[0]}`;
+  $<HTMLAnchorElement>('studio').href = `/?project=${encodeURIComponent(key.split('/')[0]!)}`;
   document.title = `${boards.find((b) => boardKey(b) === key)?.about || key} · pve`;
   syncCompare();
   remember();
@@ -197,7 +206,7 @@ function openBoard(key: string) {
 /** The pose of `cell` in version `v` over time, with the settings that this character has. */
 function poseOf(v: Version, cell: Cell): PoseAt {
   const { fig } = v.h, me = mine();
-  const name = [cell.pose, me.pose].find((p) => p && p in fig.poses) ?? Object.keys(fig.poses)[0]!;
+  const name = [cell.pose, me.pose].find((p) => p && Object.hasOwn(fig.poses, p)) ?? Object.keys(fig.poses)[0]!;
   const set = [...Object.entries(me.set), ...(cell.set ?? [])].filter(([k, x]) => {
     const r = fig.params[k];
     return r && (!('choices' in r) || r.choices.includes(String(x)));
@@ -359,7 +368,7 @@ $('reset').addEventListener('click', () => { mine().set = {}; showSettings(); ch
 $('copy').addEventListener('click', () => {
   // the settings as the fields of a pose
   const { fig } = live!.h, pose = Object.entries(mine().set).reduce((p, [k, v]) => (fig.params[k] ? fig.set(p, k, v) : p), {} as unknown);
-  const code = JSON.stringify(pose).replace(/"(\w+)":/g, ' $1: ').replace(/,(?=\s*\w+: )/g, ',').replace(/"/g, "'").replace(/}$/, ' }');
+  const code = JSON.stringify(pose).replace(/"(\w+)":/g, ' $1: ').replace(/"/g, "'").replace(/}$/, ' }');
   void navigator.clipboard.writeText(code).then(() => { $('copy').textContent = 'Copied'; }, () => { $('copy').textContent = 'Not copied'; })
     .then(() => setTimeout(() => { $('copy').textContent = 'Copy'; }, 1200));
 });
