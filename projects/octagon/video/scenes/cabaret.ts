@@ -6,7 +6,7 @@ import { draw } from './_score'
 
 type Cell = {frame?:()=>HTMLCanvasElement,rect?:[number,number,number,number],x:number,y:number,w:number,h:number,sx:number,sy:number,sw:number,sh:number,src:string,sign?:number[],mouth?:string,index?:number}
 type Score = {phrases:{text:string,start:number,end:number,chars:number[],sounds:string[],onsets:number[]}[],words:[number,string][],lead:number[],snare:number[],gong:number[],kick:number[],bass:number[],hat:number[]}
-export type Library = {puppet?:(i:number)=>HTMLCanvasElement,db:Record<string,Cell[]>, ims:Record<string,CanvasImageSource>, frames:Record<string,[CanvasImageSource,number,number,number,number]>, q:Score}
+export type Library = {puppet?:(i:number)=>HTMLCanvasElement,db:Record<string,Cell[]>, ims:Record<string,CanvasImageSource>, frames:Record<string,[CanvasImageSource|(()=>HTMLCanvasElement),number,number,number,number]>, q:Score}
 // A second, continuous stretch follows the lower-face patch. Keep the eye
 // anchor stationary and let the jaw carry the collar and shoulders with it.
 function articulate(source:HTMLCanvasElement, output:CanvasRenderingContext2D, i:number, eye:number){
@@ -79,7 +79,9 @@ const cache=perRenderer(async ctx=>{
      lib.ims[key]=a.canvas
      for(let i=0;i<clip.frames;i++){
        const x=i%a.cols*a.w,y=Math.floor(i/a.cols)*a.h
-       if(clip.sequence)lib.frames[clip.sequence[i]!]=[a.canvas,x,y,a.w,a.h]
+       if(clip.sequence)lib.frames[clip.sequence[i]!]=a.getFrame
+         ? [()=>a.getFrame!(i),0,0,a.w,a.h]
+         : [a.canvas,x,y,a.w,a.h]
        else {
          const cell=lib.db[key.split('-')[0]!]![clip.cells![i]!.cell]!
          if(a.getFrame){

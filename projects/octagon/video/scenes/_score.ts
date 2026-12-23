@@ -99,7 +99,7 @@ export function draw(c:C,L:Library,f:Frame,id:string){
  function disk(x:number,y:number,r:number,color:string,k=1,a=0){oct(x,y,r,a,8,k);paint(color)}
  function plate(file:string,x:number,y:number,w:number,h:number){
    const cell=L.frames[file]
-   if(cell)c.drawImage(cell[0],cell[1],cell[2],cell[3],cell[4],x,y,w,h)
+   if(cell)c.drawImage(typeof cell[0]==='function'?cell[0]():cell[0],cell[1],cell[2],cell[3],cell[4],x,y,w,h)
    else c.drawImage(ims[file],x,y,w,h)
  }
  function bg(n:number,z=1,dx=0,dy=0,r=0,prefix='bg'){
@@ -484,7 +484,7 @@ export function draw(c:C,L:Library,f:Frame,id:string){
     const pull=u(3.397,3.546)
     point(1220-175*pull,702-114*pull,-.15*(1-b)+.124*pull,z*(.8+1.4*b+.94*pull))
     disk(0,0,91,D,0);ring(0,0,85,G,3);ring(0,0,91,D,1)
-    c.save();oct(0,0,80);c.clip();cut('j',min(22,(t-3)*44),0,-18,232);done();done()
+    c.save();oct(0,0,80);c.clip();cut('j',18,0,-18,232);done();done()
    }
    // WIRE_BASE_END
  }else if(id==='breath'){
