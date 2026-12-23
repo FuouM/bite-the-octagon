@@ -18,6 +18,7 @@ const hit=(t:number,a:number[],d=.105)=>exp(-(t-(a[last(a,t)]??-100))/d)
 const punch=(p:number)=>1+0.36*exp(-s(p)*6)*cos(8*s(p))
 const kanas=['一','二','三','四','五','六','七','八']
 const alphabet=['a','i','u','e','o','m']
+const octet=[0,1,2,3,5,7,8,6]
 // Mouth targets from REAPER track 42, with consonants and rests. Direct samples take precedence.
 const visemes:[number,string][]=[
   [2.8658,'o'],[3.0287,'i'],[3.1154,'o'],[3.2843,'m'],[3.3401,'a'],[3.4921,'m'],[3.5685,'a'],[3.8077,'u'],
@@ -976,6 +977,8 @@ export function draw(c:C,L:Library,f:Frame,id:string){
      kana(14,0,224,370,306,W,-.14,-400,0,'Fat',13,V)
      kana(14,1,495,639,299,G,-.14,-400,0,'Fat',13,V)
      kana(14,2,1599,540,437,W,.1,400,0,'Fat',13,V)
+     // The octet needs all eight portraits on its first frame. Build one per draw until then.
+     for(let i=0;i<min(8,(t-29.3)*20);i++)L.puppet?.(vox(octet[i],29.9))
    }else{
      const flip=u(31.39,31.95)
      const ctr=960+141*sin(a*.77)*run
@@ -986,7 +989,7 @@ export function draw(c:C,L:Library,f:Frame,id:string){
         const angle=(i+.5)*PI/4+a*.26+.29*u(31.505,31.765)
         point(ctr,536,angle)
         const v=hit(t-i*B/4,q.lead)
-        cut('vox',vox([0,1,2,3,5,7,8,6][i]),0,-R-44*v,486+38*v,0)
+        cut('vox',vox(octet[i]),0,-R-44*v,486+38*v,0)
         done()
        }
        const r=328+11*snare+27*flip+78*u(31.541,31.74)

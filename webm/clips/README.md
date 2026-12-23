@@ -2,7 +2,7 @@
 
 ## Live player
 
-The [playback manifest](live/stage/perform.json) lists the WebM files and the time by which each take must be ready. The player uses a preview sheet and two background decoders. The audio mix and cue positions are unchanged.
+The [playback manifest](live/stage/perform.json) lists the WebM files and the time by which each take must be ready. The player uses a preview sheet while a worker decodes two clips at a time, converts their colour and cuts out their opacity. Browsers without WebCodecs seek a hidden video instead. The audio mix and cue positions are unchanged.
 
 The opening uses the wire clip. The player prepares the vocal cutouts next, including the custom mouth and blink combinations. The 27 held backgrounds share one JPEG sheet. The live manifest includes only the exposures needed for the B arrangement. The unused takes stay available for editing. Recheck the playback manifest when changing the arrangement or switching panel versions.
 
@@ -14,7 +14,15 @@ All ten [poses](live/stage/poses.webm) are keyed from Mortdani’s 1080p blue-sc
 
 The 244 moving Octagon exposures use the same blue-screen source. Each cell records a zero-based sourceFrame and keeps the original eye and sign anchors. The rect field places a trimmed clip in the original 720×400 coordinate system. The microphone, hat, throw and backing performances use sharpened frames from the original project sheets. Those performances were filmed separately.
 
-The player chooses smaller mobile WebMs before fetching. It stores visible pixel runs so each clip only needs one drawable canvas. Run `bun webm/check-cues.ts` from the root to check all 19 scenes when editing the score.
+The player chooses smaller mobile WebMs before fetching. It stores visible pixel runs and paints a frame into a canvas when the score asks for it. A clip gets as many canvases as one draw shows of its frames. Run `bun webm/check-cues.ts` from the root to check all 19 scenes when editing the score.
+
+### Checking the live player
+
+Build the site first with `bun run site:build`. The scripts need Chrome, and FFmpeg for the two that read or write video.
+
+- `bun webm/compare-live.ts --profile desktop` holds the player on 61 fixed frames across the 19 scenes and compares them with the published WebM. Each frame must look more like its own moment than like the frames around it. Add `--save name` before a change and `--against name` after it for a strict comparison.
+- `bun webm/profile-live.ts --profile mobile --runs 3` records dropped frames, long tasks, decode time and upload time. Name two builds, `--site a,b`, to let them take turns. A busy computer changes the numbers more than most edits do.
+- `bun webm/export-live.ts` renders the live player to a WebM without dropping frames. Unlike the published WebM, it has the bloom, halation and grain of the player.
 
 ## Original editing clips
 

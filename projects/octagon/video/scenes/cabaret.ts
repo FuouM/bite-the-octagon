@@ -1,4 +1,4 @@
-import {loadClips,useClips,type Atlas} from '@pve/engine/clips'
+import {framePool,loadClips,nextDraw,useClips,type Atlas} from '@pve/engine/clips'
 import type * as THREE from 'three'
 import { Scene, perRenderer, type Frame } from '@pve/engine/scene'
 import { Layer2D } from '@pve/engine/gl'
@@ -26,7 +26,6 @@ function articulate(source:HTMLCanvasElement, output:CanvasRenderingContext2D, i
     top=bottom
     dest=edge
   }
-  return output.canvas
 }
 
 // Eye centres on the 384x432 expression sheets. The last three portraits
@@ -95,7 +94,7 @@ const cache=perRenderer(async ctx=>{
    await banks
  if(compact){
    let poses:Atlas|undefined, expressions:Atlas|undefined
-   let staging:HTMLCanvasElement[]=[]
+   let release=()=>{}
    await loadClips((key,clip,a)=>{
      if(key==='poses'||key==='vox'){
        const replaced=key==='poses'?poses:expressions
@@ -103,31 +102,26 @@ const cache=perRenderer(async ctx=>{
        if(key==='poses')poses=a
        else expressions=a
        if(!poses||!expressions)return
-       for(const old of staging)old.width=0
+       release()
        const body=poses,patches=expressions
        // Flatten just the current pose and expression so shadows, opacity
        // and filters apply once, including when two singers overlap.
        const cv=document.createElement('canvas')
        cv.width=body.w;cv.height=body.h
        const ctx=cv.getContext('2d',{willReadFrequently:true})!
-       const moving=document.createElement('canvas')
-       moving.width=body.w;moving.height=body.h
-       const output=moving.getContext('2d',{willReadFrequently:true})!
-       staging=[cv,moving]
-       let previous=-1
-       lib.puppet=(i)=>{
-         if(i===previous)return moving
+       const puppet=framePool(body.w,body.h,(output,i)=>{
          const pose=Math.floor((i%60)/6), cell=lib.db.vox![i]!
          ctx.clearRect(0,0,body.w,body.h)
-         ctx.drawImage(body.getFrame!(pose),0,0)
+         ctx.drawImage(body.getFrame!(pose,true),0,0)
          const sx=body.w/720, sy=body.h/400
          const x=Math.round((cell.x-72)*sx), y=Math.round((cell.y-28)*sy)
-         const patch=(n:number)=>ctx.drawImage(patches.getFrame!(n),x,y,144*sx,160*sy)
+         const patch=(n:number)=>ctx.drawImage(patches.getFrame!(n,true),x,y,144*sx,160*sy)
          patch(i%60)
          if(i>=60)applyLids(ctx,pose,x,y,144*sx,160*sy,()=>patch(60+pose))
-         previous=i
-         return articulate(cv,output,i,cell.y)
-       }
+         articulate(cv,output,i,cell.y)
+       })
+       lib.puppet=puppet
+       release=()=>{puppet.free();cv.width=0}
        return
      }
      const old=lib.ims[key]
@@ -170,7 +164,7 @@ const cache=perRenderer(async ctx=>{
    for(let i=0;i<27;i++)lib.frames['bg'+i+'.jpg']=[image,i%5*640,Math.floor(i/5)*276,640,276]
  }
  await Promise.all([clips(),stills(),fonts,backdrops()])
- return {lib,layer:new Layer2D()}
+ return {lib,layer:new Layer2D(1920,1080,undefined,{gpu:true})}
 })
 export default class Cabaret extends Scene{
   bank!:Awaited<ReturnType<typeof cache>>
@@ -180,9 +174,10 @@ export default class Cabaret extends Scene{
     if(this.bank.layer.canvas.width!==width){
       this.bank.layer.dispose()
       this.bank.layer.canvas.width=0
-      this.bank.layer=new Layer2D(1920,1080,width/1920)
+      this.bank.layer=new Layer2D(1920,1080,width/1920,{gpu:true})
     }
     const {layer,lib}=this.bank
+    nextDraw()
     layer.clear('#100f14')
     let post
     try {

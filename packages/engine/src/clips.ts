@@ -1,179 +1,46 @@
 // The static player uses the actual VP9 takes. The studio keeps full-resolution
 // source cells for exports. The scene still chooses the cell on every draw.
-type Clip = {preview?:[number,number,[number,number][]]; packed?:boolean; rect?:[number,number,number,number]; at:number; mobile?:{file:string;width:number;height:number}; planar?:boolean; sized?:boolean; file:string; width:number; height:number; frames:number; alpha:boolean; sequence?:string[]; cells?:{cell:number}[]};
-type Packet = {color:Uint8Array; mask?:Uint8Array; ms:number};
-export type Atlas = {canvas:HTMLCanvasElement; getFrame?:(index:number)=>HTMLCanvasElement; bytes?:number; cols:number; w:number; h:number};
+import {packets,matte,cut,deadline,type Clip,type Cutout,type Decoded,type Job,type Matte,type Packet,type Reply,type SheetSize} from './clip-frames';
+
+export type Atlas = {canvas:HTMLCanvasElement; getFrame?:FramePool; bytes?:number; cols:number; w:number; h:number};
 export const mobile = () => matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/.test(navigator.userAgent);
 export const useClips = () => document.documentElement.hasAttribute('data-webm-clips') &&
   new URLSearchParams(location.search).get('clips') !== 'original';
 
-// These FFmpeg WebMs contain one unlaced track, 1 ms ticks. The optional
-// BlockAdditional is another VP9 stream containing opacity in its luma plane.
-function packets(data:Uint8Array) {
-  const result:Packet[]=[];
-  let clock=0;
-  function elements(start:number,end:number,visit:(id:number,p:number,q:number)=>void){
-    let at=start;
-    function vint(id:boolean){
-      const a=data[at++]!;
-      const n=Math.clz32(a)-23;
-      if(!a || n>(id?4:8) || at+n-1>end)throw Error('Invalid WebM element');
-      let value=id?a:a&(255>>n);
-      for(let j=1;j<n;j++)value=value*256+data[at++]!;
-      return value;
-    }
-    while(at<end){
-      const id=vint(true), size=vint(false), q=at+size;
-      if(q>end)throw Error('Truncated WebM');
-      visit(id,at,q);at=q;
-    }
-  }
-  function visit(id:number,p:number,q:number){
-    if([0x18538067,0x1f43b675,0xa0,0x75a1,0xa6].includes(id))elements(p,q,visit);
-    if(id===0xe7){clock=0;for(let i=p;i<q;i++)clock=clock*256+data[i]!}
-    if(id===0xa3||id===0xa1){
-      if(data[p]!==129 || (data[p+3]!&6))throw Error('Unexpected WebM track or lace');
-      const delta=(data[p+1]!<<24>>16)+data[p+2]!;
-      result.push({color:data.subarray(p+4,q),ms:clock+delta});
-    }
-    if(id===0xa5)result[result.length-1]!.mask=data.subarray(p,q);
-  }
-  elements(0,data.length,visit);
-  return result;
-}
-
-// A few VP9 decoders resolve copyTo() but leave the tail of a packed
-// plane untouched. Never install those rows as image or opacity data.
-const marker = new Uint8Array([207, 19, 183, 27, 231, 34, 190, 45]);
-let useCanvasCopy = false;
-async function readPlanes(frame: VideoFrame, bytes: Uint8Array, layout?: PlaneLayout[]) {
-  if (useCanvasCopy) return null;
-  const tail = bytes.length - marker.length;
-  bytes.set(marker, tail);
-  const planes = await frame.copyTo(bytes, layout ? { layout } : {});
-  if (!marker.every((v, i) => bytes[tail + i] === v)) return planes;
-  useCanvasCopy = true;
-  return null;
-}
-
-// One scratch surface, never a second bank of full-resolution RGBA frames.
-let scratchFrame: CanvasRenderingContext2D | undefined;
-function readCanvas(frame: VideoFrame, w: number, h: number) {
-  const ctx = scratchFrame ??= surface(w, h);
-  if (ctx.canvas.width !== w) ctx.canvas.width = w;
-  if (ctx.canvas.height !== h) ctx.canvas.height = h;
-  ctx.globalCompositeOperation = 'copy';
-  ctx.drawImage(frame, 0, 0, w, h);
-  const rgba = ctx.getImageData(0, 0, w, h).data;
-  if (!rgba[3]) throw Error('Empty VP9 frame');
-  return rgba;
-}
-
-// Keep the same 4:2:0 dimensions even when the browser can only draw the
-// decoded frame. Convert canvas RGB back to the bank's limited-range BT.601.
-function packCanvas(frame: VideoFrame, bytes: Uint8Array, w: number, h: number) {
-  const rgb = readCanvas(frame, w, h);
-  const size = w * h;
-  for (let y = 0, uv = size; y < h; y += 2) {
-    for (let x = 0; x < w; x += 2, uv++) {
-      let r = 0, g = 0, b = 0;
-      for (let k = 0; k < 4; k++) {
-        const p = (y + (k >> 1)) * w + x + (k & 1);
-        const R = rgb[4*p]!, G = rgb[4*p+1]!, B = rgb[4*p+2]!;
-        bytes[p] = Math.round(16 + .256788*R + .504129*G + .097906*B);
-        r += R; g += G; b += B;
-      }
-      bytes[uv] = Math.round(128 + (-.148223*r - .290993*g + .439216*b) / 4);
-      bytes[uv + size/4] = Math.round(128 + (.439216*r - .367788*g - .071427*b) / 4);
-    }
-  }
-}
-
 type Paint=(frame:CanvasImageSource,i:number)=>void;
-// Keep the YUV planes on the CPU until the whole sheet is ready. This avoids
-// reading back a GPU canvas for every matte and keeps full-range opacity.
-async function unpack(frame:VideoFrame,out:ImageData,x:number,y:number,w:number,h:number,alpha:boolean){
-  if(frame.format!=='I420')throw Error('Expected planar VP9');
-  const width=frame.displayWidth,height=frame.displayHeight;
-  const bytes=new Uint8Array(useCanvasCopy?0:frame.allocationSize());
-  const layout=await readPlanes(frame,bytes);
-  if(!layout){
-    const src=readCanvas(frame,w,h);
-    for(let row=0;row<h;row++){
-      const from=row*w*4, dest=((y+row)*out.width+x)*4;
-      if(!alpha)out.data.set(src.subarray(from,from+w*4),dest);
-      else for(let j=0;j<w*4;j+=4)out.data[dest+j+3]=src[from+j]!;
-    }
-    return;
-  }
-  const Y=layout[0]!,U=layout[1]!,V=layout[2]!,rgba=out.data;
-  for(let row=0;row<h;row++){
-    const sy=height===h ? row : Math.min(height-2,Math.floor((row+.5)*height/h)&~1);
-    let dst=((y+row)*out.width+x)*4;
-    for(let col=0;col<w;col++,dst+=4){
-      const sx=width===w ? col : Math.min(width-2,Math.floor((col+.5)*width/w)&~1);
-      const i=Y.offset+sy*Y.stride+sx;
-      const l=width===w && height===h ? bytes[i]! : (bytes[i]!+bytes[i+1]!+bytes[i+Y.stride]!+bytes[i+Y.stride+1]!)*.25;
-      if(alpha){rgba[dst+3]=l;continue}
-      const u=bytes[U.offset+(sy>>1)*U.stride+(sx>>1)]!-128;
-      const v=bytes[V.offset+(sy>>1)*V.stride+(sx>>1)]!-128;
-      const lum=1.164*(l-16);
-      rgba[dst]=lum+1.596*v;
-      rgba[dst+1]=lum-.392*u-.813*v;
-      rgba[dst+2]=lum+2.017*u;
-      rgba[dst+3]=255;
-    }
-  }
+
+// Decoding, colour conversion and matting happen in a worker. A browser without WebCodecs there, or with a decoder
+// that hangs, seeks a <video> on the page instead. Do not pay for another timeout on every later clip.
+let worker:Worker|null|undefined;
+const waiting=new Map<number,{resolve:(d:Decoded)=>void;reject:(e:Error)=>void}>();
+let jobs=0;
+const webCodecs=()=>worker!==null && typeof VideoDecoder!=='undefined' && !location.search.includes('decoder=native');
+function startWorker(){
+  if(worker||!webCodecs())return;
+  worker=new Worker(new URL('./clip-worker.ts',import.meta.url),{type:'module'});
+  worker.onmessage=({data}:MessageEvent<Reply>)=>{
+    const job=waiting.get(data.id);
+    waiting.delete(data.id);
+    if(data.error)job?.reject(Error(data.error));
+    else job?.resolve(data);
+    if(data.stalled)stopWorker('VP9 decoder stalled');
+  };
+  worker.onerror=()=>stopWorker('Clip worker failed');
 }
-// Decoder flushes, frame copies and image decodes may hang without a rejection.
-// Bound each wait so the next source (or existing preview) remains usable.
-async function deadline<T>(task:Promise<T>,ms:number,label:string):Promise<T>{
-  let timer:number|undefined;
-  try{
-    return await Promise.race([task,new Promise<never>((_,reject)=>{
-      timer=window.setTimeout(()=>reject(Error('Timed out: '+label)),ms);
-    })]);
-  }finally{clearTimeout(timer)}
+function stopWorker(reason:string){
+  worker?.terminate();
+  worker=null;
+  for(const {reject} of waiting.values())reject(Error(reason));
+  waiting.clear();
 }
-let decoderStalled=false;
-async function decode(list:Packet[],plane:'color'|'mask',paint:(v:VideoFrame,i:number)=>Promise<void>){
-  const held=new Set<VideoFrame>();
-  const writes:Promise<void>[]=[];
-  let count=0, error:unknown;
-  const decoder=new VideoDecoder({
-    output(frame){
-      held.add(frame);
-      writes.push(paint(frame,frame.timestamp).catch(e=>{error=e}).finally(()=>{
-        held.delete(frame);
-        frame.close();
-      }));
-      count++;
-    },
-    error(e){error=e}
+function decoded(clip:Clip,data:Uint8Array<ArrayBuffer>,sheet?:SheetSize){
+  startWorker();
+  return new Promise<Decoded>((resolve,reject)=>{
+    const id=jobs++;
+    waiting.set(id,{resolve,reject});
+    // The packets are copied: the page still needs them if this decoder fails.
+    worker!.postMessage({id,clip,data:data.buffer,sheet} satisfies Job);
   });
-  try{
-    decoder.configure({codec:'vp09.00.10.08',hardwareAcceleration:'prefer-software',optimizeForLatency:true});
-    for(let i=0;i<list.length;i++){
-      const data=list[i]![plane]!;
-      decoder.decode(new EncodedVideoChunk({type:(data[0]!&4)?'delta':'key',timestamp:i,data}));
-      if(decoder.decodeQueueSize>=6)await new Promise<void>((resolve,reject)=>{
-        const timer=setTimeout(()=>reject(Error('Decoder stalled')),5000);
-        decoder.ondequeue=()=>{clearTimeout(timer);decoder.ondequeue=null;resolve()};
-      });
-      if(error)throw error;
-    }
-    await deadline(decoder.flush(),10000,'VP9 flush');
-    await deadline(Promise.all(writes),5000,'VP9 copy');
-    if(error)throw error;
-    if(count!==list.length)throw Error('Incomplete VP9 decode');
-  }catch(e){
-    // A hung decoder should not cost another timeout for every later clip.
-    if(/Decoder stalled|Timed out: VP9/.test(String(e)))decoderStalled=true;
-    throw e;
-  }finally{
-    if(decoder.state!=='closed')decoder.close();
-    for(const frame of held)frame.close();
-  }
 }
 
 // For browsers with native VP9 but no VideoDecoder, wrap the original
@@ -220,11 +87,17 @@ async function native(list:Packet[],plane:'color'|'mask',clip:Clip,paint:Paint){
       await when('seeked',()=>{video.currentTime=(i+.5)*.04});
       // Both the luma mask and color tracks are opaque. Don't replace
       // usable previews with empty canvases if the decoder failed silently.
+      // A one-frame clip can report the seek and show nothing. Seeking again brings its picture.
       if(i===0){
         const probe=surface(1,1);
         try{
-          probe.drawImage(video,0,0,1,1,0,0,1,1);
-          if(!probe.getImageData(0,0,1,1).data[3])throw Error('Blank decode '+clip.file);
+          for(let tries=1;;tries++){
+            probe.drawImage(video,0,0,1,1,0,0,1,1);
+            if(probe.getImageData(0,0,1,1).data[3])break;
+            if(tries>8)throw Error('Blank decode '+clip.file);
+            await new Promise(resolve=>setTimeout(resolve,30));
+            await when('seeked',()=>{video.currentTime=tries%2?0:.02});
+          }
         }finally{probe.canvas.width=0}
       }
       paint(video,i);
@@ -238,172 +111,98 @@ function surface(w:number,h:number){
   if(!a)throw Error('Not enough canvas memory');
   return a;
 }
+// One draw can show several frames of a clip. With a single canvas each of them is repainted, and uploaded
+// again, on every draw. A pool grows to the most frames one draw has used and repaints the one idle longest.
+let drawing=0;
+export const nextDraw=()=>{drawing++};
+/** `copied`: the caller has finished with the picture when it asks for the next one, so its canvas is free again. */
+export type FramePool=(i:number,copied?:boolean)=>HTMLCanvasElement;
+export function framePool(w:number,h:number,paint:(ctx:CanvasRenderingContext2D,i:number)=>void):FramePool&{free():void}{
+  type Slot={i:number;used:number;ctx:CanvasRenderingContext2D};
+  const slots:Slot[]=[];
+  const get=(i:number,copied=false)=>{
+    let slot=slots.find(s=>s.i===i);
+    if(!slot){
+      slot=slots.find(s=>s.used<drawing && slots.every(o=>s.used<=o.used));
+      if(!slot)slots.push(slot={i:-1,used:0,ctx:surface(w,h)});
+      slot.i=-1;
+      paint(slot.ctx,i);
+      slot.i=i;
+    }
+    slot.used=copied?-1:drawing;
+    return slot.ctx.canvas;
+  };
+  return Object.assign(get,{free(){for(const s of slots.splice(0))s.ctx.canvas.width=0}});
+}
 // A transparent HD sheet can exceed the canvas limit. Keep just the visible
 // spans and restore a frame on demand. The score may revisit any frame.
-async function cutoutBank(clip:Clip, list:Packet[], codecs:boolean):Promise<Atlas>{
-  const {width:w,height:h}=clip;
-  const ctx=surface(w,h);
-  const image=ctx.createImageData(w,h);
+function cutoutBank({width:w,height:h}:Clip,frames:Cutout[]):Atlas{
+  const image=new ImageData(w,h);
   const pixels=new Uint32Array(image.data.buffer);
-  const mattes:Uint8Array[]=[];
-  const frames:{runs:Uint32Array;values:Uint32Array}[]=[];
-  let bytes=2*image.data.byteLength;
-  function save(i:number, mask:boolean, data:Uint8ClampedArray){
-    if(mask){
-      const a=new Uint8Array(w*h);
-      for(let p=0;p<a.length;p++)a[p]=data[p*4+3]!;
-      mattes[i]=a;
-      return;
-    }
-    const a=mattes[i]!, spans:number[]=[];
-    delete mattes[i];
-    let start=-1,end=0,total=0;
-    for(let p=0;p<a.length;p++){
-      const opacity=a[p]!;
-      data[p*4+3]=opacity;
-      if(opacity>6){
-        if(start<0)start=p;
-        end=p+1;
-      }else if(start>=0 && p-end>=8){
-        spans.push(start,end);total+=end-start;start=-1;
-      }
-    }
-    if(start>=0){spans.push(start,end);total+=end-start}
-    const values=new Uint32Array(total),runs=new Uint32Array(spans);
-    const source=new Uint32Array(data.buffer,data.byteOffset,w*h);
+  const getFrame=framePool(w,h,(ctx,i)=>{
+    const {runs,values}=frames[i]!;
+    pixels.fill(0);
     for(let r=0,off=0;r<runs.length;r+=2){
-      const l=runs[r]!,u=runs[r+1]!;
-      values.set(source.subarray(l,u),off);off+=u-l;
+      const l=runs[r]!,n=runs[r+1]!-l;
+      pixels.set(values.subarray(off,off+n),l);off+=n;
     }
-    frames[i]={runs,values};
-    bytes+=runs.byteLength+values.byteLength;
-  }
-  for(const plane of ['mask','color'] as const){
-    const mask=plane==='mask';
-    if(codecs){
-      // Frame copies can complete in a different order. Each write needs
-      // its own scratch buffer until the copy has resolved.
-      const pool:ImageData[]=[];
-      await decode(list,plane,async (v,i)=>{
-        const buffer=pool.pop()??ctx.createImageData(w,h);
-        await unpack(v,buffer,0,0,w,h,mask);
-        save(i,mask,buffer.data);
-        if(pool.length<2)pool.push(buffer);
-      });
-    }else{
-      await native(list,plane,clip,vpaint);
-    }
-    function vpaint(v:CanvasImageSource,i:number){
-      ctx.drawImage(v,0,0,w,h);
-      const data=ctx.getImageData(0,0,w,h).data;
-      if(mask)for(let j=0;j<data.length;j+=4)image.data[j+3]=data[j]!;
-      save(i,mask,mask?image.data:data);
-    }
-  }
-  mattes.length=0;
-  let current=-1;
-  function getFrame(i:number){
-    if(current!==i){
-      const {runs,values}=frames[i]!;
-      pixels.fill(0);
-      for(let r=0,off=0;r<runs.length;r+=2){
-        const l=runs[r]!,n=runs[r+1]!-l;
-        pixels.set(values.subarray(off,off+n),l);off+=n;
-      }
-      ctx.putImageData(image,0,0);current=i;
-    }
-    return ctx.canvas;
-  }
-  return {canvas:ctx.canvas,w,h,cols:1,getFrame,bytes};
+    ctx.putImageData(image,0,0);
+  });
+  const bytes=frames.reduce((n,f)=>n+f.runs.byteLength+f.values.byteLength,2*image.data.byteLength);
+  return {canvas:getFrame(0,true),w,h,cols:1,getFrame,bytes};
+}
+async function nativeCutouts(clip:Clip,list:Packet[]){
+  const {width:w,height:h}=clip,ctx=surface(w,h),mattes:Matte[]=[],frames:Cutout[]=[];
+  const read=(v:CanvasImageSource)=>{ctx.drawImage(v,0,0,w,h);return ctx.getImageData(0,0,w,h).data};
+  await native(list,'mask',clip,(v,i)=>{
+    const rgba=read(v),a=new Uint8Array(w*h);
+    for(let p=0;p<a.length;p++)a[p]=rgba[4*p]!;
+    mattes[i]=matte(a);
+  });
+  await native(list,'color',clip,(v,i)=>{frames[i]=cut(mattes[i]!,read(v))});
+  ctx.canvas.width=0;
+  return frames;
 }
 
-async function atlas(clip:Clip,data:Uint8Array,cols?:number){
-  const packetsIn=packets(data);
-  if(packetsIn.length!==clip.frames||packetsIn.some(f=>!!f.mask!==clip.alpha))throw Error('Mismatched clip '+clip.file);
-  let codecs=!decoderStalled && typeof VideoDecoder!=='undefined' && !location.search.includes('decoder=native');
-  if(clip.packed){
-    if(codecs){
-      try{return await cutoutBank(clip,packetsIn,true)}
-      catch(e){console.warn('Native WebM fallback',clip.file,e)}
-    }
-    return cutoutBank(clip,packetsIn,false);
-  }
-  if(clip.planar && codecs){
-    try{return await videoBank(clip,packetsIn)}
-    catch(e){codecs=false;console.warn('Using canvas frame bank',clip.file,e)}
-  }
-  // Limit the fallback to a single mobile-safe texture per take.
-  const divisor=clip.planar ? Math.max(1,clip.width/(clip.frames>100?320:mobile()?608:768)) :
-    clip.sized ? (mobile() && clip.file!=='live/expressions.webm' ? (clip.file.startsWith('live/j') ? 2 : 4/3) : 1)
-    : mobile()?4:2;
+async function atlas(clip:Clip,data:Uint8Array<ArrayBuffer>):Promise<Atlas>{
+  // Reduced opaque takes. A planar take only becomes a sheet when it has to be seeked.
+  const divisor=clip.planar ? Math.max(1,clip.width/(mobile()?608:768)) : mobile()?4:2;
   const w=Math.ceil(clip.width/divisor),h=Math.ceil(clip.height/divisor);
-  const across=cols||Math.ceil(Math.sqrt(clip.frames*h/w));
-  const target=surface(across*w,Math.ceil(clip.frames/across)*h);
-  // A native opaque frame draws straight into the atlas. Keep scratch
-  // RGBA storage off that path, especially for the larger HD takes.
-  let image:ImageData|undefined;
-  const buffer=()=>image??=target.createImageData(target.canvas.width,target.canvas.height);
-  async function render(plane:'mask'|'color'){
-    if(codecs){
-      try{
-        const pixels=buffer();
-        await decode(packetsIn,plane,(v,i)=>unpack(v,pixels,i%across*w,Math.floor(i/across)*h,w,h,plane==='mask'));
-        return;
-      }catch(e){console.warn('VP9 fallback',clip.file,e)}
-    }
-    if(!clip.alpha){
-      image=undefined;
-      await native(packetsIn,plane,clip,(v,i)=>target.drawImage(v,i%across*w,Math.floor(i/across)*h,w,h));
-      return;
-    }
-    const rgba=buffer();
-    const scratch=surface(w,h);
+  const cols=Math.ceil(Math.sqrt(clip.frames*h/w));
+  const sheet=()=>surface(cols*w,Math.ceil(clip.frames/cols)*h);
+  if(webCodecs()){
     try{
-      await native(packetsIn,plane,clip,(v,i)=>{
-        scratch.drawImage(v,0,0,w,h);
-        const pixels=scratch.getImageData(0,0,w,h).data;
-        for(let row=0;row<h;row++){
-          const dest=((Math.floor(i/across)*h+row)*rgba.width+i%across*w)*4;
-          const src=row*w*4;
-          if(plane==='color')rgba.data.set(pixels.subarray(src,src+w*4),dest);
-          else for(let j=0;j<w*4;j+=4)rgba.data[dest+j+3]=pixels[src+j]!;
-        }
-      });
-    }finally{scratch.canvas.width=0}
+      const done=await decoded(clip,data,clip.packed||clip.planar?undefined:{w,h,cols});
+      if(done.cutouts)return cutoutBank(clip,done.cutouts);
+      if(done.planes)return videoBank(clip,done.planes);
+      const target=sheet();
+      target.putImageData(new ImageData(done.sheet!,target.canvas.width),0,0);
+      return {canvas:target.canvas,cols,w,h};
+    }catch(e){console.warn('Native WebM fallback',clip.file,e)}
   }
+  const list=packets(data,clip);
+  if(clip.packed)return cutoutBank(clip,await nativeCutouts(clip,list));
+  const target=sheet();
   try{
-    await render('color');
-    if(clip.alpha)await render('mask');
-    if(image)target.putImageData(image,0,0);
-    return {canvas:target.canvas,cols:across,w,h};
+    await native(list,'color',clip,(v,i)=>target.drawImage(v,i%cols*w,Math.floor(i/cols)*h,w,h));
+    return {canvas:target.canvas,cols,w,h};
   }catch(e){target.canvas.width=0;throw e}
 }
 
-
 // Keep opaque HD shots in compact I420, independent of the decoder's pool.
 // Only the exposure selected by the score needs a drawable RGBA surface.
-async function videoBank(clip:Clip,packets:Packet[]):Promise<Atlas>{
+function videoBank(clip:Clip,frames:Uint8Array[]):Atlas{
   const {width:w,height:h}=clip;
-  const frames:Uint8Array[]=[];
   const layout=[{offset:0,stride:w},{offset:w*h,stride:w/2},{offset:w*h*5/4,stride:w/2}];
-  await decode(packets,'color',async (v,i)=>{
-    if(v.format!=='I420'||v.displayWidth!==w||v.displayHeight!==h)throw Error('Unexpected VP9 format');
-    const copy=new Uint8Array(w*h*3/2);
-    if(!await readPlanes(v,copy,layout))packCanvas(v,copy,w,h);
-    frames[i]=copy;
-  });
-  const target=surface(w,h);
-  let current=-1, software:ImageData|undefined;
-  function getFrame(i:number){
-    if(i===current)return target.canvas;
+  let software:ImageData|undefined;
+  const getFrame=framePool(w,h,(target,i)=>{
     const bytes=frames[i]!;
     if(!software){
       try{
         const v=new VideoFrame(bytes,{format:'I420',codedWidth:w,codedHeight:h,timestamp:i,layout,
           colorSpace:{matrix:'smpte170m',fullRange:false,primaries:'bt709',transfer:'bt709'}});
         try{target.drawImage(v,0,0)}finally{v.close()}
-        current=i;
-        return target.canvas;
+        return;
       }catch{
         // Some mobile implementations decode VP9 but cannot reconstruct
         // a VideoFrame from raw planes. Keep the exact decoded dimensions.
@@ -421,15 +220,12 @@ async function videoBank(clip:Clip,packets:Packet[]):Promise<Atlas>{
       dst[4*p+3]=255;
     }
     target.putImageData(software,0,0);
-    current=i;
-    return target.canvas;
-  }
-  getFrame(0);
-  return {canvas:target.canvas,getFrame,cols:1,w,h,bytes:w*h*(4+frames.length*1.5)};
+  });
+  return {canvas:getFrame(0,true),getFrame,cols:1,w,h,bytes:w*h*(4+frames.length*1.5)};
 }
 
-// First unavailable exposure. Only picture updates wait for it during playback.
-export const stream={until:Infinity,revision:0};
+// Changes when a decoded clip replaces its preview, so a paused player draws again.
+export const stream={revision:0};
 const base=()=>new URL('./clips/',document.baseURI);
 const inFlight=new Map<string,Promise<ArrayBuffer>>();
 function request(file:string){
@@ -504,6 +300,7 @@ async function opening(clip:Clip):Promise<Opening>{
   }finally{clearTimeout(timer)}
 }
 export function primeClips(){
+  startWorker();
   if(!plan)preview=image('live/stage/perform.webp');
   if(!plan)plan=request('live/stage/perform.json?v=street').then(data=>{
     const index:Record<string,Clip>=JSON.parse(new TextDecoder().decode(data));
@@ -536,18 +333,15 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
         boxes.forEach(([x,y],i)=>ctx.drawImage(img,x,y,w,h,i%cols*w,Math.floor(i/cols)*h,w,h));
         accept(key,clip,{canvas:ctx.canvas,w,h,cols});
       }else{
-        const ctx=surface(w,h);
-        const getFrame=(i:number)=>{
+        const getFrame=framePool(w,h,(ctx,i)=>{
           const [x,y]=boxes[i]!;
           ctx.clearRect(0,0,w,h);
           ctx.drawImage(img,x,y,w,h,0,0,w,h);
-          return ctx.canvas;
-        };
-        accept(key,clip,{canvas:ctx.canvas,w,h,cols:1,getFrame});
+        });
+        accept(key,clip,{canvas:getFrame(0,true),w,h,cols:1,getFrame});
       }
     }
   }
-  const pending=new Set(entries.map((_,i)=>i));
   async function upgrade(i:number){
     const [key,clip]=entries[i]!;
     try{
@@ -569,8 +363,6 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
       stream.revision++;
     }finally{
       inFlight.delete(clip.file);
-      pending.delete(i);
-      stream.until=entries[pending.values().next().value??entries.length]?.[1].at??Infinity;
     }
   }
   if(status)status.textContent='Preparing playback';
@@ -592,9 +384,10 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
   // Native seeking uses a video element per plane. Avoid contending for
   // hardware decoder slots on phones, but keep parallel network prefetch.
   const serial=mobile() && (typeof VideoDecoder==='undefined'||location.search.includes('decoder=native'));
-  const jobs=Promise.all(serial?[ahead()]:[ahead(),ahead()]).then(()=>{
-    if(scratchFrame){scratchFrame.canvas.width=0;scratchFrame=undefined}
+  const loading=Promise.all(serial?[ahead()]:[ahead(),ahead()]).then(()=>{
+    // Every clip is on the page now, so the decoder's buffers can go. A late original of the opening keeps it.
+    if(worker&&!waiting.size)stopWorker('Clips are loaded');
     data.clipsReady='true';
   });
-  if(!hasPreview)await jobs;
+  if(!hasPreview)await loading;
 }

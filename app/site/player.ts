@@ -428,10 +428,10 @@ async function main() {
     u.searchParams.set('scale', res.value);
     u.searchParams.set('t', t.toFixed(2));
     const scale = Number(res.value);
-    clearFence();
+    clearFences();
     engine.resizePlayer(scale);
     guardHD = appleTouch && scale >= 1;
-    nextDraw = retryAt = retryDraw = lastPaint = cost = errors = 0;
+    nextDraw = retryAt = retryDraw = lastPaint = errors = 0;
     dirty = true;
     $('mon-res').textContent = `[16:9 · ${canvas.width}×${canvas.height}]`;
     res.blur();
@@ -567,12 +567,15 @@ async function main() {
   // ---------------------------------------------------------------- draw loop
   const timeNow = $('time-now'), sectionEl = $('section'), monFps = $('mon-fps'), monMs = $('mon-ms'), stat = $('stat');
   let lastDrawn = -1, shownPlaying: boolean | null = null, renderMs = 0, frameMs = 16.7, lastStats = 0;
-  let revision=-1, nextDraw=0, lastPaint=0, cost=0;
+  let revision=-1, nextDraw=0, lastPaint=0;
   // Track outstanding work at every output scale, including desktop and
   // 4K. The GPU can be behind even when submitting a frame took <1 ms.
   const live = useClips();
   const gl = engine.renderer.getContext() as WebGL2RenderingContext;
-  let fence: WebGLSync | null = null, submitted = 0, retryAt = 0;
+  // One frame in flight halves the rate as soon as a frame takes longer than one refresh to finish. Two keep the
+  // GPU busy and still bound the delay. Safari's stall guards were tuned with one.
+  const inFlight = appleTouch ? 1 : 2;
+  let fences: { sync: WebGLSync; at: number }[] = [], retryAt = 0;
   let visibleLayer: HTMLCanvasElement | null = null;
   let errors = 0, retryDraw = 0;
   let movie: HTMLVideoElement | undefined;
@@ -586,17 +589,17 @@ async function main() {
       canvas.after(layer);
     }
   }
-  function clearFence() {
-    if (fence && !gl.isContextLost()) gl.deleteSync(fence);
-    fence = null;
+  function clearFences() {
+    if (!gl.isContextLost()) for (const { sync } of fences) gl.deleteSync(sync);
+    fences = [];
   }
   canvas.addEventListener('webglcontextlost', event => {
     event.preventDefault();
-    fence = null;
+    fences = [];
     dirty = true;
   });
   canvas.addEventListener('webglcontextrestored', () => {
-    fence = null;
+    fences = [];
     retryAt = nextDraw = retryDraw = 0;
     dirty = true;
   });
@@ -634,17 +637,19 @@ async function main() {
   }
   function drawFrame(now: number) {
     let recovery = live && (gl.isContextLost() || now < retryAt);
-    if (live && !recovery && fence) {
-      const state = gl.clientWaitSync(fence, 0, 0);
+    while (live && !recovery && fences.length) {
+      const { sync, at } = fences[0]!, state = gl.clientWaitSync(sync, 0, 0);
       if (state === gl.TIMEOUT_EXPIRED) {
-        if (now - submitted < 350 && !visibleLayer) return false;
+        if (fences.length < inFlight) break;
+        if (now - at < 350 && !visibleLayer) return false;
+        recovery = true;
+      } else if (state === gl.WAIT_FAILED) {
+        clearFences();
+        retryAt = now + 2000;
         recovery = true;
       } else {
-        clearFence();
-        if (state === gl.WAIT_FAILED) {
-          retryAt = now + 2000;
-          recovery = true;
-        }
+        gl.deleteSync(sync);
+        fences.shift();
       }
     }
     // Single opaque layers can use the original post shader directly.
@@ -660,9 +665,9 @@ async function main() {
       else engine.render(t, 1 / 60);
     }
     if (live && !recovery) {
-      fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      submitted = performance.now();
-      if (!fence && layer) {
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (sync) fences.push({ sync, at: performance.now() });
+      else if (layer) {
         retryAt = now + 2000;
         present(layer);
         return true;
@@ -687,8 +692,6 @@ async function main() {
     }
     // Audio owns the timeline. Skip overdue draws, never queue stale frames.
     const playing=audio.playing;
-    const cap=t+.25>=stream.until ? 24 : 60;
-    const fps=Math.min(cap,cost>50?15:cost>32?24:cost>19?30:60);
     if (movie) syncBackup();
     // A paused player does not need repeated UI/layout updates. Seek,
     // subtitles and option changes mark the frame dirty.
@@ -716,11 +719,10 @@ async function main() {
           stopBackup();
           errors = 0;
           const elapsed = performance.now() - t0;
-          cost = cost * .86 + elapsed * .14;
           renderMs = renderMs * .9 + elapsed * .1;
           if (playing && lastPaint) frameMs = frameMs * .9 + (now - lastPaint) * .1;
           lastPaint = playing ? now : 0;
-          nextDraw = now + 1000 / fps;
+          nextDraw = now + 1000 / 60;
           revision = stream.revision;
           lastDrawn = t;
           dirty = false;
