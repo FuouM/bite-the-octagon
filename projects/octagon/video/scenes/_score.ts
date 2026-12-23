@@ -97,9 +97,14 @@ export function draw(c:C,L:Library,f:Frame,id:string){
  function edge(color:string,w:number){c.strokeStyle=color;c.lineWidth=w;c.stroke()}
  function ring(x:number,y:number,r:number,color:string,w:number,a=0,k=0){oct(x,y,r,a,8,k);edge(color,w)}
  function disk(x:number,y:number,r:number,color:string,k=1,a=0){oct(x,y,r,a,8,k);paint(color)}
+ function plate(file:string,x:number,y:number,w:number,h:number){
+   const cell=L.frames[file]
+   if(cell)c.drawImage(cell[0],cell[1],cell[2],cell[3],cell[4],x,y,w,h)
+   else c.drawImage(ims[file],x,y,w,h)
+ }
  function bg(n:number,z=1,dx=0,dy=0,r=0,prefix='bg'){
   point(960+dx,540+dy,r,z)
-  c.drawImage(ims[prefix+n+'.jpg'],-960,-414,1920,828);done()
+  plate(prefix+n+'.jpg',-960,-414,1920,828);done()
  }
  function field(x:number,y:number,w:number,h:number){c.save();c.beginPath();c.rect(x,y,w,h);c.clip()}
  function band(x:number,y:number,r:number,w:number,h:number,color:string){point(x,y,r);rect(-w/2,-h/2,w,h,color);done()}
@@ -428,7 +433,7 @@ export function draw(c:C,L:Library,f:Frame,id:string){
    const zoom=1+.106*u(.012,.29)-.106*u(2.036,2.429)
    const shift=frame===3?75-151*sub:frame>=4?151*pan:0
    point(960+shift*zoom,540,0,zoom)
-   c.drawImage(ims['in'+frame+'.jpg'],-960,-414,1920,828)
+   plate('in'+frame+'.jpg',-960,-414,1920,828)
    c.translate(-960,-540)
    if(t<1.81){
      const path=cable[frame],a=path[0][0],b=path[path.length-1][0]
@@ -1027,7 +1032,7 @@ export function draw(c:C,L:Library,f:Frame,id:string){
  }else if(id==='street'){
    const i=round(30*(lt<.7229?.0614+lt*.97197:.83106+(lt-.7229)*1.2089))
    const scale=1.03+.108*p+.021*snare+.21*u(28.96,29.11)
-   point(960,543,-.018+.036*p,scale);c.drawImage(ims['st'+max(3,min(i,43))+'.jpg'],-960,-502,1920,1080);done()
+   point(960,543,-.018+.036*p,scale);plate('st'+max(3,min(i,43))+'.jpg',-960,-502,1920,1080);done()
    const words=[
    ['WHAT’S',338,300,508,149],['THE',237,480,308,135],['WORD',350,673,579,201],
    ['ON',1431,304,217,160],['THE',1699,304,267,160],['STREET?',1586,554,589,216]] as const
