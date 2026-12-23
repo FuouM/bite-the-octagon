@@ -55,7 +55,7 @@ export interface PveExport {
   /** The figures of the last frame in the figure pass (`?figures=only`), in draw order. */
   figures(): FigureCallInfo[];
   recordCams(on: boolean): void;
-  stream(o: { from: number; to: number; fps: number; ws: string; samples?: number | AdaptiveSampling; shutter?: number; inflight?: number; webcodecs?: boolean }): Promise<StreamFrame[]>;
+  stream(o: { from: number; to: number; fps: number; url: string; samples?: number | AdaptiveSampling; shutter?: number; inflight?: number; webcodecs?: boolean }): Promise<StreamFrame[]>;
   engine: {
     hudOff: boolean;
     render(t: number, dt?: number, toScreen?: boolean, samples?: number | AdaptiveSampling, shutter?: number): number;

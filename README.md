@@ -116,7 +116,7 @@ bun run pve gate -p god_ish --quick         # typecheck and lint
 ## Render Pipeline
 
 The render pipeline operates in two stages:
-1. **Render**: Headless Chrome renders chunks of frames. Chrome streams raw frames over WebSocket to FFmpeg workers. Workers write lossless FFV1 segments in Matroska containers (`yuv420p` BT.709).
+1. **Render**: Headless Chrome renders chunks of frames. Chrome posts raw frames over HTTP to the CLI, which pipes them to FFmpeg. Workers write lossless FFV1 segments in Matroska containers (`yuv420p` BT.709).
 2. **Encode**: FFmpeg concatenates the segments and encodes the final H.264 MP4 with AAC audio on the GPU (`h264_nvenc -preset p7 -tune hq -cq 16`). Use `--encoder x264` to encode on the CPU. Before it renders frames, `pve render` encodes a few frames with the selected encoder. When that fails, the command stops before the render and names the other encoder. It never changes the encoder by itself.
 
 In the studio UI, users can also export directly to MP4 using browser WebCodecs hardware encoding.

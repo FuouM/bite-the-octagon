@@ -2041,7 +2041,7 @@ const COMMANDS: Record<string, Command> = {
       preset: sOpt('x264 preset (default slow)'),
       x264: sOpt('x264 parameters (default aq-mode=3)'),
       workers: sOpt('Chrome pages that render at the same time (default 2)'),
-      chunk: sOpt('frames that a page renders per request (default 8)'),
+      chunk: sOpt('most frames that a page renders per request (default 32, fewer when the reorder buffer of --mem-gb is small, and at the end)'),
       'mem-gb': sOpt('GB of finished frames that may wait for the segment writer before the pages pause (default 1)'),
       noaudio: bOpt('no audio track (default: the song mix, AAC)'),
       out: sOpt('MP4 file (default out/render/<name>/<project>-<name>.mp4). The encode writes a temporary file next to it and replaces it only after a check'),
@@ -2109,7 +2109,7 @@ const COMMANDS: Record<string, Command> = {
         const r = await renderFrames({
           project: id, dir, name, framesDir, ...job,
           clips: p.resolved.clips.map((c) => ({ id: c.id, start: c.start })), mode, redo,
-          workers: num(a, 'workers', 2), chunk: num(a, 'chunk', 8), memGb: num(a, 'mem-gb', 1), headed: a.values.headed === true,
+          workers: num(a, 'workers', 2), chunk: a.values.chunk === undefined ? undefined : num(a, 'chunk', 8), memGb: num(a, 'mem-gb', 1), headed: a.values.headed === true,
           segmentCodec: segCodec,
           // what each segment depends on: its record keeps it, resume and the studio compare it
           signatures: (segs) => segmentSignatures(p.dir, p.resolved, p.song, segs),
@@ -2121,11 +2121,13 @@ const COMMANDS: Record<string, Command> = {
           const hist: Record<number, number> = {};
           for (const f of r.frames) hist[f.samples] = (hist[f.samples] ?? 0) + 1;
           console.log(`sub-frames per frame (count:frames): ${Object.entries(hist).map(([k, v]) => `${k}:${v}`).join(' ')}`);
-          const rec = renderRecord(r.frames, r.manifest, r.wallS, { ts: new Date().toISOString(), commit, dirty, machine: machine(r.page.gpu, r.page.chrome) });
-          // a part of a render is its own workload: `render.<name>.<clips>` or `render.<name>.resume`
-          if (mode !== 'new') rec.id = `${rec.id}.${redo ? redo.join('+') : 'resume'}`;
-          appendRecords([rec]);
-          console.log(`render record ${rec.id}: GPU median ${rec.medianMs} ms, p90 ${rec.p90Ms} ms over ${rec.n} of ${rec.frames} frames, ${rec.wallS} s wall (appended to out/bench/results.jsonl)`);
+          if (r.page.timerQuery) {
+            const rec = renderRecord(r.frames, r.manifest, r.wallS, { ts: new Date().toISOString(), commit, dirty, machine: machine(r.page.gpu, r.page.chrome) });
+            // a part of a render is its own workload: `render.<name>.<clips>` or `render.<name>.resume`
+            if (mode !== 'new') rec.id = `${rec.id}.${redo ? redo.join('+') : 'resume'}`;
+            appendRecords([rec]);
+            console.log(`render record ${rec.id}: GPU median ${rec.medianMs} ms, p90 ${rec.p90Ms} ms over ${rec.n} of ${rec.frames} frames, ${rec.wallS} s wall (appended to out/bench/results.jsonl)`);
+          } else console.log(`no render record: ${r.page.gpu} has no GPU timer query`);
         }
       }
       if (a.values['no-encode']) return EXIT.ok;
