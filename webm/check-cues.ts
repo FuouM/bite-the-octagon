@@ -7,10 +7,11 @@ const root=resolve(import.meta.dir,'..')
 const read=(file:string)=>JSON.parse(readFileSync(resolve(root,file+'.json'),'utf8'))
 const {video,timing}=read('projects/octagon/site/inputs')
 const assets=(file:string)=>read('projects/octagon/video/assets/'+file)
-const manifest=read('webm/clips/live/stage/index')
+const manifest=read('webm/clips/live/stage/adaptive')
 const db={},ims={'peek.png':true,'stop.png':true},frames={}
 for(let i=0;i<27;i++)ims['bg'+i+'.jpg']=true
 for(const [key,clip] of Object.entries(manifest)){
+  if(clip.at && clip.preview?.[2].length!==clip.frames)throw Error("Missing previews "+key)
   ims[key]=key
   if(key==='poses')continue
   if(key==='vox'){

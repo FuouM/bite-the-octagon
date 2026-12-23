@@ -24,12 +24,13 @@ const cache=perRenderer(async ctx=>{
  const clips=async()=>{
    await banks
  if(compact){
-   let poses:Atlas|undefined
+   let poses:Atlas|undefined, expressions:Atlas|undefined
    await loadClips((key,clip,a)=>{
-     if(key==='poses'){poses=a;return}
-     if(key==='vox'){
-       if(!poses)throw Error('Missing vocal poses')
-       const body=poses
+     if(key==='poses'||key==='vox'){
+       if(key==='poses')poses=a
+       else expressions=a
+       if(!poses||!expressions)return
+       const body=poses,patches=expressions
        // Flatten just the current pose and expression so shadows, opacity
        // and filters apply once, including when two singers overlap.
        const cv=document.createElement('canvas')
@@ -42,7 +43,7 @@ const cache=perRenderer(async ctx=>{
          ctx.clearRect(0,0,body.w,body.h)
          ctx.drawImage(body.getFrame!(pose),0,0)
          const sx=body.w/720, sy=body.h/400
-         const patch=(n:number)=>ctx.drawImage(a.getFrame!(n),Math.round((cell.x-72)*sx),Math.round((cell.y-28)*sy),144*sx,160*sy)
+         const patch=(n:number)=>ctx.drawImage(patches.getFrame!(n),Math.round((cell.x-72)*sx),Math.round((cell.y-28)*sy),144*sx,160*sy)
          patch(i%60)
          if(i>=60)patch(60+pose)
          previous=i
