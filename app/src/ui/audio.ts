@@ -22,6 +22,86 @@ async function bounded<T>(task: Promise<T>, ms: number): Promise<T> {
   }
 }
 
+// Keep the media element authoritative. Only consult the played range and
+// monotonic clock if the same reading persists while audio is playing.
+class MediaClock {
+  private running = false;
+  private sample = 0;
+  private position = 0;
+  private since = 0;
+  private previousEnd: number | undefined;
+  private rate = 1;
+
+  constructor(private media: HTMLAudioElement) {
+    media.addEventListener('playing', () => this.start());
+    media.addEventListener('waiting', () => this.stop());
+    media.addEventListener('canplay', () => this.start());
+    media.addEventListener('seeked', () => {
+      this.reset();
+      if (media.readyState >= 3) this.start();
+    });
+  }
+
+  start() {
+    if (this.running || this.media.paused || this.media.ended) return;
+    this.running = true;
+    this.reset(this.media.currentTime === this.sample ? this.position : this.media.currentTime);
+  }
+
+  stop() { this.running = false; }
+
+  reset(position = this.media.currentTime) {
+    this.sample = this.media.currentTime;
+    this.position = position;
+    this.since = performance.now();
+    this.rate = this.media.playbackRate;
+    this.previousEnd = undefined;
+  }
+
+  read() {
+    const m = this.media;
+    const time = m.currentTime;
+    const now = performance.now();
+    if (time !== this.sample || m.ended || m.paused) {
+      this.position = this.sample = time;
+      this.since = now;
+      this.previousEnd = undefined;
+      return time;
+    }
+    const elapsed = now - this.since;
+    if (elapsed < 250 && this.previousEnd === undefined) return this.position;
+    const estimate = this.position + elapsed * this.rate / 1000;
+
+    // A seek can leave readyState at HAVE_CURRENT_DATA even as audio
+    // advances. Check for a growing edge, never the furthest point of
+    // an already played range (which can be far ahead after a rewind).
+    const ranges = m.played;
+    for (let i = 0; i < ranges.length; i++) {
+      const end = ranges.end(i);
+      if (ranges.start(i) > time + .05 || end < time) continue;
+      const grew = this.previousEnd !== undefined && this.previousEnd >= 0 && end > this.previousEnd;
+      this.previousEnd = end;
+      // Merging adjacent ranges can make the end jump several seconds.
+      if (grew && end <= estimate + 1) {
+        this.position = end;
+        this.since = now;
+        return end;
+      }
+      break;
+    }
+
+    // Do not simulate progress while buffering or waiting for a user tap.
+    if (!this.running || m.readyState < 3) return this.position;
+    this.previousEnd ??= -1;
+    this.since = now;
+    this.position = estimate;
+    if (Number.isFinite(m.duration) && m.duration > 0) {
+      this.position = m.loop ? estimate % m.duration : Math.min(m.duration, estimate);
+    }
+    return this.position;
+  }
+}
+
 export class StudioAudioEngine {
   private ctx: AudioContext | null = null;
   private buffer: AudioBuffer | null = null;
@@ -42,6 +122,7 @@ export class StudioAudioEngine {
   private isBufferReady = false;
   private playId = 0;
   private mediaStarted = false;
+  private mediaClock?: MediaClock;
   private loading: AbortController | null = null;
   private disposed = false;
   /** Errors after native playback started. Initial play failures reject play(). */
@@ -60,10 +141,20 @@ export class StudioAudioEngine {
     private onLoad?: (fraction: number) => void,
     nativeMedia = false,
     private webAudioTimeoutMs = 0,
+    guardMediaClock = false,
   ) {
     // Assign the URL only when native playback is needed. Assigning two URLs
     // eagerly starts a competing media range request alongside the buffer fetch.
     const media = this.fallbackAudio = new Audio();
+    if (guardMediaClock) {
+      this.mediaClock = new MediaClock(media);
+      // Rejoin a native session resumed by the OS without a button press.
+      media.addEventListener('playing', () => {
+        if (!media.paused && !this.disposed && !this.isBufferReady) {
+          this.mediaStarted = this.isPlaying = true;
+        }
+      });
+    }
     media.addEventListener('ended', () => {
       if (!this.isPlaying || this.isBufferReady) return;
       this.pause();
@@ -200,7 +291,8 @@ export class StudioAudioEngine {
 
     // currentTime already exposes the requested seek destination. Waiting
     // for seeked can pin the picture if the seek was issued before metadata.
-    return this.fallbackAudio.paused ? this.currentT : this.fallbackAudio.currentTime;
+    if (this.fallbackAudio.paused) return this.currentT;
+    return this.mediaClock?.read() ?? this.fallbackAudio.currentTime;
   }
 
   get playbackRate(): number {
@@ -221,6 +313,7 @@ export class StudioAudioEngine {
 
     // HTML5 fallback: disable pitch correction (varispeed / tape style)
     this.fallbackAudio.playbackRate = speed;
+    if (this.isPlaying && !this.isBufferReady) this.mediaClock?.reset(this.currentT);
     this.fallbackAudio.preservesPitch = false;
     const fb = this.fallbackAudio as unknown as Record<string, unknown>;
     fb.webkitPreservesPitch = false;
@@ -276,7 +369,10 @@ export class StudioAudioEngine {
       this.prepareMedia();
       if (this.fallbackAudio.currentTime !== this.currentT) this.fallbackAudio.currentTime = this.currentT;
       await this.fallbackAudio.play();
-      if (token === this.playId) this.mediaStarted = true;
+      if (token === this.playId) {
+        this.mediaStarted = true;
+        this.mediaClock?.start();
+      }
     } catch (err) {
       if (token !== this.playId || this.isBufferReady) return;
       this.isPlaying = false;
@@ -294,7 +390,8 @@ export class StudioAudioEngine {
       this.currentT = this.source.loop && this.loopRange ? t % this.loopRange[1] : Math.min(this.duration || Infinity, t);
       this.stopBufferSource();
     } else if (!this.isBufferReady) {
-      this.currentT = this.fallbackAudio.currentTime;
+      this.currentT = this.mediaClock?.read() ?? this.fallbackAudio.currentTime;
+      this.mediaClock?.stop();
       this.fallbackAudio.pause();
     }
     this.isPlaying = false;
@@ -318,6 +415,7 @@ export class StudioAudioEngine {
       }
     } else {
       if (this.fallbackAudio.src) this.fallbackAudio.currentTime = this.currentT;
+      this.mediaClock?.reset(this.currentT);
     }
 
     this.onTimeUpdate?.(this.currentT);

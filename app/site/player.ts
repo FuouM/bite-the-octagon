@@ -176,7 +176,10 @@ async function main() {
   const mode = new URLSearchParams(location.search).get('audio');
   const nativeMedia = mode === 'native' || (mode !== 'web' &&
     (matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/.test(navigator.userAgent)));
-  const audio = new StudioAudioEngine(inputs.mix, undefined, () => ended(), (f) => loader?.audio(f), nativeMedia, 8000);
+  const appleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const guardHD = appleTouch && SCALE >= 1;
+  const audio = new StudioAudioEngine(inputs.mix, undefined, () => ended(), (f) => loader?.audio(f), nativeMedia, 8000, guardHD);
   void audio.ready.then(() => loader?.audio(1, true));
 
   // the options of the project (a remembered choice takes effect before the first scene loads) and the look of its subtitles
@@ -630,11 +633,18 @@ async function main() {
       if (state === gl.TIMEOUT_EXPIRED) {
         if (now - submitted < 350 && !visibleLayer) return false;
         recovery = true;
-      } else clearFence();
+      } else {
+        clearFence();
+        if (state === gl.WAIT_FAILED) {
+          retryAt = now + 2000;
+          recovery = true;
+        }
+      }
     }
     // Single opaque layers can use the original post shader directly.
     // Motion blur and overlapping scenes still need the full compositor.
     const layer = live && (!blur || recovery) ? engine.liveLayer(t, recovery) : null;
+    if (guardHD && layer?.getContext('2d')?.isContextLost?.()) throw Error('Scene canvas lost');
     if (recovery && layer) {
       present(layer);
       return true;
@@ -646,6 +656,11 @@ async function main() {
     if (live && !recovery) {
       fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       submitted = performance.now();
+      if (!fence && layer) {
+        retryAt = now + 2000;
+        present(layer);
+        return true;
+      }
     }
     present(null);
     return true;
@@ -673,6 +688,19 @@ async function main() {
     // subtitles and option changes mark the frame dirty.
     if (!playing && shownPlaying === false && !dirty && !movie && !visibleLayer && !subTrack &&
         t === lastDrawn && (revision === stream.revision || !splash.hidden)) return;
+    // Publish the transport before doing potentially expensive graphics work.
+    if (shownPlaying !== audio.playing) {
+      shownPlaying = audio.playing;
+      btnPlay.innerHTML = shownPlaying ? ICON.pause : ICON.play;
+      btnPlay.classList.toggle('daw-on', shownPlaying);
+      btnPlay.setAttribute('aria-label', shownPlaying ? 'Pause' : 'Play');
+    }
+    const label = fmt(t);
+    if (timeNow.textContent !== label) timeNow.textContent = label;
+    seek.setTime(t);
+    const section = sections[sectionAt(t)]?.name ?? '—';
+    if (sectionEl.textContent !== section) sectionEl.textContent = section;
+    drawSubs(t);
     const redraw = dirty || (visibleLayer && !gl.isContextLost() && now >= retryAt && !playing)
       || (playing ? now >= nextDraw - 1 : t !== lastDrawn || (splash.hidden && revision !== stream.revision));
     if (redraw && now >= retryDraw) {
@@ -704,18 +732,6 @@ async function main() {
     }
     if(!playing){nextDraw=0;lastPaint=0}
 
-    if (shownPlaying !== audio.playing) {
-      shownPlaying = audio.playing;
-      btnPlay.innerHTML = shownPlaying ? ICON.pause : ICON.play;
-      btnPlay.classList.toggle('daw-on', shownPlaying);
-      btnPlay.setAttribute('aria-label', shownPlaying ? 'Pause' : 'Play');
-    }
-    const label = fmt(t);
-    if (timeNow.textContent !== label) timeNow.textContent = label;
-    seek.setTime(t);
-    const section = sections[sectionAt(t)]?.name ?? '—';
-    if (sectionEl.textContent !== section) sectionEl.textContent = section;
-    drawSubs(t);
     if (now - lastStats > 500) {
       lastStats = now;
       const fps = `${(1000 / frameMs).toFixed(0)} FPS`, ms = `${renderMs.toFixed(1)} ms`;
@@ -725,12 +741,23 @@ async function main() {
       stat.textContent = `${project.title} \u00b7 ${PW}\u00d7${PH} \u00b7 ${fps} \u00b7 ${ms}${audio.playbackRate !== 1 ? ` \u00b7 ${audio.playbackRate}\u00d7` : ''}`;
     }
   };
+  // A stalled display callback must not strand the transport. Use the same
+  // time base and frame budget in both paths, with only one rAF outstanding.
+  let lastTick = performance.now();
   const tick = (now: number) => {
-    // Transport and rendering failures must not stop the audio-driven loop.
     requestAnimationFrame(tick);
-    update(now);
+    if (!guardHD) return update(now);
+    try { update(performance.now()); }
+    finally { lastTick = performance.now(); }
   };
   requestAnimationFrame(tick);
+  if (guardHD) {
+    window.setInterval(() => {
+      if (document.hidden || (!audio.playing && !shownPlaying && !dirty)) return;
+      const now = performance.now();
+      if (now - lastTick > 180) update(now);
+    }, 100);
+  }
 
   // ---------------------------------------------------------------- start
   loader?.dispose();

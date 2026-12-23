@@ -97,3 +97,73 @@ test('stalled decode falls back once, then reports a native media failure', asyn
   expect(reported).toBe(element.error);
   expect(audio.playing).toBe(false);
 });
+
+async function guardedMedia(at = 11) {
+  let now = 0;
+  original.push(['performance', Object.getOwnPropertyDescriptor(globalThis, 'performance')]);
+  Object.defineProperty(globalThis, 'performance', { value: { now: () => now }, configurable: true });
+  const audio = new StudioAudioEngine('mix', undefined, undefined, undefined, true, 0, true);
+  element.readyState = 4;
+  element.played = { length: 0 };
+  element.playbackRate = 1;
+  audio.seek(at);
+  await audio.play();
+  return { audio, advance(ms) { now += ms; return audio.currentTime; } };
+}
+
+test('a pinned iPhone clock keeps speed, follows seeks, pauses and yields to fresh native time', async () => {
+  const { audio, advance } = await guardedMedia();
+  expect(advance(100)).toBe(11);
+  expect(advance(900)).toBe(12);
+  audio.setPlaybackRate(.5);
+  expect(advance(1000)).toBe(12.5);
+  audio.seek(29);
+  expect(advance(800)).toBeCloseTo(29.4);
+  audio.pause();
+  expect(advance(5000)).toBeCloseTo(29.4);
+  await audio.play();
+  expect(advance(1000)).toBeCloseTo(29.9);
+  element.currentTime = 30.2;
+  expect(advance(100)).toBe(30.2);
+});
+
+test('a seek can report waiting while the played range continues to grow', async () => {
+  const { audio, advance } = await guardedMedia();
+  audio.seek(29);
+  element.readyState = 2;
+  let end = 29;
+  element.played = { length: 1, start: () => 29, end: () => end };
+  element.dispatchEvent(new Event('waiting'));
+  element.dispatchEvent(new Event('seeked'));
+  expect(advance(500)).toBe(29);
+  expect(advance(500)).toBe(29);
+  end = 29.38;
+  expect(advance(380)).toBe(29.38);
+  end = 29.41;
+  expect(advance(30)).toBe(29.41);
+  expect(advance(2000)).toBe(29.41);
+  element.readyState = 4;
+  element.currentTime = end;
+  element.dispatchEvent(new Event('canplay'));
+  expect(advance(1000)).toBeCloseTo(30.41);
+});
+
+test('rewinding never jumps to the end of a previously played range', async () => {
+  const { audio, advance } = await guardedMedia(30);
+  element.played = { length: 1, start: () => 0, end: () => 30 };
+  audio.seek(3);
+  expect(advance(500)).toBe(3.5);
+  expect(advance(500)).toBe(4);
+  audio.seek(41);
+  audio.setLoop([0, 42]);
+  expect(advance(1500)).toBe(.5);
+});
+
+test('a real waiting event holds the recovered position through buffering', async () => {
+  const { advance } = await guardedMedia();
+  expect(advance(1000)).toBe(12);
+  element.dispatchEvent(new Event('waiting'));
+  expect(advance(5000)).toBe(12);
+  element.dispatchEvent(new Event('playing'));
+  expect(advance(1000)).toBe(13);
+});
