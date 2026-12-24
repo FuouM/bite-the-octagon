@@ -748,7 +748,6 @@ async function main() {
     }
     // Audio owns the timeline. Skip overdue draws, never queue stale frames.
     const playing=audio.playing;
-    stream.time = t; // the pictures that the song shows next load first
     if (movie) syncBackup();
     // A paused player does not need repeated UI/layout updates. Seek,
     // subtitles and option changes mark the frame dirty.
@@ -786,7 +785,7 @@ async function main() {
           dirty = false;
         }
       } catch (err) {
-        if (!errors) console.error(`Frame failed at ${t.toFixed(2)} s`, err);
+        if (!errors) console.error('Frame failed', err);
         errors++;
         retryAt = now + 1000;
         dirty = true;

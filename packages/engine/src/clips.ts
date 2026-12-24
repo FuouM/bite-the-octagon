@@ -1,6 +1,6 @@
 // The static player uses the actual VP9 takes. The studio keeps full-resolution
 // source cells for exports. The scene still chooses the cell on every draw.
-import {addRaster,inTurn,largeLoads,mobile,noted,setLanes,showsAt,startRasters,stream,wantsLarge} from './rasters';
+import {addRaster,mobile,startRasters,startSmall,stream} from './rasters';
 import {packets,matte,cut,deadline,type Clip,type Cutout,type Decoded,type Job,type Matte,type Packet,type Reply,type SheetSize} from './clip-frames';
 
 export type Atlas = {canvas:HTMLCanvasElement; getFrame?:FramePool; bytes?:number; cols:number; w:number; h:number};
@@ -16,60 +16,41 @@ type Paint=(frame:CanvasImageSource,i:number)=>void;
 
 // Decoding, colour conversion and matting happen in a worker. A browser without WebCodecs there, or with a decoder
 // that hangs, seeks a <video> on the page instead. Do not pay for another timeout on every later clip.
-// Several workers share the clips, so that their colour and opacity work uses more than one core. `pool` is null once
-// the decoder of this browser is known to hang.
-let pool:Worker[]|null=[];
-/** The most workers at once. A phone keeps its cores for the picture and the sound: one, which takes two clips at a time. */
-let most=mobile()?1:Math.min(4,Math.max(2,(navigator.hardwareConcurrency||4)>>1));
-const waiting=new Map<number,{resolve:(d:Decoded)=>void;reject:(e:Error)=>void;worker:Worker}>();
+let worker:Worker|null|undefined;
+const waiting=new Map<number,{resolve:(d:Decoded)=>void;reject:(e:Error)=>void}>();
 let jobs=0;
-const webCodecs=()=>pool!==null && typeof VideoDecoder!=='undefined' && !location.search.includes('decoder=native');
-const BUSY='VP9 decoder busy';
-/** The worker with the least to do, a new one while there may be more. */
-function hire(){
-  const load=(w:Worker)=>{let n=0;for(const job of waiting.values())if(job.worker===w)n++;return n};
-  const free=pool!.find(w=>!load(w));
-  if(free)return free;
-  if(pool!.length>=most)return pool!.reduce((a,b)=>load(a)<=load(b)?a:b);
-  const worker=new Worker(new URL('./clip-worker.ts',import.meta.url),{type:'module'});
+const webCodecs=()=>worker!==null && typeof VideoDecoder!=='undefined' && !location.search.includes('decoder=native');
+function startWorker(){
+  if(worker||!webCodecs())return;
+  worker=new Worker(new URL('./clip-worker.ts',import.meta.url),{type:'module'});
   worker.onmessage=({data}:MessageEvent<Reply>)=>{
     const job=waiting.get(data.id);
     waiting.delete(data.id);
     if(data.error)job?.reject(Error(data.error));
     else job?.resolve(data);
-    if(data.stalled)stopWorkers(false);
+    if(data.stalled)stopWorker('VP9 decoder stalled');
   };
-  worker.onerror=()=>stopWorkers(true);
-  pool!.push(worker);
-  return worker;
+  worker.onerror=()=>stopWorker('Clip worker failed');
 }
-function startWorker(){
-  if(webCodecs() && !pool!.length)hire();
-}
-/** The next clip starts new ones. */
+/** The next clip starts a new one. */
 function restWorker(){
-  if(!pool||waiting.size)return; // A late original of the opening keeps them.
-  for(const w of pool)w.terminate();
-  pool=[];
+  if(!worker||waiting.size)return; // A late original of the opening keeps it.
+  worker.terminate();
+  worker=undefined;
 }
-/**
- * A decoder hung, or a worker failed. With other clips decoding at the same time it may only have been short of
- * processor time: then the clips go one worker at a time and try again. One that hangs alone is broken.
- */
-function stopWorkers(failed:boolean){
-  const shared=!failed && most>1 && waiting.size>0;
-  for(const w of pool??[])w.terminate();
-  pool=shared?[]:null;
-  if(shared)most=1;
-  for(const {reject} of waiting.values())reject(Error(shared?BUSY:failed?'Clip worker failed':'VP9 decoder stalled'));
+function stopWorker(reason:string){
+  worker?.terminate();
+  worker=null;
+  for(const {reject} of waiting.values())reject(Error(reason));
   waiting.clear();
 }
 function decoded(clip:Clip,data:Uint8Array<ArrayBuffer>,sheet?:SheetSize){
+  startWorker();
   return new Promise<Decoded>((resolve,reject)=>{
-    const id=jobs++,worker=hire();
-    waiting.set(id,{resolve,reject,worker});
+    const id=jobs++;
+    waiting.set(id,{resolve,reject});
     // The packets are copied: the page still needs them if this decoder fails.
-    worker.postMessage({id,clip,data:data.buffer,sheet} satisfies Job);
+    worker!.postMessage({id,clip,data:data.buffer,sheet} satisfies Job);
   });
 }
 
@@ -202,7 +183,7 @@ async function atlas(clip:Clip,data:Uint8Array<ArrayBuffer>,swap=false):Promise<
   const cols=Math.ceil(Math.sqrt(clip.frames*h/w));
   const sheet=()=>surface(cols*w,Math.ceil(clip.frames/cols)*h);
   if(swap&&!webCodecs())throw Error('No VP9 decoder beside the page');
-  for(let again=true;webCodecs();){
+  if(webCodecs()){
     try{
       const done=await decoded(clip,data,clip.packed||clip.planar?undefined:{w,h,cols});
       if(done.cutouts)return cutoutBank(clip,done.cutouts);
@@ -211,12 +192,9 @@ async function atlas(clip:Clip,data:Uint8Array<ArrayBuffer>,swap=false):Promise<
       target.putImageData(new ImageData(done.sheet!,target.canvas.width),0,0);
       return {canvas:target.canvas,cols,w,h};
     }catch(e){
-      // The workers were only short of time (stopWorkers): once more, now one at a time.
-      if(again && String(e).includes(BUSY)){again=false;continue}
       // Seeking a hidden video would interrupt playback, and the phone already has a take to keep.
       if(swap)throw e;
       console.warn('Native WebM fallback',clip.file,e);
-      break;
     }
   }
   const list=packets(data,clip);
@@ -288,8 +266,8 @@ function request(file:string){
   return inFlight.get(file)!;
 }
 type Entry=[key:string,sizes:Clip[],at:number];
-/** A clip that is not on the page yet loads in the size the output asks for at that moment, on a phone too. */
-const first=([,list]:Entry)=>wantsLarge()?list.at(-1)!:list[0]!;
+/** Phones, and other devices at 0.5x, load the small size before Play. The rest load the large one. */
+const first=([,list]:Entry)=>startSmall()?list[0]!:list.at(-1)!;
 let plan:Promise<Entry[]>|undefined;
 let preview:HTMLImageElement|undefined;
 function image(file:string){
@@ -306,7 +284,7 @@ async function readImage(img:HTMLImageElement){
 // Lossless copy of the opening WebM's decoded mobile atlas. This takes
 // the 46 native video seeks out of the critical path on iOS.
 type Opening={sheet:Atlas;original?:Promise<Atlas>};
-async function opening(clip:Clip,small:boolean):Promise<Opening>{
+async function opening(clip:Clip):Promise<Opening>{
   async function cached(){
     const img=await readImage(image('live/stage/opening.webp'));
     if(img.naturalWidth!==1500||img.naturalHeight!==1300||clip.frames!==46)
@@ -316,6 +294,7 @@ async function opening(clip:Clip,small:boolean):Promise<Opening>{
     return {canvas:ctx.canvas,cols:5,w:300,h:130};
   }
   const webm=async()=>atlas(clip,new Uint8Array(await request(clip.file)));
+  const small=mobile();
   if(small && (typeof VideoDecoder==='undefined'||location.search.includes('decoder=native')))
     return {sheet:await cached().catch(webm)};
   // Do not make Play wait for a stalled fetch or flush.
@@ -343,8 +322,6 @@ export function primeClips(){
   if(!plan)plan=request('live/stage/perform.json?v=street').then(data=>{
     const index:Record<string,Clip>=JSON.parse(new TextDecoder().decode(data));
     const list=Object.entries(index).sort((a,b)=>a[1].at-b[1].at).map(([key,clip]):Entry=>[key,sizes(clip),clip.at]);
-    // The cue of each clip is its first moment on screen. A scene adds the others (a short one can fall between its samples).
-    for(const [key,,at] of list)showsAt(key,at,at+.5);
     if(!mobile() || (typeof VideoDecoder!=='undefined' && !location.search.includes('decoder=native')))
       void request(first(list[0]!).file);
     return list;
@@ -355,7 +332,7 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
   const entries=await primeClips();
   const status=document.getElementById('splash-status');
   const data=document.documentElement.dataset;
-  let bytes=0,count=0,resting:number|undefined;
+  let bytes=0,count=0,position=0,resting:number|undefined;
   // Populate every later take before enabling Play. These small frames use
   // the same cell IDs and anchors as their full-resolution replacements.
   async function previews(){
@@ -386,7 +363,6 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
     if(!webCodecs())return; // Seeking a video for another size would interrupt playback.
     addRaster({name:key,at,now,sizes:list.map((size,k)=>({
       upTo:k<list.length-1?.5:Infinity,
-      fetch(){void request(size.file)},
       async load(){
         try{
           const sheet=await atlas(size,new Uint8Array(await request(size.file)),true);
@@ -399,24 +375,20 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
       }
     }))});
   }
-  async function upgrade(entry:Entry){
-    const [key,list]=entry,clip=first(entry),big=list.indexOf(clip)>0;
+  async function upgrade(i:number){
+    const entry=entries[i]!,[key,list]=entry,clip=first(entry);
     let now=-1,late:Promise<unknown>|undefined;
-    if(big)largeLoads(1);
     try{
-      // The cached sheet of the opening is the small size of a phone: that is all a phone at 0.5x needs of it.
       const {sheet,original}:Opening=key==='in'
-        ? await opening(clip,mobile()&&!big)
+        ? await opening(clip)
         : {sheet:await atlas(clip,new Uint8Array(await request(clip.file)))};
       const size=sheet.bytes??sheet.canvas.width*sheet.canvas.height*4;
       accept(key,clip,sheet);
       bytes+=size;
       if(!original)now=list.indexOf(clip);
-      noted(key,now);
-      if(original)late=original.then(full=>{
+      else late=original.then(full=>{
         accept(key,clip,full);
         now=list.indexOf(clip);
-        noted(key,now);
         bytes+=(full.bytes??full.canvas.width*full.canvas.height*4)-size;
         data.clipBytes=String(bytes);
         stream.revision++;
@@ -428,30 +400,24 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
     }finally{
       inFlight.delete(clip.file);
       // A late original of the opening would cover a size that was chosen in the meantime.
-      const done=()=>{offer(entry,now);if(big)largeLoads(-1)};
-      if(late)void late.then(done);
-      else done();
+      if(late)void late.then(()=>offer(entry,now));
+      else offer(entry,now);
     }
   }
   if(status)status.textContent='Preparing playback';
   const [hasPreview]=await Promise.all([
     previews().then(()=>true,e=>{console.warn('Loading original WebMs without preview',e);return false}),
-    upgrade(entries[0]!)
+    upgrade(0)
   ]);
   data.openingFrames=String(count);
-  // Play is possible. A size that the output does not ask for is traded now, one clip at a time beside the first loads.
-  startRasters();
-  // The first sizes of the other clips, in the order of their turns from where the song is: from the start that is
-  // the order of the film, and a page that opens in the middle of the song begins there.
-  const left=entries.slice(1).map(entry=>({name:entry[0],at:entry[2],entry}));
+  position=1;
   async function ahead(){
-    while(left.length){
-      const turns=inTurn(left),{entry}=turns[0]!;
-      left.splice(left.indexOf(turns[0]!),1);
-      for(const v of turns.slice(0,3))void request(first(v.entry).file);
+    while(position<entries.length){
+      const i=position++;
+      for(const v of entries.slice(i,i+3))void request(first(v).file);
       await new Promise(resolve=>setTimeout(resolve,4));
-      try{await upgrade(entry)}
-      catch(e){if(!hasPreview)throw e;data.previewFallback='true';console.warn('Keeping preview for '+entry[0],e)}
+      try{await upgrade(i)}
+      catch(e){if(!hasPreview)throw e;data.previewFallback='true';console.warn('Keeping preview for '+entries[i]![0],e)}
     }
   }
   // Native seeking uses a video element per plane. Avoid contending for
@@ -460,8 +426,7 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
   const loading=Promise.all(serial?[ahead()]:[ahead(),ahead()]).then(()=>{
     data.clipsReady='true';
     restWorker();
-    // Every clip is on the page in a first size. The decoders are free for the other sizes.
-    setLanes(mobile()?2:3);
+    startRasters();
   });
   if(!hasPreview)await loading;
 }
