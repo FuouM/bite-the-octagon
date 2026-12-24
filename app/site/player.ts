@@ -623,7 +623,7 @@ async function main() {
   // ---------------------------------------------------------------- draw loop
   const timeNow = $('time-now'), sectionEl = $('section'), monFps = $('mon-fps'), monMs = $('mon-ms'), stat = $('stat');
   let lastDrawn = -1, shownPlaying: boolean | null = null, renderMs = 0, frameMs = 16.7, lastStats = 0;
-  let revision=-1, nextDraw=0, lastPaint=0;
+  let revision=-1, nextDraw=0, lastPaint=0, playingSince=0;
   // Track outstanding work at every output scale, including desktop and
   // 4K. The GPU can be behind even when submitting a frame took <1 ms.
   const live = useClips();
@@ -748,6 +748,12 @@ async function main() {
     }
     // Audio owns the timeline. Skip overdue draws, never queue stale frames.
     const playing=audio.playing;
+    // For the loader: the pictures that the song shows next come first, and it takes less while the picture struggles.
+    stream.time = t;
+    stream.playing = playing;
+    if (!playing) playingSince = 0;
+    else playingSince ||= now;
+    stream.fps = playing && now - playingSince > 1500 ? 1000 / frameMs : 0;
     if (movie) syncBackup();
     // A paused player does not need repeated UI/layout updates. Seek,
     // subtitles and option changes mark the frame dirty.
@@ -785,7 +791,7 @@ async function main() {
           dirty = false;
         }
       } catch (err) {
-        if (!errors) console.error('Frame failed', err);
+        if (!errors) console.error(`Frame failed at ${t.toFixed(2)} s`, err);
         errors++;
         retryAt = now + 1000;
         dirty = true;

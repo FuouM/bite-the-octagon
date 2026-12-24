@@ -1,5 +1,5 @@
-import {addRaster} from '@pve/engine/rasters'
-import {framePool,loadClips,nextDraw,surface,useClips,type Atlas} from '@pve/engine/clips'
+import {addRaster,room,showsAt} from '@pve/engine/rasters'
+import {framePool,loadClips,nextDraw,primeClips,surface,useClips,type Atlas} from '@pve/engine/clips'
 import type * as THREE from 'three'
 import { Scene, perRenderer, type Frame } from '@pve/engine/scene'
 import { Layer2D } from '@pve/engine/gl'
@@ -173,7 +173,7 @@ const cache=perRenderer(async ctx=>{
      const name='bg'+i+'.jpg',put=(cell:Library['frames'][string])=>()=>{lib.frames[name]=cell}
      const small=put([image,i%5*640,Math.floor(i/5)*276,640,276])
      small()
-     addRaster({name,at:0,now:0,sizes:[{upTo:.5,load:async()=>small},{upTo:Infinity,load:async()=>{
+     addRaster({name,at:0,now:0,light:true,sizes:[{upTo:.5,load:async()=>small},{upTo:Infinity,load:async()=>{
        const plate=new Image()
        plate.src=path+name
        await plate.decode()
@@ -184,9 +184,55 @@ const cache=perRenderer(async ctx=>{
  await Promise.all([clips(),stills(),fonts,backdrops()])
  return {lib,layer:new Layer2D(1920,1080,undefined,{gpu:true})}
 })
+/**
+ * Tells the loader when this scene shows which picture: the score runs once on a canvas that only takes notes, with a
+ * library whose pictures are their names (as webm/check-cues.ts does). The loader then knows whose turn it is from any
+ * point of the song. Without it the order is that of the first uses.
+ */
+async function tellTimes(lib:Library,id:string,start:number,end:number){
+  let began=0
+  try{
+    const db:Library['db']={},frames:Record<string,unknown>={}
+    for(const k in lib.db)db[k]=lib.db[k]!.map(cell=>({...cell,frame:undefined}))
+    for(const [key,[clip]] of await primeClips()){
+      if(key==='poses')continue
+      if(key==='vox')for(const cell of db.vox!)cell.src=key
+      else if(clip!.sequence)for(const file of clip!.sequence)frames[file]=[key,0,0,0,0]
+      else for(const row of clip!.cells!)db[key.split('-')[0]!]![row.cell]!.src=key
+    }
+    began=performance.now()
+    const drawn=new Set<string>()
+    const notes={
+      drawImage(src:unknown){if(typeof src==='string')drawn.add(src)},
+      measureText:()=>({width:100,actualBoundingBoxAscent:10,actualBoundingBoxDescent:10}),
+    }
+    const canvas=new Proxy(notes as Record<string|symbol,unknown>,{get:(o,k)=>o[k]??(()=>({addColorStop(){}}))})
+    const names=new Proxy({},{get:(_,k)=>k})
+    const shadow={...lib,db,frames,ims:names,puppet:()=>'vox'}
+    const step=1/10
+    for(let t=start;t<end;t+=step){
+      drawn.clear()
+      draw(canvas as never,shadow as never,{t,p:(t-start)/(end-start),lt:t-start} as Frame,id)
+      if(drawn.has('vox'))drawn.add('poses') // the singer is a pose with an expression on it
+      for(const name of drawn)showsAt(name,t,t+step)
+    }
+  }catch(e){console.warn('No picture times for '+id,e)}
+  const data=document.documentElement.dataset
+  data.pictureTimesMs=String(Math.round(Number(data.pictureTimesMs??0)+performance.now()-began))
+}
+/**
+ * One scene after the other, with pauses, and only while there is room: this must not hold up the start of playback or
+ * slow a picture that already struggles. Until then the order is that of the cues.
+ */
+let telling=new Promise<void>(resolve=>setTimeout(resolve,300))
+const roomy=async()=>{while(!room())await new Promise(resolve=>setTimeout(resolve,500))}
 export default class Cabaret extends Scene{
   bank!:Awaited<ReturnType<typeof cache>>
-  override async init(){this.bank=await cache(this.ctx)}
+  override async init(){
+    this.bank=await cache(this.ctx)
+    const {lib}=this.bank,{id,start,end}=this.ctx
+    if(useClips())telling=telling.then(roomy).then(()=>tellTimes(lib,id,start,end)).then(()=>new Promise(resolve=>setTimeout(resolve,40)))
+  }
   override drawLayer(f:Frame){
     const width = this.ctx.renderer.domElement.width
     if(this.bank.layer.canvas.width!==width){
