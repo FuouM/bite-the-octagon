@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { Scene, type Frame } from '@pve/engine/scene';
 import { FSPass, Layer2D, W, H } from '@pve/engine/gl';
+import { imageTexture } from '@pve/engine/image';
 import { LineBatch } from '@pve/engine/lines';
 import { LIN, rgba } from '@pve/engine/palette';
 import { F, font, layout, textPathCommands } from '@pve/engine/type';
@@ -53,14 +54,12 @@ export default class Outro extends Scene {
   private openEnd = 9;
 
   override async init() {
-    const loader = new THREE.TextureLoader();
     this.plateTex = await Promise.all(
-      PLATES.map((_, i) => new Promise<THREE.Texture | null>((res) => {
-        const n = String(i + 1).padStart(2, '0');
+      PLATES.map((_, i) => {
+        const file = `fig${String(i + 1).padStart(2, '0')}.jpg`;
         // a plate that make-plates.ts has not written yet draws as its placeholder
-        if (!this.ctx.assetInfo('plates').files?.includes(`fig${n}.jpg`)) return res(null);
-        loader.load(this.ctx.asset('plates', `fig${n}.jpg`), (t) => { t.colorSpace = THREE.SRGBColorSpace; res(t); }, undefined, () => res(null));
-      })),
+        return this.ctx.assetInfo('plates').files?.includes(file) ? imageTexture(this.ctx, 'plates', { file }) : null;
+      }),
     );
     const { audio, lyrics } = this.ctx;
     // the opening's window, as the timeline cuts it (on the beat at/before "There was a sudden drop")

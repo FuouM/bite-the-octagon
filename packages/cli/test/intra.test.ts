@@ -48,7 +48,7 @@ function near(got: number[], want: number[], tol: number) {
   expect(got.map((v, i) => Math.abs(v - want[i]!) <= tol), `${got} is not ${want} +-${tol}`).toEqual(want.map(() => true));
 }
 
-test('intra pack: one IDR access unit with SPS and PPS per frame, at the exact rate, odd size made even', () => {
+test('intra pack: an IDR frame with SPS and PPS every 15 frames, at the exact rate, odd size made even', () => {
   const { ref, a } = footageProject('30000/1001', 1, '322x181');
   const r = makeIntra(ref, a);
   expect(r.made).toBe(true);
@@ -61,7 +61,8 @@ test('intra pack: one IDR access unit with SPS and PPS per frame, at the exact r
   const units = accessUnits([bytes]);
   expect(units.length).toBe(30);
   expect(index.frames.map(([o, n]) => [o, n])).toEqual(units.map((u) => [u.offset, u.length]));
-  for (const u of units) expect([7, 8, 5].every((t) => u.nals.includes(t))).toBe(true);
+  expect(index.gop).toBe(15);
+  units.forEach((u, i) => expect([7, 8, 5].map((t) => u.nals.includes(t))).toEqual(Array(3).fill(i % 15 === 0)));
   // presentation times on the exact 1001/30000 s grid
   expect(index.frames[29]![2]).toBe(Math.round((29 * 1e6 * 1001) / 30000));
   expect(intraCurrent(ref.dir, a.sha256)).toBe(true);
@@ -76,7 +77,7 @@ test('intra pack: a pack of another recipe version is not current and is made ag
   expect(intraCurrent(ref.dir, a.sha256)).toBe(false);
   expect(makeIntra(ref, a).made).toBe(true);
   // the versions of the other files of the folder stay
-  expect(JSON.parse(readFileSync(recipe, 'utf8'))).toEqual({ 'intra.h264': 2, 'intra.json': 2, 'poster.webp': 3 });
+  expect(JSON.parse(readFileSync(recipe, 'utf8'))).toEqual({ 'intra.h264': 3, 'intra.json': 3, 'poster.webp': 3 });
 });
 
 test('intra pack: access units are the same from any chunk size', () => {

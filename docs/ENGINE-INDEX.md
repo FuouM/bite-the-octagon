@@ -36,8 +36,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:77
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:86 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:78
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:87 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -236,9 +236,9 @@ Canvas2D drawing helpers with no story content: paths, edged boxes, a graph grid
 
 The engine: owns the renderer, loads scenes for the timeline, renders any song time deterministically (with preroll for stateful scenes), composites transitions, HUD, post.
 
-- class `class Engine` engine.ts:92
+- class `class Engine` engine.ts:95
   - renderer, ctx, assets, audio, lyrics, hud, post, comp, loaded, mixRT, sumRT, newRT, avgRT, tiles, lastSamples, lastErrors, lastShaded, finalRT, readback, blit, xfade, accum, generation, lastPost, errors, hudOff, overlayLoader, overlayScene, timeline, init(), warmNext(), paceLoads(), ensureClip(), renderClip(), reload(), reloadOverlay(), duration, prepare(), liveReady(), frameFor(), render(), composite(), readPixels(), readPixelsAsync(), RGB_BYTES, readStart(), readFinish(), dispose()
-- types: `TimelineEntry` :20, `EngineProject` :46, `InitProgress` :68, `AdaptiveSampling` :76
+- types: `TimelineEntry` :20, `EngineProject` :46, `InitProgress` :71, `AdaptiveSampling` :79
 
 ## @pve/engine/figure/bake
 
@@ -709,18 +709,20 @@ The volumes of a figure body and its clothes (`Vol`): lathes in a bone frame (a 
 
 ## @pve/engine/footage
 
-Footage in the picture, frame-exact by song time. `pve assets intra <id>` encodes a footage asset to an all-intra H.264 stream: every frame is a key frame with its own parameter sets, so one frame decodes from its own bytes alone. The inde…
+Footage in the picture, frame-exact by song time. `pve assets intra <id>` encodes a footage asset to an H.264 stream with a key frame every `gop` frames and no B-frames, so any frame decodes from the key frame before it, and playback decod…
 
-- fn `rangeSource(url: string): ByteSource` footage.ts:38 — A ByteSource over HTTP range requests (the dev server's asset cache route answers them).
-- class `class Footage` footage.ts:62 — The decoded frames of one intra stream: a small cache of 8-bit 4:2:0 planes (Y, then U, then V, without paddi…
-  - width, height, alpha, codedHeight, keep, count, frameAt(), has(), planes(), need(), release(), close()
-- fn `openFootage(intra: AssetIntra, name: string): Promise<Footage>` footage.ts:210 — The footage of an intra pack, shared by every layer of the page that shows it.
-- fn `repeatFrame(n: number, count: number, repeat: FootageRepeat): number` footage.ts:252 — Frame `n` counted from the first frame of a part of `count` frames -> the frame of the part to show (0 to cou…
-- fn `framesIn(frame: (t: number) => number, from: number, to: number): number[]` footage.ts:267 — Every frame that `frame` gives in song times [from, to]: the sub-frames of motion blur ask for any time of th…
-- class `class FootageLayer` footage.ts:332 — One footage asset on screen: the frame of a song time as a linear RGB texture of the footage's size.
+- fn `rangeSource(url: string): ByteSource` footage.ts:40 — A ByteSource over HTTP range requests (the dev server's asset cache route answers them).
+- fn `decodePlan(list: readonly number[], at: number, gop: number): { feed: number[]; keep: number[] }` footage.ts:65 — What the decoder gets to show the frames of `list` (sorted) when the last frame it got is `at` (-1: none): th…
+- fn `nextBatch(missing: readonly (readonly [number, number])[], t: number, at: number, gop: number): number[]` footage.ts:88 — The frames to decode next in the background, from the `missing` frames in the order of their first use ([fram…
+- class `class Footage` footage.ts:99 — The decoded frames of one intra stream: a small cache of 8-bit 4:2:0 planes (Y, then U, then V, without paddi…
+  - width, height, alpha, codedHeight, keep, count, frameAt(), has(), planes(), need(), ahead(), release(), close()
+- fn `openFootage(intra: AssetIntra, name: string): Promise<Footage>` footage.ts:306 — The footage of an intra pack, shared by every layer of the page that shows it.
+- fn `repeatFrame(n: number, count: number, repeat: FootageRepeat): number` footage.ts:348 — Frame `n` counted from the first frame of a part of `count` frames -> the frame of the part to show (0 to cou…
+- fn `framesIn(frame: (t: number) => number, from: number, to: number): number[]` footage.ts:368 — Every frame that `frame` gives in song times [from, to]: the sub-frames of motion blur ask for any time of th…
+- class `class FootageLayer` footage.ts:433 — One footage asset on screen: the frame of a song time as a linear RGB texture of the footage's size.
   - rt, offset, speed, ahead, first, count, repeat, width, height, alpha, frame(), prepare(), texture(), dispose()
-- fn `footageLayer(ctx: SceneCtx, id: string, o: FootageOptions = {}): Promise<FootageLayer>` footage.ts:434 — Footage asset `id` on screen in a clip.
-- types: `IntraIndex` :17, `ByteSource` :35, `FootageRepeat` :229, `FootageOptions` :232
+- fn `footageLayer(ctx: SceneCtx, id: string, o: FootageOptions = {}): Promise<FootageLayer>` footage.ts:554 — Footage asset `id` on screen in a clip.
+- types: `IntraIndex` :17, `ByteSource` :37, `FootageRepeat` :325, `FootageOptions` :328
 
 ## @pve/engine/frost
 
@@ -810,6 +812,13 @@ Global HUD layer, composited by the post chain over the graded frame: the crop-m
 - class `class Hud` hud.ts:20
   - layer, draw(), dispose()
 - types: `HudState` :9
+
+## @pve/engine/image
+
+Image assets as textures. A picture that a scene loads with an <img> element decodes when it is first drawn, which takes longer than a frame at 1080p: playback stops for it. `imageTexture` decodes in the background and uploads while the sc…
+
+- fn `imageTexture(ctx: Pick<SceneCtx, 'asset' | 'renderer'>, id: string, o: ImageTextureOptions = {}): Promise<THREE.Texture>` image.ts:21 — The picture of image asset `id` as a texture that is ready to draw: decoded and on the GPU.
+- types: `ImageTextureOptions` :7
 
 ## @pve/engine/jpeg
 

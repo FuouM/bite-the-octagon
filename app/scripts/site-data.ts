@@ -27,7 +27,7 @@ if (!id || id.startsWith('--')) {
   process.exit(2);
 }
 const dir = projectDir(id);
-// the site carries no intra packs (an all-intra stream is large, and footage can show private people): a clip that shows
+// the site carries no intra packs (the streams are large, and footage can show private people): a clip that shows
 // footage cannot play there
 const lib = loadLibrary({ id, dir });
 const usage = assetUsage({ id, dir }, lib);

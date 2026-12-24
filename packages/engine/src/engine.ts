@@ -62,7 +62,10 @@ export interface EngineProject {
 }
 
 /** `hooks`: the steps that the scene registered with SceneCtx.beforeFrame. */
-interface Loaded { entry: TimelineEntry; scene: Scene | null; error?: string; lastT: number; hooks: FrameHook[] }
+interface Loaded { entry: TimelineEntry; scene: Scene | null; error?: string; lastT: number; hooks: FrameHook[]; early?: boolean }
+
+/** Seconds before a clip starts at which a live loop starts the frame steps of its first frame. */
+const EARLY = 1;
 
 /** What Engine.init reports: count of total is the percent. `ids` (once, as the scenes start) lists every entry that loads; `scene` names one that has finished. */
 export interface InitProgress { phase: string; count: number; total: number; detail: string; ids?: string[]; scene?: string }
@@ -487,6 +490,7 @@ export class Engine {
   liveReady(t: number, dt = 1 / 60, samples: number | AdaptiveSampling = 1, shutter = 0.5): boolean {
     if (this.liveWait) return false;
     if (this.liveFailedT === t) return true;
+    this.startEarly(t);
     const ready = this.frameSteps(t, dt, samples, shutter);
     if (!ready) return true;
     this.liveWait = ready
@@ -497,6 +501,16 @@ export class Engine {
       })
       .finally(() => { this.liveWait = null; this.generation++; });
     return false;
+  }
+
+  /** Starts the frame steps of the clips that start soon, once each: a cut to footage then does not wait for its first frame. */
+  private startEarly(t: number) {
+    for (const rec of this.loaded.values()) {
+      const { start } = rec.entry, soon = rec.scene !== null && start > t && start - t <= EARLY;
+      // (a step that fails here fails again, with its error, at the cut)
+      if (soon && !rec.early) for (const h of rec.hooks) h(start, start)?.catch(() => {});
+      rec.early = soon;
+    }
   }
 
   /** The Frame that entry `e` gets at song time t (also used by benchmarks). */
