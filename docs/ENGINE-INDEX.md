@@ -237,7 +237,7 @@ Canvas2D drawing helpers with no story content: paths, edged boxes, a graph grid
 The engine: owns the renderer, loads scenes for the timeline, renders any song time deterministically (with preroll for stateful scenes), composites transitions, HUD, post.
 
 - class `class Engine` engine.ts:97
-  - renderer, ctx, assets, audio, lyrics, hud, post, comp, loaded, mixRT, sumRT, newRT, avgRT, tiles, lastSamples, lastErrors, lastShaded, finalRT, readback, blit, xfade, accum, generation, lastPost, errors, hudOff, overlayLoader, overlayScene, timeline, init(), warmNext(), paceLoads(), ensureClip(), renderClip(), reload(), reloadOverlay(), duration, prepare(), liveTime(), frameFor(), render(), composite(), readPixels(), readPixelsAsync(), RGB_BYTES, readStart(), readFinish(), dispose()
+  - renderer, ctx, assets, audio, lyrics, hud, post, comp, loaded, mixRT, sumRT, newRT, avgRT, tiles, lastSamples, lastErrors, lastShaded, finalRT, readback, blit, xfade, accum, generation, lastPost, errors, hudOff, overlayLoader, overlayScene, timeline, init(), warmNext(), paceLoads(), ensureClip(), renderClip(), reload(), reloadOverlay(), duration, setResolution(), prepare(), liveTime(), frameFor(), render(), composite(), readPixels(), readPixelsAsync(), RGB_BYTES, readStart(), readFinish(), dispose()
 - types: `TimelineEntry` :20, `EngineProject` :46, `InitProgress` :73, `AdaptiveSampling` :81
 
 ## @pve/engine/figure/bake
@@ -750,36 +750,41 @@ GL plumbing on top of three.js: HDR render targets, fullscreen shader passes, a 
   - GLSL: `int ssK0()` :27, `int ssK1()` :28, `float ssWeight()` :29
 - re-export `export { FRAME_SKEW } from './skew';` gl.ts:31
 - fn `rtScale(rt: THREE.WebGLRenderTarget | null)` gl.ts:35 — Physical px per logical px of a render target made by makeRT (1 for other targets; SCALE for the canvas).
-- fn `makeRT(w = W, h = H, opts: Partial<THREE.RenderTargetOptions> & { pxScale?: number } = {})` gl.ts:41 — HDR render target.
-- fn `warmTarget(): THREE.WebGLRenderTarget` gl.ts:73 — A target of 1 px for a draw that only makes programs ready at load (`FSPass.warm`).
-- fn `collectPasses()` gl.ts:79 — From now on, every new FSPass is kept in a list until `takePasses` (the engine compiles its passes and those …
-- fn `takePasses(): FSPass[]` gl.ts:83 — The passes made since `collectPasses`.
-- class `class FSPass` gl.ts:94 — A fullscreen fragment-shader pass.
+- fn `allowLiveResolution()` gl.ts:49 — From now on, new FSPasses follow the size of their target, so `setLiveResolution` works.
+- fn `liveFactorOf(rt: THREE.WebGLRenderTarget | null)` gl.ts:54 — The live resolution factor of a target: 1 for the canvas and for each target that does not follow it.
+- fn `followResolution(rt: THREE.WebGLRenderTarget)` gl.ts:57 — Makes `rt` follow the live resolution.
+- fn `setLiveResolution(factor: number)` gl.ts:75 — Sets the size of all live targets to `factor` (0..1] of the output size, during playback: no shader compiles …
+- fn `makeRT(w = W, h = H, opts: Partial<THREE.RenderTargetOptions> & { pxScale?: number; live?: boolean } = {})` gl.ts:91 — HDR render target.
+- fn `warmTarget(): THREE.WebGLRenderTarget` gl.ts:124 — A target of 1 px for a draw that only makes programs ready at load (`FSPass.warm`).
+- fn `collectPasses()` gl.ts:130 — From now on, every new FSPass is kept in a list until `takePasses` (the engine compiles its passes and those …
+- fn `takePasses(): FSPass[]` gl.ts:134 — The passes made since `collectPasses`.
+- class `class FSPass` gl.ts:145 — A fullscreen fragment-shader pass.
   - mat, mesh, scene, cam, u, warm(), render(), dispose()
-- const `COPY_FRAG = '…'` gl.ts:141 — FSPass body that copies texture `src` (uniform `src`).
-- fn `compositeFrag(decl = 'uniform float opacity;', opacity = 'opacity')` gl.ts:147 — FSPass body of a Compositor draw (`tex` through `uvXform`, `tint`, `premult`) scaled by `opacity`, a GLSL flo…
-- class `class Compositor` gl.ts:163 — Draws a texture over a target with a blend mode, opacity, tint and optional UV transform.
+- const `COPY_FRAG = '…'` gl.ts:201 — FSPass body that copies texture `src` (uniform `src`).
+- fn `compositeFrag(decl = 'uniform float opacity;', opacity = 'opacity')` gl.ts:207 — FSPass body of a Compositor draw (`tex` through `uvXform`, `tint`, `premult`) scaled by `opacity`, a GLSL flo…
+- class `class Compositor` gl.ts:223 — Draws a texture over a target with a blend mode, opacity, tint and optional UV transform.
   - draw(), dispose()
-- class `class GlitchPass` gl.ts:218 — Fullscreen digital glitch, slice displacement, and RGB split post-effect.
+- class `class GlitchPass` gl.ts:278 — Fullscreen digital glitch, slice displacement, and RGB split post-effect.
   - render(), dispose()
-- fn `scaleContext2D(c: CanvasRenderingContext2D, s: number)` gl.ts:263 — Make a 2D context draw in logical px on a backing store `s` times larger: a base transform of `s`, and setTra…
-- fn `setLayerRenderer(r: THREE.WebGLRenderer)` gl.ts:292 — Engine: the renderer that `Layer2D` layers with `gpu: true` decode on.
-- class `class Layer2D` gl.ts:331 — A 1920x1080 (logical) Canvas2D surface uploaded as an sRGB texture (decoded to linear when sampled).
+- fn `scaleContext2D(c: CanvasRenderingContext2D, s: number)` gl.ts:323 — Make a 2D context draw in logical px on a backing store `s` times larger: a base transform of `s`, and setTra…
+- fn `setLayerRenderer(r: THREE.WebGLRenderer)` gl.ts:352 — Engine: the renderer that `Layer2D` layers with `gpu: true` decode on.
+- class `class Layer2D` gl.ts:391 — A 1920x1080 (logical) Canvas2D surface uploaded as an sRGB texture (decoded to linear when sampled).
   - canvas, ctx, texture, clear(), upload(), dispose()
-- fn `makeCanvas(w = W, h = H, scale = SCALE, o: { readback?: boolean } = {}): { cv: HTMLCanvasElement; c: CanvasRenderingContext2D }` gl.ts:400 — A scaled Canvas2D and context for CPU-side rasterization.
-- fn `canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, o: { anisotropy?: number; wrapS?: THREE.Wrapping; repeat?: [number, …` gl.ts:412 — A texture of a picture that `draw` paints once on a new w x h canvas (device px, no scale), in sRGB colours.
-- fn `clearRT(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget | null, rgb: [number, number, number] = [0, 0, 0], a = 1)` gl.ts:429 — Clear a render target to a linear colour.
-- const `MISSING_CELLS = 8` gl.ts:441 — Default cells along the longest side of a mesh.
-- fn `missingMaterial(cell: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial` gl.ts:450 — Object-space unlit magenta and black (#ff00ff / #000000) checkerboard material.
-- fn `cellOfMesh(mesh: THREE.Mesh): number` gl.ts:479 — The cell size of a mesh: its longest object-space side over `MISSING_CELLS`.
-- fn `setMissing(root: THREE.Object3D, on: boolean, cell?: number)` gl.ts:493 — Swaps the materials of every mesh under `root` for the missing-texture checker, or back to the ones they had.
-- fn `missingAt(root: THREE.Object3D, spans: readonly (readonly [number, number])[], t: number, cell?: number)` gl.ts:510 — `setMissing` from time spans `[from, to)`: the object shows the checker while t is in a span.
-- types: `BlendMode` :160, `GlitchOptions` :202
+- fn `makeCanvas(w = W, h = H, scale = SCALE, o: { readback?: boolean } = {}): { cv: HTMLCanvasElement; c: CanvasRenderingContext2D }` gl.ts:460 — A scaled Canvas2D and context for CPU-side rasterization.
+- fn `canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, o: { anisotropy?: number; wrapS?: THREE.Wrapping; repeat?: [number, …` gl.ts:472 — A texture of a picture that `draw` paints once on a new w x h canvas (device px, no scale), in sRGB colours.
+- fn `clearRT(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget | null, rgb: [number, number, number] = [0, 0, 0], a = 1)` gl.ts:489 — Clear a render target to a linear colour.
+- const `MISSING_CELLS = 8` gl.ts:501 — Default cells along the longest side of a mesh.
+- fn `missingMaterial(cell: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial` gl.ts:510 — Object-space unlit magenta and black (#ff00ff / #000000) checkerboard material.
+- fn `cellOfMesh(mesh: THREE.Mesh): number` gl.ts:539 — The cell size of a mesh: its longest object-space side over `MISSING_CELLS`.
+- fn `setMissing(root: THREE.Object3D, on: boolean, cell?: number)` gl.ts:553 — Swaps the materials of every mesh under `root` for the missing-texture checker, or back to the ones they had.
+- fn `missingAt(root: THREE.Object3D, spans: readonly (readonly [number, number])[], t: number, cell?: number)` gl.ts:570 — `setMissing` from time spans `[from, to)`: the object shows the checker while t is in a span.
+- types: `BlendMode` :220, `GlitchOptions` :262
 
 ## @pve/engine/glsl/common
 
-- const `GLSL_COMMON = '…'` glsl/common.ts:10 — Shared GLSL (ES 3.0) prepended to every FSPass.
-  - GLSL: `float pxLine(float d, float a, float b)` :254, `float rampLine(float d, float hw, float aa)` :256, `float aaStroke(float d, float wd)` :263, `vec2 rgss(int k)` :29, `float sat(float x)` :31, `vec3 sat(vec3 x)` :32, `float remap(float x, float a, float b, float c, float d)` :33, `mat2 rot2(float a)` :34, `float luma(vec3 c)` :35, `float hash11(float p)` :38, `float hash12(vec2 p)` :39, `vec2 hash22(vec2 p)` :40, `float hash13(vec3 p3)` :41, `vec3 hash33(vec3 p3)` :42, `vec3 _mod289(vec3 x)` :45, `vec4 _mod289(vec4 x)` :46, `vec2 _mod289(vec2 x)` :47, `vec3 _permute(vec3 x)` :48, `vec4 _permute(vec4 x)` :49, `vec4 _taylorInvSqrt(vec4 r)` :50, `float snoise(vec2 v)` :51, `float snoise(vec3 v)` :64, `float fbm(vec2 p, int oct)` :83, `float fbm(vec3 p, int oct)` :84, `vec2 curl2(vec2 p, float t)` :86, `float sdCircle(vec2 p, float r)` :94, `float sdBox(vec2 p, vec2 b)` :95, `float sdSegment(vec2 p, vec2 a, vec2 b)` :96, `float sdSphere(vec3 p, float r)` :98, `float sdBox3(vec3 p, vec3 b)` :99, `float sdCapsule(vec3 p, vec3 a, vec3 b, float r)` :100, `float sdTorus(vec3 p, vec2 t)` :101, `float smin(float a, float b, float k)` :102, `float smax(float a, float b, float k)` :103, `vec3 camRay(vec2 frag, vec3 ro, vec3 ta, float fov, float roll)` :107, `vec3 fogTo(vec3 c, vec3 col, float dist, float density)` :115, `bool raySphere(vec3 ro, vec3 rd, vec3 center, float radius, out float t0, out float t1)` :118, `bool rayAABB(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax, out float t0, out float t1)` :131, `float hitEps(float t, float focal, float baseEps)` :143, `float specularAA(vec3 n, float roughness, float strength)` :151, `float diffuseBurley(vec3 N, vec3 L, vec3 V, float roughness)` :163, `vec3 reconstructNormalZ(vec2 xy)` :176, `float bayer4(vec2 p)` :182, `float bayer8(vec2 p)` :194, `vec3 gtToneMap(vec3 x)` :213, `float _ss3(float t)` :242, `float _inkHalfWidth(float L, float R, float X)` :243, `float _boxLine(float x, float m, float r)` :247, `float aaFill(float d)` :261, `float hatchD(float u, float darkness, float du)` :271, `float hatch(float u, float darkness)` :279, `float engrave(vec2 uv, float darkness, float freq, float angle)` :281, `float halftoneDots(vec2 p, float cell, float ang, float dark)` :292, `vec3 toSRGB(vec3 c)` :299, `vec3 toLinear(vec3 c)` :300, `vec3 heat(float x)` :302
+- const `PX_SCALE_CONST = '…'` glsl/common.ts:5 — The line of GLSL_COMMON that sets the output scale.
+- const `GLSL_COMMON = '…'` glsl/common.ts:13 — Shared GLSL (ES 3.0) prepended to every FSPass.
+  - GLSL: `float pxLine(float d, float a, float b)` :257, `float rampLine(float d, float hw, float aa)` :259, `float aaStroke(float d, float wd)` :266, `vec2 rgss(int k)` :32, `float sat(float x)` :34, `vec3 sat(vec3 x)` :35, `float remap(float x, float a, float b, float c, float d)` :36, `mat2 rot2(float a)` :37, `float luma(vec3 c)` :38, `float hash11(float p)` :41, `float hash12(vec2 p)` :42, `vec2 hash22(vec2 p)` :43, `float hash13(vec3 p3)` :44, `vec3 hash33(vec3 p3)` :45, `vec3 _mod289(vec3 x)` :48, `vec4 _mod289(vec4 x)` :49, `vec2 _mod289(vec2 x)` :50, `vec3 _permute(vec3 x)` :51, `vec4 _permute(vec4 x)` :52, `vec4 _taylorInvSqrt(vec4 r)` :53, `float snoise(vec2 v)` :54, `float snoise(vec3 v)` :67, `float fbm(vec2 p, int oct)` :86, `float fbm(vec3 p, int oct)` :87, `vec2 curl2(vec2 p, float t)` :89, `float sdCircle(vec2 p, float r)` :97, `float sdBox(vec2 p, vec2 b)` :98, `float sdSegment(vec2 p, vec2 a, vec2 b)` :99, `float sdSphere(vec3 p, float r)` :101, `float sdBox3(vec3 p, vec3 b)` :102, `float sdCapsule(vec3 p, vec3 a, vec3 b, float r)` :103, `float sdTorus(vec3 p, vec2 t)` :104, `float smin(float a, float b, float k)` :105, `float smax(float a, float b, float k)` :106, `vec3 camRay(vec2 frag, vec3 ro, vec3 ta, float fov, float roll)` :110, `vec3 fogTo(vec3 c, vec3 col, float dist, float density)` :118, `bool raySphere(vec3 ro, vec3 rd, vec3 center, float radius, out float t0, out float t1)` :121, `bool rayAABB(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax, out float t0, out float t1)` :134, `float hitEps(float t, float focal, float baseEps)` :146, `float specularAA(vec3 n, float roughness, float strength)` :154, `float diffuseBurley(vec3 N, vec3 L, vec3 V, float roughness)` :166, `vec3 reconstructNormalZ(vec2 xy)` :179, `float bayer4(vec2 p)` :185, `float bayer8(vec2 p)` :197, `vec3 gtToneMap(vec3 x)` :216, `float _ss3(float t)` :245, `float _inkHalfWidth(float L, float R, float X)` :246, `float _boxLine(float x, float m, float r)` :250, `float aaFill(float d)` :264, `float hatchD(float u, float darkness, float du)` :274, `float hatch(float u, float darkness)` :282, `float engrave(vec2 uv, float darkness, float freq, float angle)` :284, `float halftoneDots(vec2 p, float cell, float ang, float dark)` :295, `vec3 toSRGB(vec3 c)` :302, `vec3 toLinear(vec3 c)` :303, `vec3 heat(float x)` :305
 
 ## @pve/engine/glsl/print
 
@@ -883,7 +888,7 @@ One view of a lit world (see `lit.ts`): the 640x360 HDR target, the sky, the blo
   - GLSL: `vec3 unshoulder(vec3 y)` :123
 - class `class LitView` litview.ts:190 — One view of the world: the 640x360 HDR target, the sky, the bloom chain and the output pass.
   - rt, screen, renderOver(), render(), renderInFront(), present(), toScreen(), dispose()
-- fn `posedOnce(renderer: THREE.WebGLRenderer, scene: THREE.Scene, draw: () => void)` litview.ts:378 — Runs `draw`: the renders of one frame of a scene that is posed, through more than one camera (the windows of …
+- fn `posedOnce(renderer: THREE.WebGLRenderer, scene: THREE.Scene, draw: () => void)` litview.ts:380 — Runs `draw`: the renders of one frame of a scene that is posed, through more than one camera (the windows of …
 - types: `Sky` :16, `Output` :25
 
 ## @pve/engine/lyricline

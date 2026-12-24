@@ -1,10 +1,11 @@
 // The real-time player of the static site: the engine draws each frame in the visitor's browser, the
 // audio clock (Web Audio) sets the song time. Controls: play/pause, seek bar with section ticks, section
 // jumps, volume, loop, speed, video, subtitles (language, word highlight), the options of the project
-// (projects/<id>/video/player.ts), resolution (0.5x, 1x, 2x), fullscreen, the Theme menu and keyboard shortcuts. The look
+// (projects/<id>/video/player.ts), resolution (Auto, 0.5x, 1x, 2x), fullscreen, the Theme menu and keyboard shortcuts. The look
 // is SoulWindow (./player.css); so are the transport and its seek bar (.daw-player, timeSeek).
 // Resolution is the engine's output SCALE, which it reads once from the page URL: a change reloads the page
-// at the same song time. A video is a project: the palette is baked into the engine modules, so a change of video
+// at the same song time. Auto (no scale in the URL) is 1x, and lowers and raises the quality while the song plays
+// (../src/ui/auto-quality.ts), with no reload. A video is a project: the palette is baked into the engine modules, so a change of video
 // loads the page again with ?project=.
 import { Assets, type AssetUrl } from '@pve/engine/assets';
 import { Engine, type AdaptiveSampling } from '@pve/engine/engine';
@@ -15,6 +16,7 @@ import { loadProject, project } from '../src/project';
 import { lineAt, type SubLine, type SubTrack, type Subtitles } from '../src/subtitles';
 import { Loader } from '../src/ui/loader';
 import { StudioAudioEngine } from '../src/ui/audio';
+import { AutoQuality, qualitySteps, type QualityStep } from '../src/ui/auto-quality';
 import { themeMenu } from '../src/ui/soulwindow';
 import { attachPlayer, formatTime as fmt, TRANSPORT_ICONS as ICON } from 'soulwindow/runtime';
 import { timeSeek } from 'soulwindow/vanilla';
@@ -29,6 +31,8 @@ const splashStatus = $('splash-status');
 
 /** Output scales the player offers: the engine renders 1920x1080 times the scale. */
 const RESOLUTIONS = [0.5, 1, 2] as const;
+/** The page URL names no scale: the player picks the quality itself. */
+const AUTO = !new URLSearchParams(location.search).has('scale');
 /** Playback speeds. The audio plays faster or slower with its pitch (the audio engine's varispeed). */
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 /** Motion blur: 4 or 12 sub-frames (the sets of the engine's adaptive mode); the clips' own caps still apply. */
@@ -50,14 +54,14 @@ function videoUrl(id: string): string {
   const u = new URL(location.href);
   u.search = '';
   u.searchParams.set('project', id);
-  if (SCALE !== 1) u.searchParams.set('scale', String(SCALE));
+  if (!AUTO) u.searchParams.set('scale', String(SCALE));
   return u.toString();
 }
 
 // the PVE PLAYER mark leads to the page that lists the videos, at the same output scale
 {
   const u = new URL(location.href);
-  u.search = SCALE !== 1 ? `?scale=${SCALE}` : '';
+  u.search = AUTO ? '' : `?scale=${SCALE}`;
   $<HTMLAnchorElement>('home').href = u.toString();
 }
 
@@ -135,7 +139,7 @@ async function main() {
   const startAt = Math.max(0, parseFloat(new URLSearchParams(location.search).get('t') ?? '') || 0);
   let engine: Engine;
   try {
-    engine = new Engine(canvas, loadProject, { readable: false });
+    engine = new Engine(canvas, loadProject, { readable: false, liveResolution: AUTO });
   } catch (e) {
     console.error(e);
     return fail('This browser cannot start WebGL2. Try a recent Chrome, Edge, Firefox or Safari.');
@@ -145,7 +149,7 @@ async function main() {
   void audio.ready.then(() => loader?.audio(1, true));
 
   // the options of the project (a remembered choice takes effect before the first scene loads) and the look of its subtitles
-  const playerModules = import.meta.glob<{ options: PlayerOption[]; subtitles?: SubtitleStyle; motionBlur?: boolean }>('../../projects/*/video/player.ts');
+  const playerModules = import.meta.glob<{ options: PlayerOption[]; subtitles?: SubtitleStyle; motionBlur?: boolean; autoResolution?: boolean }>('../../projects/*/video/player.ts');
   const playerModule = playerModules[`../../projects/${id}/video/player.ts`];
   const playerMod = playerModule ? await playerModule() : null;
   const options = playerMod ? playerMod.options : [];
@@ -264,9 +268,11 @@ async function main() {
     const k = clamp(i, 0, SPEEDS.length - 1);
     speedSel.value = String(SPEEDS[k]);
     audio.setPlaybackRate(SPEEDS[k]!);
+    resetQuality();
   };
   speedSel.addEventListener('change', () => {
     audio.setPlaybackRate(Number(speedSel.value));
+    resetQuality();
     speedSel.blur();
   });
   const stepSpeed = (d: number) => setSpeed(SPEEDS.indexOf(Number(speedSel.value) as (typeof SPEEDS)[number]) + d);
@@ -284,9 +290,29 @@ async function main() {
   blurSel.addEventListener('change', () => {
     blur = BLUR[blurSel.value] ?? null;
     store.set('blur', blurSel.value);
+    resetQuality();
     dirty = true;
     blurSel.blur();
   });
+
+  // the automatic quality (RES: Auto). A project whose player.ts sets `autoResolution` false keeps all its pixels (pixel art).
+  const filmSteps = () => qualitySteps(blur?.min ?? 1, playerMod?.autoResolution !== false);
+  const quality = AUTO ? new AutoQuality(filmSteps(), project.fps) : null;
+  let step: QualityStep = filmSteps()[0]!;
+  const setStep = (s: QualityStep) => {
+    if (s.resolution !== step.resolution) engine.setResolution(s.resolution);
+    step = s;
+  };
+  function resetQuality() {
+    quality?.reset(filmSteps(), project.fps * audio.playbackRate);
+  }
+  /** The clip on the screen at `x` (the last one that started). */
+  const clipAt = (x: number) => {
+    let c = engine.timeline[0];
+    for (const e of engine.timeline) if (!e.over && e.start <= x && x < e.end && (!c || e.start >= c.start || x >= c.end)) c = e;
+    return c?.id ?? '';
+  };
+  document.addEventListener('visibilitychange', () => quality?.pause());
 
   // video: another project loads the page again
   const videoSel = $<HTMLSelectElement>('video');
@@ -328,11 +354,12 @@ async function main() {
 
   // resolution: the page reloads at the same song time
   const res = $<HTMLSelectElement>('res');
-  res.innerHTML = RESOLUTIONS.map((s) => `<option value="${s}"${s === SCALE ? ' selected' : ''}>${s}\u00d7  ${1920 * s}\u00d7${1080 * s}</option>`).join('');
+  res.innerHTML = `<option value="auto"${AUTO ? ' selected' : ''}>Auto</option>` + RESOLUTIONS.map((s) => `<option value="${s}"${!AUTO && s === SCALE ? ' selected' : ''}>${s}\u00d7  ${1920 * s}\u00d7${1080 * s}</option>`).join('');
   res.addEventListener('change', () => {
     const u = new URL(location.href);
     u.searchParams.set('project', id);
-    u.searchParams.set('scale', res.value);
+    if (res.value === 'auto') u.searchParams.delete('scale');
+    else u.searchParams.set('scale', res.value);
     u.searchParams.set('t', t.toFixed(2));
     location.assign(u);
   });
@@ -469,7 +496,7 @@ async function main() {
   const setText = (el: HTMLElement, s: string) => { if (el.textContent !== s) el.textContent = s; };
   /** When the next clip may warm (page time; 0: all are warm). */
   let coldAt = 1;
-  let lastDrawn = -1, shownPlaying: boolean | null = null, renderMs = 0, frameMs = 16.7, lastFrame = performance.now(), lastStats = 0;
+  let lastDrawn = -1, lastFilmFrame = -1, drawnAt = 0, shownPlaying: boolean | null = null, renderMs = 0, frameMs = 16.7, lastFrame = performance.now(), lastStats = 0;
   const tick = (now: number) => {
     if (audio.playing) {
       t = audio.frameTime(now);
@@ -481,11 +508,26 @@ async function main() {
         dirty = true;
       }
     }
+    const live = quality !== null && audio.playing && !dirty;
+    if (!live) quality?.pause();
+    // a pause gets the best picture, once the playhead rests (a drag of the seek bar stays quick)
+    if (!audio.playing && step.resolution < 1 && now - drawnAt > 300) {
+      setStep(filmSteps()[0]!);
+      dirty = true;
+    }
+    // a lower step draws the frames of the film only, each at its own time, as the render of the video does
+    const filmFrame = Math.floor(t * project.fps + 1e-6);
+    const wait = live && step.film && filmFrame === lastFilmFrame;
+    const want = live && step.film ? filmFrame / project.fps : t;
     // (the frame to draw can be a little behind the song when the visitor's computer or network is slow)
-    const at = !(audio.playing || dirty || t !== lastDrawn) ? null : blur ? engine.liveTime(t, frameDt, blur, 0.5) : engine.liveTime(t);
+    const smear = step.samples > 1 || !live ? blur : null;
+    const at = wait || !(audio.playing || dirty || t !== lastDrawn) ? null : smear ? engine.liveTime(want, frameDt, smear, 0.5) : engine.liveTime(want);
     if (at !== null) {
+      if (live) setStep(quality.frame(now, clipAt(at)));
+      lastFilmFrame = filmFrame;
+      drawnAt = now;
       const t0 = performance.now();
-      if (blur) engine.render(at, frameDt, true, blur, 0.5);
+      if (smear) engine.render(at, frameDt, true, smear, 0.5);
       else engine.render(at, 1 / 60);
       renderMs = renderMs * 0.9 + (performance.now() - t0) * 0.1;
       lastDrawn = at;
@@ -515,7 +557,7 @@ async function main() {
       monFps.textContent = fps;
       monMs.textContent = ms;
       // the group box title is not on the screen in fullscreen: the bar carries the same numbers
-      stat.textContent = `${project.title} \u00b7 ${PW}\u00d7${PH} \u00b7 ${fps} \u00b7 ${ms}${audio.playbackRate !== 1 ? ` \u00b7 ${audio.playbackRate}\u00d7` : ''}`;
+      stat.textContent = `${project.title} \u00b7 ${Math.round(PW * step.resolution)}\u00d7${Math.round(PH * step.resolution)}${AUTO ? ' (auto)' : ''} \u00b7 ${fps} \u00b7 ${ms}${audio.playbackRate !== 1 ? ` \u00b7 ${audio.playbackRate}\u00d7` : ''}`;
     }
     requestAnimationFrame(tick);
   };

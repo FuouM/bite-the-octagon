@@ -24,7 +24,7 @@ The pve rules are in `app/src/ui/styles/` (studio entry `nle.css`) and `app/site
 | Project options (`EN FONT` for god_ish) | See "Project options". |
 | SPEED (`<` and `>`) | 0.5x to 2x. The song plays faster or slower with its pitch. |
 | BLUR | Off, 4 or 12 sub-frames of motion blur. See "Motion blur". |
-| RES | 0.5x (960 x 540), 1x (1920 x 1080) or 2x (3840 x 2160). |
+| RES | Auto (the default, see "Automatic quality"), or a fixed 0.5x (960 x 540), 1x (1920 x 1080) or 2x (3840 x 2160). |
 | Fullscreen (F, double click on the picture) | Shows the picture and the transport bar full screen. |
 
 In fullscreen the bar is hidden. It shows while the pointer is over the bottom edge of the picture, and it hides at once when the pointer leaves. On a touch screen a tap on the picture shows it for 3 s, and a second tap pauses. While the song is paused it stays. It shows the video, the output size, the frames per second and the CPU time of one frame (the group box title does that outside fullscreen).
@@ -109,6 +109,28 @@ Upload each file in YouTube Studio as its own track. Check the track in the play
 A project can offer choices to the viewer. It exports `options` from `projects/<id>/video/player.ts` (type `PlayerOption`, `packages/engine/src/options.ts`). The player shows one list for each option and remembers the choice. `apply` changes the state that the scenes read and names the scenes to load again. The engine loads them again with `Engine.reload`: the old scene draws until the new scene is ready.
 
 `god_ish` has one option, `EN FONT`: the face of the small English text (the glosses and the credit roles, `GLOSS` in `_page.ts`). The calls (Gott ist tot, My God, Do you know?) and the title stay Fraktur, because they are big enough to read. The faces are UnifrakturMaguntia (the film), Pirata One and IM Fell English, all under the SIL Open Font License (`video/assets/type/OFL-*.txt`).
+
+## Automatic quality
+
+RES is on Auto when the page URL has no `?scale=`. The player then lowers the quality while the song plays when the computer is too slow, and raises it again when there is time. The page does not load again, and no shader compiles. The rules are in `app/src/ui/auto-quality.ts`, and `tests/auto-quality.test.ts` plays them on simulated computers.
+
+| Step | Draws |
+|---|---|
+| 1 | Each screen refresh, at 1920 x 1080. |
+| 2 | Each frame of the film (30 a second for most videos), as the rendered video has. |
+| 3 | The same without motion blur (only when the visitor chose BLUR). |
+| 4 | The same at 1440 x 810. |
+| 5 | The same at 960 x 540. |
+
+- **Down:** the player measures the time between frames. After 0.5 to 1 s of late frames it goes straight to the step that should fit. One long stall does not count.
+- **Up:** after 6 s of good playback the player tries the next better step. It waits for a cut of the film, where the change does not show. A clip without a cut gets its try after 18 s. When a try fails, the wait doubles, up to 2 minutes.
+- **No gain:** when fewer pixels do not make the frames faster, the limit is something else (the CPU, the video decoder). The player then gives the pixels back.
+- **Memory:** a clip that needed a lower step starts on that step when it plays again.
+- **Pause:** a paused picture is drawn at the full resolution.
+
+A lower step makes the render targets of the engine smaller (`Engine.setResolution`). The canvas layers of the scenes keep their size, so type stays sharper than with `?scale=0.5`. The full screen bar shows the size that the player draws now. On a software renderer, step 5 drew a frame of `breaked_neuro`, `god_ish` and `igaku` in 29 to 54 % of the time of 1920 x 1080.
+
+A scene can make its own targets follow with `makeRT(w, h, { live: true })`. Do it only for a target that the scene draws in full before each read, because a change of size drops the picture in it. A project whose `video/player.ts` exports `autoResolution = false` keeps its resolution, and only steps 1 to 3 apply: `sardine` (pixel art). Footage keeps the copy that it loaded.
 
 ## Resolution
 

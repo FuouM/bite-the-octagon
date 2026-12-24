@@ -1,7 +1,7 @@
 // GL plumbing on top of three.js: HDR render targets, fullscreen shader passes,
 // a texture compositor and Canvas2D layers uploaded as textures.
 import * as THREE from 'three';
-import { GLSL_COMMON } from './glsl/common';
+import { GLSL_COMMON, PX_SCALE_CONST } from './glsl/common';
 import { SCALE } from './scale';
 
 export { SCALE };
@@ -34,12 +34,62 @@ const RT_SCALE = new WeakMap<THREE.WebGLRenderTarget, number>();
 /** Physical px per logical px of a render target made by makeRT (1 for other targets; SCALE for the canvas). */
 export function rtScale(rt: THREE.WebGLRenderTarget | null) { return rt ? RT_SCALE.get(rt) ?? 1 : SCALE; }
 
+/** A target that follows the live resolution: its size at factor 1, and its current factor. */
+interface LiveRT { w: number; h: number; pxScale: number; factor: number }
+const LIVE = new WeakMap<THREE.WebGLRenderTarget, LiveRT>();
+/** The targets of makeRT with `live` (weak: a scene that is gone takes its targets with it). */
+const liveRTs = new Set<WeakRef<THREE.WebGLRenderTarget>>();
+let liveFactor = 1;
+let liveResolution = false;
+
+/**
+ * From now on, new FSPasses follow the size of their target, so `setLiveResolution` works. A player calls it (through the
+ * `liveResolution` option of Engine) before it makes a pass. Without it the shader text is as before: exports and stills keep their pixels.
+ */
+export function allowLiveResolution() {
+  liveResolution = true;
+}
+
+/** The live resolution factor of a target: 1 for the canvas and for each target that does not follow it. */
+export function liveFactorOf(rt: THREE.WebGLRenderTarget | null) { return (rt && LIVE.get(rt)?.factor) ?? 1; }
+
+/** Makes `rt` follow the live resolution. Only for a target that is drawn again in full before each read: a change of size drops its picture. */
+export function followResolution(rt: THREE.WebGLRenderTarget) {
+  LIVE.set(rt, { w: rt.width, h: rt.height, pxScale: rtScale(rt), factor: 1 });
+  liveRTs.add(new WeakRef(rt));
+  resizeLive(rt);
+}
+
+function resizeLive(rt: THREE.WebGLRenderTarget) {
+  const o = LIVE.get(rt)!;
+  if (o.factor === liveFactor) return;
+  o.factor = liveFactor;
+  rt.setSize(Math.max(1, Math.round(o.w * liveFactor)), Math.max(1, Math.round(o.h * liveFactor)));
+  if (RT_SCALE.has(rt)) RT_SCALE.set(rt, o.pxScale * liveFactor);
+}
+
+/**
+ * Sets the size of all live targets to `factor` (0..1] of the output size, during playback: no shader compiles and no scene
+ * loads again. Canvas layers, bakes and other targets keep their size.
+ */
+export function setLiveResolution(factor: number) {
+  if (!liveResolution) throw new Error('setLiveResolution: the engine was made without liveResolution');
+  if (!(factor > 0 && factor <= 1)) throw new Error(`setLiveResolution: the factor must be over 0 and at most 1, got ${factor}`);
+  liveFactor = factor;
+  for (const ref of liveRTs) {
+    const rt = ref.deref();
+    if (rt) resizeLive(rt);
+    else liveRTs.delete(ref);
+  }
+}
+
 /**
  * HDR render target. `w`,`h` are LOGICAL px: the target is allocated at w*SCALE x h*SCALE
  * (pass `pxScale: 1` for data-sized targets whose resolution must not follow the output scale).
+ * `live: true`: the target also follows the live resolution of a player (`followResolution`).
  */
-export function makeRT(w = W, h = H, opts: Partial<THREE.RenderTargetOptions> & { pxScale?: number } = {}) {
-  const { pxScale = SCALE, ...o } = opts;
+export function makeRT(w = W, h = H, opts: Partial<THREE.RenderTargetOptions> & { pxScale?: number; live?: boolean } = {}) {
+  const { pxScale = SCALE, live = false, ...o } = opts;
   const rt = new THREE.WebGLRenderTarget(Math.max(1, Math.round(w * pxScale)), Math.max(1, Math.round(h * pxScale)), {
     type: THREE.HalfFloatType,
     format: THREE.RGBAFormat,
@@ -49,6 +99,7 @@ export function makeRT(w = W, h = H, opts: Partial<THREE.RenderTargetOptions> & 
     ...o,
   });
   RT_SCALE.set(rt, pxScale);
+  if (live) followResolution(rt);
   return rt;
 }
 
@@ -96,11 +147,19 @@ export class FSPass {
   mesh: THREE.Mesh;
   scene = new THREE.Scene();
   cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  /** PX_SCALE of the target of this draw (`allowLiveResolution`). */
+  private pxScale: THREE.IUniform<number> | null = null;
   constructor(frag: string, uniforms: Record<string, THREE.IUniform> = {}, opts: { blending?: THREE.Blending; transparent?: boolean } = {}) {
+    let common = GLSL_COMMON;
+    if (liveResolution) {
+      common = common.replace(PX_SCALE_CONST, 'uniform float uPxScale;\n#define PX_SCALE uPxScale');
+      // (two passes can share one uniforms object)
+      this.pxScale = (uniforms.uPxScale ??= { value: SCALE });
+    }
     this.mat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: `precision highp float;\nin vec3 position;\n${FS_VERT}`,
-      fragmentShader: `precision highp float;\nprecision highp int;\nin vec2 vUv;\nout vec4 fragColor;\n${GLSL_COMMON}\n${frag}`,
+      fragmentShader: `precision highp float;\nprecision highp int;\nin vec2 vUv;\nout vec4 fragColor;\n${common}\n${frag}`,
       uniforms,
       depthTest: false,
       depthWrite: false,
@@ -122,6 +181,7 @@ export class FSPass {
   }
   render(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget | null, clear = false, scissor?: { x: number; y: number; w: number; h: number }) {
     renderer.setRenderTarget(target);
+    if (this.pxScale) this.pxScale.value = SCALE * liveFactorOf(target);
     if (scissor) {
       renderer.setScissorTest(true);
       renderer.setScissor(scissor.x, scissor.y, scissor.w, scissor.h);

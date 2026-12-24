@@ -367,7 +367,7 @@ function jpegOf(r: THREE.WebGLRenderer) {
   let j = jpegs.get(r);
   if (!j) {
     const jpeg = new Jpeg();
-    jpegs.set(r, (j = { jpeg, mid: makeRT(W, H, { depthBuffer: false }), ready: jpeg.warmAsync(r) }));
+    jpegs.set(r, (j = { jpeg, mid: makeRT(W, H, { depthBuffer: false, live: true }), ready: jpeg.warmAsync(r) }));
   }
   return j;
 }

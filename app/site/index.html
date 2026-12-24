@@ -41,7 +41,7 @@
             <img class="pl-cover" id="cover" alt="" hidden />
             <div class="ds-modal-body pl-dialog-body">
               <p>A music video that is code. Your browser draws every frame live, in time with the song. This is not a video file.</p>
-              <p class="sw-muted">Needs WebGL2. A desktop GPU is best. Pick a lower resolution (RES) if it stutters.</p>
+              <p class="sw-muted">Needs WebGL2. A desktop GPU is best. The player lowers the quality by itself when your computer is too slow.</p>
               <div class="pl-videos" id="videos" hidden></div>
               <div id="loader-host"></div>
               <p class="pl-status" id="splash-status"></p>
@@ -95,7 +95,7 @@
               <span class="sw-muted">BLUR:</span>
               <select class="input-field ds-select" id="blur" aria-label="Motion blur"></select>
             </label>
-            <label class="daw-player-field" title="Output resolution (reloads the player at the same time)">
+            <label class="daw-player-field" title="Output resolution. Auto lowers it while the song plays if your computer is too slow. A change reloads the player at the same time">
               <span class="sw-muted">RES:</span>
               <select class="input-field ds-select" id="res" aria-label="Resolution"></select>
             </label>

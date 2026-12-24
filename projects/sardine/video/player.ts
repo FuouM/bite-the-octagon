@@ -7,6 +7,9 @@ export const options: PlayerOption[] = [];
 /** No motion blur: the picture is pixel art at 640 x 360, and a sub-frame average smears its pixels. The player hides BLUR. */
 export const motionBlur = false;
 
+/** The player's automatic quality (RES: Auto) keeps every pixel, for the same reason: it lowers the frame rate only. */
+export const autoResolution = false;
+
 export const subtitles: SubtitleStyle = {
   fonts: [
     { family: 'Silkscreen', asset: 'silkscreen-regular' },

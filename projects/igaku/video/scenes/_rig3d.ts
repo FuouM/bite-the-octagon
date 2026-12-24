@@ -304,9 +304,9 @@ export interface DrawOpts {
 }
 
 export class Rig {
-  /** The colour of the world (4x MSAA) and its normals and depth (one sample, for the ink lines). */
-  readonly msaa = makeRT(W, H, { samples: 4 });
-  readonly geo = makeRT(W, H);
+  /** The colour of the world (4x MSAA) and its normals and depth (one sample, for the ink lines). `draw` fills them each time, so they are `live`. */
+  readonly msaa = makeRT(W, H, { samples: 4, live: true });
+  readonly geo = makeRT(W, H, { live: true });
   readonly normalMat = new THREE.MeshNormalMaterial();
   readonly graphic = new FSPass(GRAPHIC_FRAG, {
     tColor: { value: null }, tNormal: { value: null }, tDepth: { value: null }, tUnder: { value: null }, uUseUnder: { value: 0 },
@@ -325,7 +325,7 @@ export class Rig {
   readonly mat: Record<'white' | 'tile' | 'black' | 'tileDark' | 'steel' | 'chrome' | 'green' | 'red' | 'uv' | 'glass', THREE.Material>;
   /** Where the world's text shows (`textPass`), and the materials of that pass: one per text texture and side, and
    *  the black of the surfaces without text (they hide the text behind them). */
-  private text = makeRT(W, H, { type: THREE.UnsignedByteType });
+  private text = makeRT(W, H, { type: THREE.UnsignedByteType, live: true });
   private textMats = new Map<string, THREE.ShaderMaterial>();
   private blank = new Map<THREE.Side, THREE.MeshBasicMaterial>();
 

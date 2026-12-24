@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { Assets } from './assets';
 import { AudioData } from './audio';
 import { Lyrics } from './lyrics';
-import { Compositor, FSPass, W, H, PW, PH, SS_TAP, FRAME_SKEW, COPY_FRAG, collectPasses, takePasses, makeRT, clearRT, setLayerRenderer } from './gl';
+import { Compositor, FSPass, W, H, PW, PH, SS_TAP, FRAME_SKEW, COPY_FRAG, collectPasses, takePasses, makeRT, clearRT, setLayerRenderer, allowLiveResolution, followResolution, setLiveResolution } from './gl';
 import { DEFAULT_POST, Post, type PostParams } from './post';
 import { Hud } from './hud';
 import type { Frame, FrameHook, Overlay, OverlayClass, Scene, SceneClass, SceneCtx, PostOverrides } from './scene';
@@ -107,14 +107,15 @@ export class Engine {
   /** The steps that the overlay registered with SceneCtx.beforeFrame (called for every frame). */
   private overlayHooks: FrameHook[] = [];
   // (the scene targets and the motion-blur sums have a depth buffer: it carries the tile mask of per-tile refinement)
-  private rts = [makeRT(), makeRT(), makeRT()];
+  // (all are drawn in full for each frame, so they can follow the live resolution)
+  private rts = [makeRT(W, H, { live: true }), makeRT(W, H, { live: true }), makeRT(W, H, { live: true })];
   // Over transitions ping-pong between these, each reading the one before as `under`
-  private overRTs = [makeRT(), makeRT()];
-  readonly mixRT = makeRT();
+  private overRTs = [makeRT(W, H, { live: true }), makeRT(W, H, { live: true })];
+  readonly mixRT = makeRT(W, H, { live: true });
   // motion-blur sub-frame sums (float: up to hundreds of sub-frames) and their average
-  readonly sumRT = makeRT(W, H, { type: THREE.FloatType });
-  readonly newRT = makeRT(W, H, { type: THREE.FloatType });
-  readonly avgRT = makeRT(W, H, { depthBuffer: false });
+  readonly sumRT = makeRT(W, H, { type: THREE.FloatType, live: true });
+  readonly newRT = makeRT(W, H, { type: THREE.FloatType, live: true });
+  readonly avgRT = makeRT(W, H, { depthBuffer: false, live: true });
   /** Per-tile refinement of the adaptive sampling: the error estimate, the tile mask and the per-tile gain. */
   readonly tiles: TileRefiner;
   /** Sub-frames used for the last rendered frame, and its estimated sampling error after each step. */
@@ -153,8 +154,13 @@ export class Engine {
   /**
    * `readable` (default true): the canvas keeps its frame, so that a caller can read it (toDataURL, drawImage) at any time.
    * That costs a copy of the frame each time it shows. The web player only shows it, and passes false.
+   * `liveResolution` (default false): the player can call `setResolution` while the song plays.
    */
-  constructor(public canvas: HTMLCanvasElement, private loadProject: () => Promise<EngineProject>, o: { readable?: boolean } = {}) {
+  constructor(public canvas: HTMLCanvasElement, private loadProject: () => Promise<EngineProject>, o: { readable?: boolean; liveResolution?: boolean } = {}) {
+    if (o.liveResolution) {
+      allowLiveResolution();
+      followResolution(this.finalRT);
+    }
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, preserveDrawingBuffer: o.readable ?? true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(PW, PH, false);
@@ -442,6 +448,16 @@ export class Engine {
 
 
   get duration() { return this.audio.duration; }
+
+  /**
+   * Draws the next frames at `factor` (0..1] of the output size and shows them scaled up to the canvas. For a player whose
+   * computer is too slow (option `liveResolution`): it does not compile, load or seek, so it can change between two frames. The
+   * canvas layers of the scenes keep their size. Do not use it with `refine: 'tiles'` or a readback: they need the output size.
+   */
+  setResolution(factor: number) {
+    setLiveResolution(factor);
+    this.generation++;
+  }
 
   /**
    * Makes the asynchronous inputs of the frame at `t` ready: the steps of SceneCtx.beforeFrame (footage decodes) and
