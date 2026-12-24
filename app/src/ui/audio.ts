@@ -169,6 +169,10 @@ export class StudioAudioEngine {
       this.soundBegan();
     });
     media.addEventListener('timeupdate', () => this.soundBegan());
+    // Other browsers can drop a seek made before the metadata, but take one as soon as they have it.
+    media.addEventListener('loadedmetadata', () => {
+      if (this.unplaced && !this.mediaClock && !this.isBufferReady) this.placeMedia();
+    });
     media.addEventListener('ended', () => {
       if (!this.isPlaying || this.isBufferReady) return;
       this.pause();
@@ -199,7 +203,7 @@ export class StudioAudioEngine {
 
   private soundBegan() {
     const media = this.fallbackAudio;
-    if ((this.mediaBegan && !this.unplaced) || media.paused || this.isBufferReady) return;
+    if ((this.mediaBegan && !this.unplaced) || media.paused || media.readyState < 1 || this.isBufferReady) return;
     // On Apple devices, wait for the clock to move as well. It can also stand still, so not for long.
     const since = this.playingSince;
     if (this.mediaClock && (!since || (media.currentTime === since[1] && performance.now() - since[0] < 400))) return;

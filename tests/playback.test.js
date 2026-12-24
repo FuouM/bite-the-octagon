@@ -87,6 +87,21 @@ test('an iPhone is not asked to seek before it makes sound', async () => {
   expect(stuck).toBeUndefined();
 });
 
+test('a start position dropped before the metadata is set as soon as it arrives', async () => {
+  const audio = new StudioAudioEngine('mix', undefined, undefined, undefined, true);
+  let sound = 0;
+  element.readyState = 0;
+  Object.defineProperty(element, 'currentTime', { get: () => sound, set: v => { if (element.readyState) sound = v; } });
+  audio.seek(20);
+  await audio.play();
+  expect([audio.currentTime, sound]).toEqual([20, 0]);
+  element.readyState = 1;
+  element.dispatchEvent(new Event('loadedmetadata'));
+  expect(sound).toBe(20);
+  sound = 21;
+  expect(audio.currentTime).toBe(21);
+});
+
 test('a jump that an iPhone drops is made again until it lands', async () => {
   let now = 0, sound = 0, dropped = 0;
   original.push(['performance', Object.getOwnPropertyDescriptor(globalThis, 'performance')]);
