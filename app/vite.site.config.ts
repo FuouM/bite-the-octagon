@@ -19,7 +19,7 @@ import path from 'node:path';
 import { REPO, listProjects, projectDir } from '@pve/core/projects';
 import { publicAssetFiles } from '@pve/core/versions';
 import { siteDir, staleSources, type SiteManifest } from './scripts/site-sources';
-import { SW_OPTIONS } from './src/ui/soulwindow-options';
+import { PLAYER_OPTIONS } from './src/ui/soulwindow-options';
 
 const FIRST = 'breaked_neuro';
 
@@ -89,7 +89,7 @@ export default defineConfig({
   root: path.join(import.meta.dirname, 'site'),
   base: process.env.PVE_SITE_BASE ?? './',
   publicDir: path.join(import.meta.dirname, 'public'),
-  plugins: [siteData(projectIds()), soulwindow(SW_OPTIONS)],
+  plugins: [siteData(projectIds()), soulwindow(PLAYER_OPTIONS)],
   define: { 'import.meta.env.VITE_PVE_DATA': JSON.stringify('data/') },
   server: { fs: { allow: [REPO] } },
   build: { target: 'esnext', assetsInlineLimit: 0, outDir: path.join(REPO, 'out/site'), emptyOutDir: true },

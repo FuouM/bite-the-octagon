@@ -12,7 +12,7 @@ The pve rules are in `app/src/ui/styles/` (studio entry `nle.css`) and `app/site
 
 | Control | Does |
 |---|---|
-| Play / pause (Space, K, click on the picture) | Starts and stops the song and the picture. |
+| Play / pause (Space, K, click or tap on the picture) | Starts and stops the song and the picture. |
 | Seek bar | Click or drag to go to a time. A tick marks the start of each section. |
 | Start, previous section, next section (Home, PageUp, PageDown) | Jump in the song. |
 | Arrow left and right, J | Go back 5 s, go on 5 s, go back 10 s. |
@@ -27,7 +27,20 @@ The pve rules are in `app/src/ui/styles/` (studio entry `nle.css`) and `app/site
 | RES | 0.5x (960 x 540), 1x (1920 x 1080) or 2x (3840 x 2160). |
 | Fullscreen (F, double click on the picture) | Shows the picture and the transport bar full screen. |
 
-In fullscreen the bar is always hidden. It shows only while the pointer is over the bottom edge of the picture, and it hides at once when the pointer leaves. It shows the video, the output size, the frames per second and the CPU time of one frame (the group box title does that outside fullscreen).
+In fullscreen the bar is hidden. It shows while the pointer is over the bottom edge of the picture, and it hides at once when the pointer leaves. On a touch screen a tap on the picture shows it for 3 s, and a second tap pauses. While the song is paused it stays. It shows the video, the output size, the frames per second and the CPU time of one frame (the group box title does that outside fullscreen).
+
+## On a phone
+
+The page has a phone layout, `data-layout="mobile"` of SoulWindow. Auto (the default) takes it on a narrow or touch screen. The Theme menu can set Desktop or Mobile. The studio has no phone layout, so `PLAYER_OPTIONS` in `app/src/ui/soulwindow-options.ts` turns it on for the player only.
+
+The page is one column that scrolls: the picture at the width of the screen, the seek bar, the transport, then the other videos. Before Play, the cover is in the place of the picture. The language list, SPEED, BLUR, RES and the project options are in a sheet that the Settings button opens. The buttons of the phone set the volume, so the page shows only Mute.
+
+`attachPlayer()` of SoulWindow does the rest, and swfkit's player uses the same code:
+
+- A tap acts at once. It does not wait for a double click.
+- Safari on iPhone has no fullscreen for a page element. There the frame covers the window.
+- While the song plays on a phone held sideways, the picture covers the whole window. It goes back when the phone is turned back.
+- The screen stays on while the song plays.
 
 ## Loading screen
 

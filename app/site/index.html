@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <title>pve</title>
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="description" content="Music videos that are code. Each one is drawn live in your browser, frame by frame, to the song." />
 <link rel="icon" href="data:," />
 <link rel="stylesheet" href="./player.css" />
@@ -17,21 +17,21 @@
     </a>
     <a class="daw-menu-btn" href="https://github.com/FuouM/probable-video-editor" target="_blank" rel="noopener">Source code</a>
     <div class="daw-menubar-right" id="menu-right">
-      <button class="daw-menu-btn" id="menu-fullscreen" title="Toggle fullscreen (F)">Fullscreen (F)</button>
+      <button class="daw-menu-btn sw-desktop-only" id="menu-fullscreen" title="Toggle fullscreen (F)">Fullscreen (F)</button>
     </div>
   </header>
 
   <div class="group-box pl-monitor">
     <div class="group-box-title">
       <span id="title">pve</span>
-      <strong class="pl-res" id="mon-res"></strong>
-      <span class="sw-muted">&middot;</span>
+      <strong class="pl-res sw-desktop-only" id="mon-res"></strong>
+      <span class="sw-muted sw-desktop-only">&middot;</span>
       <span class="pl-fps" id="mon-fps"></span>
-      <span class="sw-muted">&middot;</span>
-      <span class="sw-muted" id="mon-ms"></span>
+      <span class="sw-muted sw-desktop-only">&middot;</span>
+      <span class="sw-muted sw-desktop-only" id="mon-ms"></span>
     </div>
 
-    <div class="daw-player" id="frame">
+    <div class="daw-player starting" id="frame">
       <div class="daw-player-view">
         <canvas id="c"></canvas>
         <div class="pl-subs" id="subs" hidden></div>
@@ -41,7 +41,7 @@
             <img class="pl-cover" id="cover" alt="" hidden />
             <div class="ds-modal-body pl-dialog-body">
               <p>A music video that is code. Your browser draws every frame live, in time with the song. This is not a video file.</p>
-              <p class="sw-muted">Needs WebGL2. A desktop GPU is best. Pick a lower resolution below if it stutters.</p>
+              <p class="sw-muted">Needs WebGL2. A desktop GPU is best. Pick a lower resolution (RES) if it stutters.</p>
               <div class="pl-videos" id="videos" hidden></div>
               <div id="loader-host"></div>
               <p class="pl-status" id="splash-status"></p>
@@ -58,7 +58,7 @@
       <!-- the seek bar (#seek) is built by player.ts (SoulWindow seekBar) as the first child -->
       <div class="daw-player-controls" id="controls">
         <div class="daw-transport">
-          <div class="daw-transport-group">
+          <div class="daw-transport-group daw-player-main">
             <button class="daw-tbtn" id="btn-start" title="Go to start (Home)" aria-label="Go to start"></button>
             <button class="daw-tbtn" id="btn-prev" title="Previous section (PageUp)" aria-label="Previous section"></button>
             <button class="daw-tbtn daw-tbtn-play" id="btn-play" title="Play / pause (Space)" aria-label="Play"></button>
@@ -75,31 +75,44 @@
           </div>
           <div class="daw-transport-group" id="sub-group" hidden>
             <button class="daw-tbtn pl-cc" id="btn-sub" title="Subtitles (C)" aria-label="Subtitles" aria-pressed="false">CC</button>
-            <select class="input-field ds-select" id="sub-lang" aria-label="Subtitle language" title="Subtitle language"></select>
           </div>
-          <label class="daw-player-field" id="field-video" title="Video" hidden>
-            <span class="sw-muted">VIDEO:</span>
-            <select class="input-field ds-select" id="video" aria-label="Video"></select>
-          </label>
-          <span id="options"></span>
-          <label class="daw-player-field" title="Playback speed ( &lt; and &gt; )">
-            <span class="sw-muted">SPEED:</span>
-            <select class="input-field ds-select" id="speed" aria-label="Playback speed"></select>
-          </label>
-          <label class="daw-player-field" id="field-blur" title="Motion blur: the film's own, where it has it. Costs more GPU time">
-            <span class="sw-muted">BLUR:</span>
-            <select class="input-field ds-select" id="blur" aria-label="Motion blur"></select>
-          </label>
-          <label class="daw-player-field" title="Output resolution (reloads the player at the same time)">
-            <span class="sw-muted">RES:</span>
-            <select class="input-field ds-select" id="res" aria-label="Resolution"></select>
-          </label>
+          <!-- on a phone these are a sheet that #btn-more opens (SoulWindow attachPlayer) -->
+          <div class="daw-player-more">
+            <label class="daw-player-field" id="field-lang" title="Subtitle language" hidden>
+              <span class="sw-muted sw-mobile-only">SUBTITLES:</span>
+              <select class="input-field ds-select" id="sub-lang" aria-label="Subtitle language"></select>
+            </label>
+            <label class="daw-player-field sw-desktop-only" id="field-video" title="Video" hidden>
+              <span class="sw-muted">VIDEO:</span>
+              <select class="input-field ds-select" id="video" aria-label="Video"></select>
+            </label>
+            <span id="options"></span>
+            <label class="daw-player-field" title="Playback speed ( &lt; and &gt; )">
+              <span class="sw-muted">SPEED:</span>
+              <select class="input-field ds-select" id="speed" aria-label="Playback speed"></select>
+            </label>
+            <label class="daw-player-field" id="field-blur" title="Motion blur: the film's own, where it has it. Costs more GPU time">
+              <span class="sw-muted">BLUR:</span>
+              <select class="input-field ds-select" id="blur" aria-label="Motion blur"></select>
+            </label>
+            <label class="daw-player-field" title="Output resolution (reloads the player at the same time)">
+              <span class="sw-muted">RES:</span>
+              <select class="input-field ds-select" id="res" aria-label="Resolution"></select>
+            </label>
+          </div>
           <div class="daw-transport-group">
+            <button class="daw-tbtn daw-player-more-btn" title="Settings"></button>
             <button class="daw-tbtn" id="btn-full" title="Fullscreen (F)" aria-label="Fullscreen"></button>
           </div>
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- the other videos under the picture on a phone; elsewhere the VIDEO list has them -->
+  <div class="group-box group-box--flush pl-more sw-mobile-only" id="more" hidden>
+    <div class="group-box-title"><span>Videos</span></div>
+    <div class="group-box-body pl-videos" id="more-videos"></div>
   </div>
 </div>
 <script>
