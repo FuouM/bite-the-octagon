@@ -864,7 +864,7 @@ const COMMANDS: Record<string, Command> = {
           if (missing) throw new CliError({ rule: 'library', message: `no asset '${missing}'`, fix: 'pve assets list' });
           const made = rest.map((id) => makeIntra(ref, lib.assets.find((x) => x.id === id)!, { force: a.values.force === true }));
           if (json) print(made);
-          else for (const r of made) console.log(`${r.id}: ${r.made ? 'made' : 'current'} ${r.frames} frames ${r.width}x${r.height} at ${r.fps[0]}/${r.fps[1]} fps, ${size(r.bytes)} in ${r.folder}`);
+          else for (const r of made) console.log(`${r.id}: ${r.made ? 'made' : 'current'} ${r.frames} frames ${r.width}x${r.height} at ${r.fps[0]}/${r.fps[1]} fps${r.alpha ? ' with alpha' : ''}, ${size(r.bytes)} in ${r.folder}`);
           return EXIT.ok;
         }
         case 'pack':

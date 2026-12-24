@@ -642,7 +642,7 @@ How it works: each version runs in its own hidden frame (`app/src/character/fram
 
 A scene shows a footage asset frame-exact by song time with `footageLayer` (`@pve/engine/footage`). The same song time always gives the same frame and the same pixels, in stills, in exports and in any render order.
 
-1. Run `pve assets intra <id> -p <project>`. It encodes the footage with ffmpeg to an all-intra H.264 stream (every frame is a key frame with its own SPS and PPS, 8-bit 4:2:0, BT.709, at most 1920 px wide, at the exact frame rate of the asset). It writes `intra.h264` and its index `intra.json` (codec, size, fps, the byte range and the time of each frame) to the cache folder of the asset, `out/cache/assets/<sha[0:2]>/<sha>/`. Git ignores that folder. `--force` makes the pack again.
+1. Make the intra pack. The commands that open a page (`still`, `look`, `render` and the others) make the missing packs of the footage of their clips, once per file. For the studio, run `pve assets intra <id> -p <project>` or use the Library pane. The pack is an all-intra H.264 stream from ffmpeg (every frame is a key frame with its own SPS and PPS, 8-bit 4:2:0, BT.709, at most 1920 px wide, at the exact frame rate of the asset). ffmpeg writes `intra.h264` and its index `intra.json` (codec, size, fps, the byte range and the time of each frame) to the cache folder of the asset, `out/cache/assets/<sha[0:2]>/<sha>/`. Git ignores that folder. `--force` makes the pack again.
 2. In `init`, ask for a layer. In `render`, ask for the texture of the frame time.
 
 ```ts
@@ -653,7 +653,7 @@ import { Scene, type Frame } from '@pve/engine/scene';
 export default class Footage extends Scene {
   private layer!: FootageLayer;
   async init() {
-    // footage time = (song time - offset) * speed
+    // footage time = in + (song time - offset) * speed
     this.layer = await footageLayer(this.ctx, 'teto-dance', { offset: this.ctx.start, speed: 1 });
   }
   render(f: Frame, out: THREE.WebGLRenderTarget) {
@@ -662,9 +662,15 @@ export default class Footage extends Scene {
 }
 ```
 
-- The frame at song time `t` is `floor((t - offset) * speed * fps + 1e-6)`, clamped to the first and the last frame. The default offset is the start of the clip.
+- The frame at song time `t` is `floor((t - offset) * speed * fps + 1e-6)`, counted from the first frame of the part in use. The default offset is the start of the clip.
+- `in` and `out` (footage seconds) use a part of the footage. The frame that starts at `out` does not show. `repeat` says what shows outside the part: `hold` (the default: the first or the last frame), `loop`, or `pingpong` (back and forth).
+- `remap: (t) => seconds` takes the place of `offset` and `speed`: it gives the seconds after `in` for a song time. Use it for a speed ramp, a freeze or a jump on each beat. It must be a pure function of `t`. Motion blur gets every frame that the span of a frame shows, also across a loop point or a jump.
 - `layer.texture(t)` is a linear RGB texture of the footage size. The layer holds one frame at a time: a second call for another frame draws over the first texture. Make two layers to show two frames at once.
 - The page decodes a frame with WebCodecs (the software decoder) from its own bytes. H.264 decoding is exact, and a shader converts the planes to RGB. A decode is asynchronous, so the engine decodes before the frame: every caller of `Engine.render` first awaits `Engine.prepare(t)` (the CLI, the exports and the benchmarks do). A live loop (the studio, the player) calls `Engine.liveReady(t)` and renders when it returns true. A scene registers its own asynchronous step with `ctx.beforeFrame(hook)`.
+- Transparency: ProRes 4444, QuickTime Animation, and VP8 or VP9 WebM with alpha keep it. The pack holds the alpha as a second picture below the colour, so its frames are twice as tall. `layer.alpha` is true, and the texture has premultiplied colour: draw it with `{ mode: 'normal', premult: false }`.
+- Colour: HD footage that names no YCbCr matrix is read as BT.709, SD footage as BT.601. HDR footage (PQ, HLG) becomes SDR, with diffuse white at 203 nits and a tone curve for the highlights. Its whites come out a little darker than in an SDR file. This needs an ffmpeg with the `zscale` filter.
+- The post pass changes the colours of footage as it does for each scene. To keep the colours of the file, return `{ ...NO_FILM_POST, tone: 0 }` (`@pve/engine/post`) from `render`.
+- Variable frame rate: when the base rate of the file is only the tick of its clock (such as 1000 fps in a screen recording), the pack gets the lowest usual rate that is not below the average rate.
 - Without a current pack, `footageLayer` throws an error that names `pve assets intra <id>`.
 - Do not show footage in a stateful scene: its preroll renders frames that `Engine.prepare` did not decode.
 - The static site carries no intra packs: they are large, and footage can show private people. `site-data.ts` fails when a clip uses a footage asset.

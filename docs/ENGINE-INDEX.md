@@ -711,14 +711,16 @@ The volumes of a figure body and its clothes (`Vol`): lathes in a bone frame (a 
 
 Footage in the picture, frame-exact by song time. `pve assets intra <id>` encodes a footage asset to an all-intra H.264 stream: every frame is a key frame with its own parameter sets, so one frame decodes from its own bytes alone. The inde…
 
-- fn `rangeSource(url: string): ByteSource` footage.ts:36 — A ByteSource over HTTP range requests (the dev server's asset cache route answers them).
-- class `class Footage` footage.ts:60 — The decoded frames of one intra stream: a small cache of 8-bit 4:2:0 planes (Y, then U, then V, without paddi…
-  - width, height, keep, count, frameAt(), has(), planes(), need(), close()
-- fn `openFootage(intra: AssetIntra, name: string): Promise<Footage>` footage.ts:196 — The footage of an intra pack, shared by every layer of the page that shows it.
-- class `class FootageLayer` footage.ts:262 — One footage asset on screen: the frame of a song time as a linear RGB texture of the footage's size.
-  - rt, offset, speed, ahead, width, height, frame(), prepare(), texture(), dispose()
-- fn `footageLayer(ctx: SceneCtx, id: string, o: FootageOptions = {}): Promise<FootageLayer>` footage.ts:344 — Footage asset `id` on screen in a clip.
-- types: `IntraIndex` :17, `ByteSource` :33, `FootageOptions` :214
+- fn `rangeSource(url: string): ByteSource` footage.ts:38 — A ByteSource over HTTP range requests (the dev server's asset cache route answers them).
+- class `class Footage` footage.ts:62 — The decoded frames of one intra stream: a small cache of 8-bit 4:2:0 planes (Y, then U, then V, without paddi…
+  - width, height, alpha, codedHeight, keep, count, frameAt(), has(), planes(), need(), release(), close()
+- fn `openFootage(intra: AssetIntra, name: string): Promise<Footage>` footage.ts:210 — The footage of an intra pack, shared by every layer of the page that shows it.
+- fn `repeatFrame(n: number, count: number, repeat: FootageRepeat): number` footage.ts:252 — Frame `n` counted from the first frame of a part of `count` frames -> the frame of the part to show (0 to cou…
+- fn `framesIn(frame: (t: number) => number, from: number, to: number): number[]` footage.ts:267 — Every frame that `frame` gives in song times [from, to]: the sub-frames of motion blur ask for any time of th…
+- class `class FootageLayer` footage.ts:332 — One footage asset on screen: the frame of a song time as a linear RGB texture of the footage's size.
+  - rt, offset, speed, ahead, first, count, repeat, width, height, alpha, frame(), prepare(), texture(), dispose()
+- fn `footageLayer(ctx: SceneCtx, id: string, o: FootageOptions = {}): Promise<FootageLayer>` footage.ts:434 — Footage asset `id` on screen in a clip.
+- types: `IntraIndex` :17, `ByteSource` :35, `FootageRepeat` :229, `FootageOptions` :232
 
 ## @pve/engine/frost
 
