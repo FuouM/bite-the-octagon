@@ -217,13 +217,118 @@
     padding-bottom: 12px;
   }
 
-  @media (max-width: 720px) {
-    #chip-section,
-    .daw-player-field span {
+  #options {
+    display: contents;
+  }
+
+  /* ---- the phone layout (data-layout='mobile', SoulWindow's layout switch): one column that scrolls, the picture at the
+     width of the screen with the transport under it (SoulWindow's .daw-player), then the other videos */
+  [data-layout='mobile'] .daw-app {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+  [data-layout='mobile'] a.daw-brand {
+    min-height: 44px;
+  }
+  [data-layout='mobile'] .pl-monitor {
+    flex: none;
+    min-height: 0;
+    margin: 0 0 12px;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  }
+  /* held sideways, the title gives its height to the picture */
+  @media (max-height: 550px) {
+    [data-layout='mobile'] .pl-monitor > .group-box-title {
       display: none;
     }
-    .daw-player-vol {
-      width: 56px;
-    }
+  }
+  [data-layout='mobile'] .pl-more {
+    margin: 0 max(12px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  /* the videos: one row each, the cover at the left */
+  [data-layout='mobile'] .pl-videos {
+    flex-direction: column;
+    gap: 0;
+    margin: 0;
+  }
+  [data-layout='mobile'] .pl-card {
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 14px;
+    border: 0;
+    border-bottom: 1px solid var(--sys-border-medium);
+    background: none;
+    color: var(--sys-control-text);
+    font: var(--font-md) var(--sw-font-ui);
+  }
+  [data-layout='mobile'] .pl-card:last-child {
+    border-bottom: 0;
+  }
+  [data-layout='mobile'] .pl-card.current {
+    background: var(--sys-hover-bg);
+    box-shadow: inset 3px 0 0 var(--sys-highlight-bg);
+  }
+  [data-layout='mobile'] :is(.pl-card img, .pl-card-blank) {
+    flex: none;
+    width: 112px;
+  }
+
+  /* a project's own subtitles scale with the picture: not below a size that can be read */
+  [data-layout='mobile'] .pl-subs.styled {
+    font-size: max(var(--sub-size), 14px);
+    line-height: max(var(--sub-row), 18px);
+  }
+
+  /* the start screen is a part of the page, not a dialog over a small picture: the cover where the picture will be, then
+     Play, then the text and the loading screen */
+  [data-layout='mobile'] .daw-player.starting > .daw-player-controls {
+    display: none;
+  }
+  [data-layout='mobile'] .daw-player.starting > .daw-player-view {
+    aspect-ratio: auto;
+    max-height: none;
+    container-type: normal;
+  }
+  [data-layout='mobile'] .pl-dialog-wrap {
+    position: static;
+    display: block;
+    padding: 0;
+  }
+  [data-layout='mobile'] .pl-dialog {
+    position: relative; /* over the canvas */
+    height: auto;
+    max-height: none;
+  }
+  [data-layout='mobile'] .daw-player:not(.choose) .pl-dialog :is(.ds-modal-header, .pl-videos) {
+    display: none;
+  }
+  [data-layout='mobile'] .pl-dialog .pl-cover:not([hidden]) {
+    display: block;
+    flex: none;
+    max-height: 60dvh;
+    object-fit: contain;
+  }
+  [data-layout='mobile'] .pl-dialog > .ds-modal-footer {
+    order: 1;
+    padding: 12px 14px 0;
+    border: 0;
+    background: none;
+  }
+  [data-layout='mobile'] .pl-dialog > .pl-dialog-body {
+    order: 2;
+  }
+  [data-layout='mobile'] .pl-dialog .pl-status:empty {
+    display: none;
+  }
+  [data-layout='mobile'] .daw-player.choose .pl-dialog-body {
+    padding: 0;
+  }
+  [data-layout='mobile'] .daw-player.choose .pl-dialog-body > p {
+    margin: 12px 14px;
   }
 }

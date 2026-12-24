@@ -26,7 +26,7 @@
     "codemirror": "^6.0.2",
     "marked": "^18.2.1",
     "opentype.js": "^2.0.0",
-    "soulwindow": "github:FuouM/soulwindow#v1.2.0",
+    "soulwindow": "github:FuouM/soulwindow#77a1eabc0024e5096ac7c84a23a439d9d019dc38",
     "swfkit": "github:FuouM/swfkit#5b0054b3e28b0a34cb6c43f6a6b6cdb1e19a45d1",
     "three": "^0.186.0"
   }

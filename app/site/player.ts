@@ -16,7 +16,7 @@ import { lineAt, type SubLine, type SubTrack, type Subtitles } from '../src/subt
 import { Loader } from '../src/ui/loader';
 import { StudioAudioEngine } from '../src/ui/audio';
 import { themeMenu } from '../src/ui/soulwindow';
-import { formatTime as fmt, TRANSPORT_ICONS as ICON } from 'soulwindow/runtime';
+import { attachPlayer, formatTime as fmt, TRANSPORT_ICONS as ICON } from 'soulwindow/runtime';
 import { timeSeek } from 'soulwindow/vanilla';
 import { DOWNLOAD, failedUrls } from './failure';
 
@@ -90,11 +90,11 @@ function loadFailed(urls: string[]) {
   void window.pveLoadFailure(urls);
 }
 
-/** The cards of the videos in the start dialog (only with more than one). */
+/** The cards of the videos in the start dialog, and under the player on a phone (only with more than one). */
 function showVideos(videos: SiteProject[], current: string, always = false) {
-  const el = $('videos');
-  el.hidden = !always && videos.length < 2;
-  el.innerHTML = videos
+  $('videos').hidden = !always && videos.length < 2;
+  $('more').hidden = !current || videos.length < 2;
+  $('videos').innerHTML = $('more-videos').innerHTML = videos
     .map((v) => `<a class="pl-card${v.id === current ? ' current' : ''}" href="${esc(videoUrl(v.id))}" title="${esc(v.title)}">${v.thumbnail ? `<img src="${DATA}${v.id}/thumbnail.jpg" alt="" loading="lazy" />` : '<span class="pl-card-blank"></span>'}<span>${esc(v.title)}</span></a>`)
     .join('');
 }
@@ -322,34 +322,9 @@ async function main() {
     });
   }
 
-  // fullscreen takes the frame (picture and transport). Safari on iPhone has no element fullscreen.
-  const canFull = typeof frame.requestFullscreen === 'function';
-  btnFull.hidden = !canFull;
-  $('menu-fullscreen').hidden = !canFull;
-  const toggleFull = () => {
-    if (!canFull) return;
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void frame.requestFullscreen();
-  };
-  btnFull.addEventListener('click', toggleFull);
-  $('menu-fullscreen').addEventListener('click', toggleFull);
-  document.addEventListener('fullscreenchange', () => {
-    btnFull.innerHTML = document.fullscreenElement ? ICON.fsOff : ICON.fsOn;
-    btnFull.setAttribute('aria-label', document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen');
-  });
-  btnFull.innerHTML = ICON.fsOn;
-
-  // a click on the picture plays or pauses, a double click toggles fullscreen
-  let clickTimer = 0;
-  canvas.addEventListener('click', () => {
-    if (!splash.hidden) return;
-    clearTimeout(clickTimer);
-    clickTimer = window.setTimeout(toggle, 220);
-  });
-  canvas.addEventListener('dblclick', () => {
-    clearTimeout(clickTimer);
-    toggleFull();
-  });
+  // a click or a tap on the picture, fullscreen (it takes the frame: picture and transport) and the settings sheet of a phone
+  const player = attachPlayer(frame, { fullButton: btnFull, onToggle: () => { if (splash.hidden) toggle(); } });
+  $('menu-fullscreen').addEventListener('click', player.toggleFull);
 
   // resolution: the page reloads at the same song time
   const res = $<HTMLSelectElement>('res');
@@ -412,7 +387,7 @@ async function main() {
       tracks = s.tracks;
       subTrack = tracks.find((x) => x.id === store.get(`sub.${id}`)) ?? tracks[0]!;
       subLang.innerHTML = tracks.map((x) => `<option value="${x.id}"${x === subTrack ? ' selected' : ''}>${esc(x.label)}</option>`).join('');
-      subLang.hidden = tracks.length < 2;
+      $('field-lang').hidden = tracks.length < 2;
       subGroup.hidden = false;
       applySub();
     })
@@ -478,7 +453,7 @@ async function main() {
     else if (k === 'ArrowUp') setVolume(volume + 0.1);
     else if (k === 'ArrowDown') setVolume(volume - 0.1);
     else if (k === 'm') btnMute.click();
-    else if (k === 'f') toggleFull();
+    else if (k === 'f') player.toggleFull();
     else if (k === 'l') btnLoop.click();
     else if (k === 'c') btnSub.click();
     else if (k === '<') stepSpeed(-1);
@@ -523,6 +498,7 @@ async function main() {
 
     if (shownPlaying !== audio.playing) {
       shownPlaying = audio.playing;
+      player.setPlaying(shownPlaying);
       btnPlay.innerHTML = shownPlaying ? ICON.pause : ICON.play;
       btnPlay.classList.toggle('daw-on', shownPlaying);
       btnPlay.setAttribute('aria-label', shownPlaying ? 'Pause' : 'Play');
@@ -553,6 +529,7 @@ async function main() {
   splashPlay.textContent = startAt > 0 ? 'Resume' : 'Play';
   splashPlay.addEventListener('click', () => {
     splash.hidden = true;
+    frame.classList.remove('starting');
     void play();
   });
   splashPlay.focus();
