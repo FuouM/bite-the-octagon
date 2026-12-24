@@ -267,12 +267,16 @@ export const chunkFrames = (workers: number, cap: number): number => Math.max(8,
 /** The frames of the next chunk with `left` frames to give: short chunks at the end, so that the workers end together. */
 export const nextChunk = (chunk: number, left: number, workers: number): number => Math.min(chunk, Math.max(8, Math.ceil(left / (2 * workers))));
 
-/** Contiguous runs [a, b) of sorted segments. */
-function runs(segs: Segment[]): [number, number][] {
+/**
+ * Contiguous runs [a, b) of sorted segments: no chunk goes over the end of a run. With `webcodecs` each segment is a run of
+ * its own. A page starts each chunk with a key frame, and a segment file that starts with another frame loses all frames up
+ * to its next key frame.
+ */
+export function runs(segs: readonly Segment[], webcodecs = false): [number, number][] {
   const out: [number, number][] = [];
   for (const s of segs) {
     const last = out[out.length - 1];
-    if (last && last[1] === s.f0) last[1] = s.f1;
+    if (!webcodecs && last && last[1] === s.f0) last[1] = s.f1;
     else out.push([s.f0, s.f1]);
   }
   return out;
@@ -421,7 +425,7 @@ async function streamFrames(
   o: FramesOptions, segs: Segment[], stats: FrameLine[], hooks: { start(): void; done(s: Segment): void; revoke(): void },
 ): Promise<NonNullable<RenderResult['page']>> {
   const OW = 1920 * o.scale, OH = 1080 * o.scale;
-  const rs = runs(segs);
+  const rs = runs(segs, o.webcodecs);
   const order = segs.flatMap((s) => Array.from({ length: s.f1 - s.f0 }, (_, i) => s.f0 + i));
   const total = order.length;
   const segOf = (n: number) => segs.find((s) => n >= s.f0 && n < s.f1)!;
