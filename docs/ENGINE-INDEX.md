@@ -37,7 +37,7 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
 - const `BENCH: readonly EffectBench[]` bench/registry.ts:78
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:87 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:88 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -711,22 +711,42 @@ The volumes of a figure body and its clothes (`Vol`): lathes in a bone frame (a 
 
 Footage in the picture, frame-exact by song time. `pve assets intra <id>` encodes a footage asset to an H.264 stream with a key frame every `gop` frames and no B-frames, so any frame decodes from the key frame before it, and playback decod…
 
-- fn `rangeSource(url: string): ByteSource` footage.ts:41 — A ByteSource over HTTP range requests (the dev server's asset cache route answers them).
-- fn `webSource(url: string, size: number, get: typeof fetch = fetch): ByteSource` footage.ts:59 — A ByteSource for a file on the internet, where each request takes long: it reads blocks of 256 kB, keeps them…
-- fn `splitChroma(uv: Uint8Array, out: Uint8Array)` footage.ts:110 — The interleaved chroma of NV12 (a hardware decoder gives it) -> the U plane, then the V plane.
-- fn `decodePlan(list: readonly number[], at: number, gop: number): { feed: number[]; keep: number[] }` footage.ts:133 — What the decoder gets to show the frames of `list` (sorted) when the last frame it got is `at` (-1: none): th…
-- fn `nextBatch(missing: readonly (readonly [number, number])[], t: number, at: number, gop: number): number[]` footage.ts:156 — The frames to decode next in the background, from the `missing` frames in the order of their first use ([fram…
-- class `class Footage` footage.ts:167 — The decoded frames of one intra stream: a small cache of 8-bit 4:2:0 planes (Y, then U, then V, without paddi…
+- fn `rangeSource(url: string): ByteSource` footage.ts:43 — A ByteSource over HTTP range requests (the dev server's asset cache route answers them).
+- fn `webSource(url: string, size: number, get: typeof fetch = fetch): ByteSource` footage.ts:61 — A ByteSource for a file on the internet, where each request takes long: it reads blocks of 256 kB, keeps them…
+- fn `splitChroma(uv: Uint8Array, out: Uint8Array)` footage.ts:112 — The interleaved chroma of NV12 (a hardware decoder gives it) -> the U plane, then the V plane.
+- fn `decodePlan(list: readonly number[], at: number, gop: number): { feed: number[]; keep: number[] }` footage.ts:135 — What the decoder gets to show the frames of `list` (sorted) when the last frame it got is `at` (-1: none): th…
+- fn `nextBatch(missing: readonly (readonly [number, number])[], t: number, at: number, gop: number): number[]` footage.ts:158 — The frames to decode next in the background, from the `missing` frames in the order of their first use ([fram…
+- class `class Footage` footage.ts:169 — The decoded frames of one intra stream: a small cache of 8-bit 4:2:0 planes (Y, then U, then V, without paddi…
   - width, height, alpha, codedHeight, keep, count, frameAt(), has(), planes(), need(), ahead(), release(), close()
-- fn `openFootage(pack: AssetIntra, name: string): Promise<Footage>` footage.ts:398 — The footage of an intra pack, shared by every layer of the page that shows it.
-- fn `repeatFrame(n: number, count: number, repeat: FootageRepeat): number` footage.ts:445 — Frame `n` counted from the first frame of a part of `count` frames -> the frame of the part to show (0 to cou…
-- fn `framesIn(frame: (t: number) => number, from: number, to: number): number[]` footage.ts:465 — Every frame that `frame` gives in song times [from, to]: the sub-frames of motion blur ask for any time of th…
-- class `class FootageLayer` footage.ts:545 — One footage asset on screen: the frame of a song time as a linear RGB texture of the footage's size.
+- fn `openFootage(pack: AssetIntra, name: string): Promise<Footage>` footage.ts:400 — The footage of an intra pack, shared by every layer of the page that shows it.
+- fn `repeatFrame(n: number, count: number, repeat: FootageRepeat): number` footage.ts:447 — Frame `n` counted from the first frame of a part of `count` frames -> the frame of the part to show (0 to cou…
+- fn `framesIn(frame: (t: number) => number, from: number, to: number): number[]` footage.ts:467 — Every frame that `frame` gives in song times [from, to]: the sub-frames of motion blur ask for any time of th…
+- class `class FootageLayer` footage.ts:547 — One footage asset on screen: the frame of a song time as a linear RGB texture of the footage's size.
   - rt, offset, speed, ahead, first, count, repeat, width, height, alpha, frame(), prepare(), texture(), dispose()
-- fn `footageLayer(ctx: SceneCtx, id: string, o: FootageOptions = {}): Promise<FootageLayer>` footage.ts:687 — Footage asset `id` on screen in a clip.
-- fn `planesToRgba(b: Uint8Array, w: number, h: number, alpha: boolean, px = new Uint8ClampedArray(w * h * 4)): Uint8ClampedArray<ArrayBuffer>` footage.ts:707 — The planes of a decoded frame (Footage.planes) `w` x `h` px -> sRGB pixels with straight alpha: the picture t…
-- fn `footageFrames(ctx: Pick<SceneCtx, 'asset' | 'assetInfo'>, id: string, o: { frames?: readonly number[] } = {}): Promise<FootageFrames>` footage.ts:749 — Loads single frames of footage asset `id` (`frames`: their numbers, default all) for a picture that a scene p…
-- types: `IntraIndex` :18, `ByteSource` :38, `FootageRepeat` :422, `FootageOptions` :425, `FootageFrames` :732
+- fn `footageLayer(ctx: SceneCtx, id: string, o: FootageOptions = {}): Promise<FootageLayer>` footage.ts:689 — Footage asset `id` on screen in a clip.
+- fn `footageFrames(ctx: Pick<SceneCtx, 'asset' | 'assetInfo'>, id: string, o: { frames?: readonly number[]; trim?: boolean } = {}): Promise<FootageFrames>` footage.ts:732 — Loads single frames of footage asset `id` (`frames`: their numbers, default all) for a picture that a scene p…
+- types: `IntraIndex` :20, `ByteSource` :40, `FootageRepeat` :424, `FootageOptions` :427, `FootageFrames` :712
+
+## @pve/engine/footagepicture
+
+The pictures of footageFrames: the planes of a decoded frame -> an ImageBitmap. The conversion of one 1080p frame takes tens of milliseconds, so it runs in a worker: pictures that load while the song plays do not hold up the page. The pixe…
+
+- fn `framePicture(b: Uint8Array | ImageBitmap, w: number, h: number, alpha: boolean, trim: number | null): Promise<FramePicture>` footagepicture.ts:45 — The picture of a frame.
+- types: `FramePicture` :7
+
+## @pve/engine/footagepixels
+
+The pixels of a decoded footage frame for a Canvas2D picture: the conversion and the search for the part that shows. No imports: the worker of footageFrames (footagepixels.worker.ts) runs this file off the main thread.
+
+- fn `planesToRgba(b: Uint8Array, w: number, h: number, alpha: boolean, px = new Uint8ClampedArray(w * h * 4)): Uint8ClampedArray<ArrayBuffer>` footagepixels.ts:8 — The planes of a decoded frame (Footage.planes) `w` x `h` px -> sRGB pixels with straight alpha: the picture t…
+- fn `opaqueBox(px: Uint8ClampedArray, w: number, h: number, pad = 0): PixelBox` footagepixels.ts:37 — The part of an RGBA picture `w` x `h` that is not clear (an alpha of 1 in 255 is noise of the encoder), with …
+- types: `PixelBox` :30
+
+## @pve/engine/footagepixels.worker
+
+The worker of footageFrames: the planes of a decoded frame -> an ImageBitmap, off the main thread (footagepicture.ts starts it).
+
+- types: `PictureJob` :4, `PictureDone` :5
 
 ## @pve/engine/frost
 
@@ -765,17 +785,17 @@ GL plumbing on top of three.js: HDR render targets, fullscreen shader passes, a 
 - class `class GlitchPass` gl.ts:218 — Fullscreen digital glitch, slice displacement, and RGB split post-effect.
   - render(), dispose()
 - fn `scaleContext2D(c: CanvasRenderingContext2D, s: number)` gl.ts:263 — Make a 2D context draw in logical px on a backing store `s` times larger: a base transform of `s`, and setTra…
-- fn `setLayerRenderer(r: THREE.WebGLRenderer)` gl.ts:292 — Engine: the renderer that `Layer2D` layers with `gpu: true` decode on.
-- class `class Layer2D` gl.ts:331 — A 1920x1080 (logical) Canvas2D surface uploaded as an sRGB texture (decoded to linear when sampled).
-  - canvas, ctx, texture, clear(), upload(), dispose()
-- fn `makeCanvas(w = W, h = H, scale = SCALE, o: { readback?: boolean } = {}): { cv: HTMLCanvasElement; c: CanvasRenderingContext2D }` gl.ts:400 — A scaled Canvas2D and context for CPU-side rasterization.
-- fn `canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, o: { anisotropy?: number; wrapS?: THREE.Wrapping; repeat?: [number, …` gl.ts:412 — A texture of a picture that `draw` paints once on a new w x h canvas (device px, no scale), in sRGB colours.
-- fn `clearRT(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget | null, rgb: [number, number, number] = [0, 0, 0], a = 1)` gl.ts:429 — Clear a render target to a linear colour.
-- const `MISSING_CELLS = 8` gl.ts:441 — Default cells along the longest side of a mesh.
-- fn `missingMaterial(cell: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial` gl.ts:450 — Object-space unlit magenta and black (#ff00ff / #000000) checkerboard material.
-- fn `cellOfMesh(mesh: THREE.Mesh): number` gl.ts:479 — The cell size of a mesh: its longest object-space side over `MISSING_CELLS`.
-- fn `setMissing(root: THREE.Object3D, on: boolean, cell?: number)` gl.ts:493 — Swaps the materials of every mesh under `root` for the missing-texture checker, or back to the ones they had.
-- fn `missingAt(root: THREE.Object3D, spans: readonly (readonly [number, number])[], t: number, cell?: number)` gl.ts:510 — `setMissing` from time spans `[from, to)`: the object shows the checker while t is in a span.
+- fn `setLayerRenderer(r: THREE.WebGLRenderer)` gl.ts:294 — Engine: the renderer that `Layer2D` layers with `gpu: true` decode on.
+- class `class Layer2D` gl.ts:336 — A 1920x1080 (logical) Canvas2D surface uploaded as an sRGB texture (decoded to linear when sampled).
+  - canvas, ctx, texture, clear(), upload(), drawTo(), dispose()
+- fn `makeCanvas(w = W, h = H, scale = SCALE, o: { readback?: boolean } = {}): { cv: HTMLCanvasElement; c: CanvasRenderingContext2D }` gl.ts:422 — A scaled Canvas2D and context for CPU-side rasterization.
+- fn `canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, o: { anisotropy?: number; wrapS?: THREE.Wrapping; repeat?: [number, …` gl.ts:434 — A texture of a picture that `draw` paints once on a new w x h canvas (device px, no scale), in sRGB colours.
+- fn `clearRT(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget | null, rgb: [number, number, number] = [0, 0, 0], a = 1)` gl.ts:451 — Clear a render target to a linear colour.
+- const `MISSING_CELLS = 8` gl.ts:463 — Default cells along the longest side of a mesh.
+- fn `missingMaterial(cell: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial` gl.ts:472 — Object-space unlit magenta and black (#ff00ff / #000000) checkerboard material.
+- fn `cellOfMesh(mesh: THREE.Mesh): number` gl.ts:501 — The cell size of a mesh: its longest object-space side over `MISSING_CELLS`.
+- fn `setMissing(root: THREE.Object3D, on: boolean, cell?: number)` gl.ts:515 — Swaps the materials of every mesh under `root` for the missing-texture checker, or back to the ones they had.
+- fn `missingAt(root: THREE.Object3D, spans: readonly (readonly [number, number])[], t: number, cell?: number)` gl.ts:532 — `setMissing` from time spans `[from, to)`: the object shows the checker while t is in a span.
 - types: `BlendMode` :160, `GlitchOptions` :202
 
 ## @pve/engine/glsl/common
