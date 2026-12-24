@@ -22,7 +22,7 @@ import type { PaintLimb } from '../clothpaint';
 import type { SortPiece } from '../depthsort';
 import { lerp3, type Lathe, type V3, type Xf } from '../puppet';
 import type { RigParam, RigProbe } from '../rig';
-import type { Body, FigurePose, Lag, Rig } from './body';
+import type { Body, FigureMotion, FigurePose, Lag, Rig } from './body';
 import type { Surf } from './gpu';
 import type { Ink } from './ink';
 import type { FigureStyle, RGB } from './style';
@@ -123,6 +123,8 @@ export interface FigureSolve<P extends FigurePose = FigurePose, A extends object
   p: P;
   lag: Lag<K>;
   t: number;
+  /** The recent motion, for a part that replays it (`solveStrands` of `strands`). None: the figure stands in its pose. */
+  motion?: FigureMotion<P>;
   vols: readonly Vol[];
   coarse: boolean;
   ch: Channels;

@@ -36,8 +36,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:76
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:85 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:77
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:86 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -608,7 +608,7 @@ The part contract of a figure: what a part (a garment, the hair, the face, the b
 - const `HAIR_DEPTH = channel<{ front: number; back: number }>('hairDepth')` figure/part.ts:83 — GPU draw: the depth in front of all that draws over the head and the depth behind the body (the hair gives it…
 - fn `armPush(f: GpuFrame, layer: number, E: V3, W: V3): number` figure/part.ts:101 — How far an arm comes toward the camera on the GPU (the sleeves' and the hands' `push`): an arm on the top dra…
 - fn `sortCaps(a: V3, b: V3, ra: number, rb: number, n: number): SortPiece[]` figure/part.ts:107 — The capsule a..b (radius ra at a, rb at b) as `n` pieces for a depth-sorted pass (`PieceJoin.sort`).
-- types: `PartTag` :35, `Channel` :44, `HeadMeshesGL` :86, `FigureSolve` :120, `PieceJoin` :132, `PartPiece` :149, `Paint2D` :160, `GpuBuild` :166, `GpuFrame` :178, `PartGpu` :216, `Part` :223
+- types: `PartTag` :35, `Channel` :44, `HeadMeshesGL` :86, `FigureSolve` :120, `PieceJoin` :134, `PartPiece` :151, `Paint2D` :162, `GpuBuild` :168, `GpuFrame` :180, `PartGpu` :218, `Part` :225
 
 ## @pve/engine/figure/proportions
 
@@ -1144,6 +1144,13 @@ Storyboard card (DESIGN 6.4): what a clip without a scene renders. It shows the 
 - class `class StoryboardCard extends Scene` storyboard.ts:18
   - render(), dispose()
 - types: `StoryboardParams` :14
+
+## @pve/engine/strands
+
+Strands: hair (locks, tails, an ahoge), ribbons, tassels and cords that hang on a moving root. Each strand is a line of points with a rest curve in the space of its root (a head). It bends along its length, trails when the root moves, blow…
+
+- fn `solveStrands(strands: readonly Strand[], at: (t: number) => StrandFrame, t: number, o: StrandOpts = {}): V3[][]` strands.ts:184 — The points of `strands` at time t, in the space of the root at t (put them in the world with the root that dr…
+- types: `Strand` :20, `StrandFrame` :39, `StrandOpts` :48
 
 ## @pve/engine/stroke
 
