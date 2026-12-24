@@ -1,14 +1,15 @@
-// Benchmarks of the footage layer (footage.ts) on a 1920x1080 all-intra H.264 stream that the page encodes at setup
-// (WebCodecs VideoEncoder, every frame a key frame). `decode`: one frame that is not decoded yet: the software decode, the
+// Benchmarks of the footage layer (footage.ts) on a 1920x1080 H.264 stream that the page encodes at setup
+// (WebCodecs VideoEncoder, one key frame per FRAMES). `decode`: the next frame of a play, not decoded yet: the software decode, the
 // copy of its planes, their upload and the YUV to linear RGB pass (the wall time holds the decode). `upload`: a frame that
 // is decoded: the upload and the pass only (what a frame costs when the footage holds a frame over several video frames
 // or the decode ran ahead). `alpha`: as `decode`, for footage with transparency (the coded picture is twice as tall).
+// `jump`: a frame at the end of a group with nothing decoded: the decode of the whole group (a seek at its slowest).
 import type * as THREE from 'three';
 import type { Footage, FootageLayer, IntraIndex } from './footage';
 import { defineBench } from './bench/kit';
 import type { EffectBench } from './bench/types';
 
-const W = 1920, H = 1080, FRAMES = 6, FPS: [number, number] = [30, 1];
+const W = 1920, H = 1080, FRAMES = 15, FPS: [number, number] = [30, 1];
 
 interface FootageBenchState {
   footage: Footage;
@@ -16,7 +17,7 @@ interface FootageBenchState {
   i: number;
 }
 
-/** An all-intra stream of FRAMES moving frames in memory, and its index. With `alpha`, a moving disc below each picture. */
+/** A stream of FRAMES moving frames in memory, the first one a key frame, and its index. With `alpha`, a moving disc below each picture. */
 async function intraStream(alpha: boolean): Promise<{ index: IntraIndex; bytes: Uint8Array }> {
   const canvas = new OffscreenCanvas(W, alpha ? 2 * H : H), c = canvas.getContext('2d')!;
   const chunks: Uint8Array[] = [];
@@ -52,7 +53,7 @@ async function intraStream(alpha: boolean): Promise<{ index: IntraIndex; bytes: 
       c.fill();
     }
     const vf = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6 * FPS[1]) / FPS[0]) });
-    enc.encode(vf, { keyFrame: true });
+    enc.encode(vf, { keyFrame: i === 0 });
     vf.close();
   }
   await enc.flush();
@@ -66,7 +67,7 @@ async function intraStream(alpha: boolean): Promise<{ index: IntraIndex; bytes: 
     frames.push([off, b.length, Math.round((i * 1e6 * FPS[1]) / FPS[0])]);
     off += b.length;
   }
-  return { index: { v: 1, codec, width: W, height: H, ...(alpha ? { alpha: true as const } : {}), fps: FPS, matrix: 'bt709', range: 'tv', frames }, bytes };
+  return { index: { v: 1, codec, width: W, height: H, ...(alpha ? { alpha: true as const } : {}), fps: FPS, gop: FRAMES, matrix: 'bt709', range: 'tv', frames }, bytes };
 }
 
 async function setup(renderer: THREE.WebGLRenderer, keep: number, alpha = false): Promise<FootageBenchState> {
@@ -100,6 +101,21 @@ const decodeBench = (id: string, alpha: boolean) =>
 export const bench: EffectBench[] = [
   decodeBench('footage.decode1080', false),
   decodeBench('footage.alpha1080', true),
+  defineBench<FootageBenchState>({
+    id: 'footage.jump1080',
+    kind: 'helper',
+    setup: ({ renderer }) => setup(renderer, 1),
+    async run(_, s) {
+      s.footage.close();
+      const t = timeOf(FRAMES - 1);
+      await s.layer.prepare(t, t);
+      s.layer.texture(t);
+    },
+    dispose(_, s) {
+      s.layer.dispose();
+      s.footage.close();
+    },
+  }),
   defineBench<FootageBenchState>({
     id: 'footage.upload1080',
     kind: 'helper',

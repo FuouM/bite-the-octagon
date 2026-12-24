@@ -24,7 +24,7 @@ export interface MediaInfo {
 export interface AssetIntra {
   /** intra.json (IntraIndex). */
   index: string;
-  /** intra.h264: the all-intra H.264 stream; the server answers range requests. */
+  /** intra.h264: the H.264 stream (key frames every IntraIndex.gop frames); the server answers range requests. */
   stream: string;
 }
 

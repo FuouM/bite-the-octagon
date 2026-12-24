@@ -1160,7 +1160,7 @@ export class LibraryPane {
     if (CACHE_KINDS[a.kind]) add('Make previews', 'pve assets cache: probe, poster, filmstrip (and a proxy when the footage needs one)', () => void this.startJob('cache', { ids: [a.id] }));
     if (a.kind === 'footage') {
       const current = s.intra.includes(a.id);
-      add(current ? 'Intra pack ✓' : 'Make intra pack', current ? 'The intra pack is current: make it again' : 'pve assets intra: the all-intra stream that footage scenes read frame by frame', () => void this.startJob('intra', { ids: [a.id] }));
+      add(current ? 'Intra pack ✓' : 'Make intra pack', current ? 'The intra pack is current: make it again' : 'pve assets intra: the stream that footage scenes read frame by frame', () => void this.startJob('intra', { ids: [a.id] }));
       add('Track…', 'pve track: bake the motion of one person of the footage into a track for the figures', () => void this.track(a, s));
     }
     return bar.childElementCount ? bar : undefined;

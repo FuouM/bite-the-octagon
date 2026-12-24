@@ -1,6 +1,6 @@
-// Footage in the picture, frame-exact by song time. `pve assets intra <id>` encodes a footage asset to an all-intra H.264
-// stream: every frame is a key frame with its own parameter sets, so one frame decodes from its own bytes alone. The
-// index (intra.json) gives the byte range of each frame. The page decodes a frame with WebCodecs (software decoder), copies
+// Footage in the picture, frame-exact by song time. `pve assets intra <id>` encodes a footage asset to an H.264 stream
+// with a key frame every `gop` frames and no B-frames, so any frame decodes from the key frame before it, and playback
+// decodes each frame once. The index (intra.json) gives the byte range of each frame. The page decodes a frame with WebCodecs (software decoder), copies
 // its 8-bit 4:2:0 planes to the CPU and converts them to linear RGB in a shader. H.264 decoding is exact (the standard
 // gives every output sample), and the frame of a song time is a pure function of that time, so a frame has the same
 // pixels in any render order (stills, exports, the determinism check).
@@ -24,6 +24,8 @@ export interface IntraIndex {
   alpha?: true;
   /** Frame rate as an exact fraction [num, den]: frame i shows from i * den / num s of footage time. */
   fps: [number, number];
+  /** Frames 0, gop, 2 * gop ... are key frames (IDR, with their own SPS and PPS). Each other frame needs the frames from its key frame on. */
+  gop: number;
   /** YCbCr matrix and range of the samples. */
   matrix: 'bt709';
   range: 'tv';
@@ -49,10 +51,28 @@ export function rangeSource(url: string): ByteSource {
 function checkIndex(x: unknown, where: string): IntraIndex {
   const i = x as Partial<IntraIndex>;
   const ok = i && i.v === 1 && typeof i.codec === 'string' && Number.isInteger(i.width) && Number.isInteger(i.height)
-    && Array.isArray(i.fps) && i.fps.length === 2 && i.fps[0]! > 0 && i.fps[1]! > 0
+    && Number.isInteger(i.gop) && i.gop! > 0 && Array.isArray(i.fps) && i.fps.length === 2 && i.fps[0]! > 0 && i.fps[1]! > 0
     && i.matrix === 'bt709' && i.range === 'tv' && Array.isArray(i.frames) && i.frames.length > 0;
   if (!ok) throw new Error(`${where}: not an intra index of version 1 (run pve assets intra again)`);
   return i as IntraIndex;
+}
+
+/**
+ * What the decoder gets to show the frames of `list` (sorted) when the last frame it got is `at` (-1: none): the frames to
+ * feed it, in order, and the frames to keep. It goes on from `at` when that is shorter than a start at the key frame. After
+ * a jump it keeps the frames on the way too: a scrub or a play backwards asks for them next.
+ */
+export function decodePlan(list: readonly number[], at: number, gop: number): { feed: number[]; keep: number[] } {
+  const feed: number[] = [], keep = new Set(list);
+  for (const i of list) {
+    const key = i - (i % gop), on = at >= key - 1 && at >= 0 && at < i;
+    for (let k = on ? at + 1 : key; k <= i; k++) {
+      feed.push(k);
+      if (!on) keep.add(k);
+    }
+    at = i;
+  }
+  return { feed, keep: [...keep] };
 }
 
 /**
@@ -65,13 +85,15 @@ export class Footage {
   readonly alpha: boolean;
   /** The height of the coded picture: twice `height` with alpha. */
   readonly codedHeight: number;
-  /** Frames kept decoded (least recently used goes first), and 4 more for each more layer. The frames of a batch and the held frames stay. */
-  keep = 12;
+  /** Frames kept decoded (the farthest from the frames in use go first), and 4 more for each more layer. More than one `gop`, so a play backwards decodes a group of frames once or twice. */
+  keep = 20;
   private readonly cache = new Map<number, Uint8Array>();
   private readonly byPts = new Map<number, number>();
   private decoder: VideoDecoder | null = null;
-  private outputs: Promise<void>[] = [];
-  private failure: Error | null = null;
+  /** The last frame that the decoder got: it can go on with the next one. -1: it needs a key frame. */
+  private at = -1;
+  /** Frames of the batch in the decoder that go into the cache. */
+  private readonly waiting = new Map<number, { resolve: () => void; reject: (e: unknown) => void }>();
   private queue: Promise<void> = Promise.resolve();
   /** The frames that each layer needs for the frame it draws next: a batch that ends in between must not drop them. */
   private readonly held = new Map<object, readonly number[]>();
@@ -100,8 +122,6 @@ export class Footage {
   planes(i: number): Uint8Array {
     const b = this.cache.get(i);
     if (!b) throw new Error(`footage ${this.name}: frame ${i} is not decoded: await Engine.prepare(t) before Engine.render(t)`);
-    this.cache.delete(i);
-    this.cache.set(i, b);
     return b;
   }
 
@@ -135,12 +155,18 @@ export class Footage {
 
   private openDecoder(): VideoDecoder {
     if (this.decoder && this.decoder.state === 'configured') return this.decoder;
-    this.failure = null;
+    this.at = -1;
     const d = new VideoDecoder({
       output: (frame) => {
-        this.outputs.push(this.take(frame));
+        const i = this.byPts.get(frame.timestamp), w = i === undefined ? undefined : this.waiting.get(i);
+        // (a frame on the way from the key frame to the one that is needed)
+        if (!w) { frame.close(); return; }
+        this.take(frame).then(w.resolve, w.reject);
       },
-      error: (e) => { this.failure = e instanceof Error ? e : new Error(String(e)); },
+      error: (e) => {
+        const err = e instanceof Error ? e : new Error(String(e));
+        for (const w of this.waiting.values()) w.reject(err);
+      },
     });
     d.configure({ codec: this.index.codec, codedWidth: this.width, codedHeight: this.codedHeight, hardwareAcceleration: 'prefer-software', optimizeForLatency: true });
     this.decoder = d;
@@ -164,38 +190,49 @@ export class Footage {
   }
 
   private async decode(list: number[]): Promise<void> {
-    const f = this.index.frames;
-    // one read per run of frames that follow each other in the stream
+    const f = this.index.frames, d = this.openDecoder();
+    const { feed, keep } = decodePlan(list, this.at, this.index.gop);
     const chunks: { i: number; data: Uint8Array }[] = [];
-    for (let a = 0; a < list.length;) {
+    // one read per run of frames that follow each other in the stream
+    for (let a = 0; a < feed.length;) {
       let b = a + 1;
-      while (b < list.length && list[b] === list[b - 1]! + 1) b++;
-      const first = f[list[a]!]!, last = f[list[b - 1]!]!;
+      while (b < feed.length && feed[b] === feed[b - 1]! + 1) b++;
+      const first = f[feed[a]!]!, last = f[feed[b - 1]!]!;
       const bytes = await this.read(first[0], last[0] + last[1] - first[0]);
       for (let k = a; k < b; k++) {
-        const [off, len] = f[list[k]!]!;
-        chunks.push({ i: list[k]!, data: bytes.subarray(off - first[0], off - first[0] + len) });
+        const [off, len] = f[feed[k]!]!;
+        chunks.push({ i: feed[k]!, data: bytes.subarray(off - first[0], off - first[0] + len) });
       }
       a = b;
     }
-    const d = this.openDecoder();
-    this.outputs = [];
-    for (const c of chunks) d.decode(new EncodedVideoChunk({ type: 'key', timestamp: f[c.i]![2], data: c.data }));
+    const done = Promise.all(keep.map((i) => new Promise<void>((resolve, reject) => { this.waiting.set(i, { resolve, reject }); })));
+    // A flush makes the next chunk start at a key frame, so playback does not flush: with no B-frames the decoder gives each
+    // picture at once. A decoder that holds pictures back gets a flush after a second.
+    const late = setTimeout(() => { this.at = -1; d.flush().catch(() => {}); }, 1000);
     try {
-      await d.flush();
+      for (const c of chunks) d.decode(new EncodedVideoChunk({ type: c.i % this.index.gop ? 'delta' : 'key', timestamp: f[c.i]![2], data: c.data }));
+      this.at = feed.at(-1)!;
+      await done;
     } catch (e) {
-      throw this.failure ?? e;
+      // start again with a new decoder: this one can be anywhere in the stream
+      if (d.state !== 'closed') d.close();
+      this.decoder = null;
+      throw e;
+    } finally {
+      clearTimeout(late);
+      this.waiting.clear();
     }
-    await Promise.all(this.outputs);
-    if (this.failure) throw this.failure;
-    for (const c of chunks) if (!this.cache.has(c.i)) throw new Error(`footage ${this.name}: the decoder gave no picture for frame ${c.i}`);
-    // the frames of this batch and the held ones stay; older ones go first
+    this.evict(list);
+  }
+
+  /** Drops the frames that are farthest from the frames in use. The frames of `list` and the held frames stay. */
+  private evict(list: readonly number[]) {
     const keep = Math.max(this.keep + 4 * Math.max(0, this.held.size - 1), list.length);
-    const stay = new Set([...list, ...[...this.held.values()].flat()]);
-    for (const k of this.cache.keys()) {
-      if (this.cache.size <= keep) break;
-      if (!stay.has(k)) this.cache.delete(k);
-    }
+    if (this.cache.size <= keep) return;
+    const stay = new Set([...list, ...[...this.held.values()].flat()]), near = [...stay];
+    const far = [...this.cache.keys()].filter((i) => !stay.has(i)).map((i) => ({ i, d: Math.min(...near.map((n) => Math.abs(n - i))) }));
+    far.sort((a, b) => b.d - a.d);
+    for (const { i } of far.slice(0, this.cache.size - keep)) this.cache.delete(i);
   }
 
   close() {

@@ -1,9 +1,9 @@
 // pve assets intra <id>: the intra pack of a footage asset, for a frame-exact picture in the page (engine footage.ts).
-// ffmpeg encodes the footage at its exact frame rate to an all-intra H.264 stream in Annex B form: every frame is an IDR
-// frame with an access unit delimiter and its own SPS and PPS, so the page decodes one frame from its own bytes. Width up
-// to 1920 px (even size), 8-bit 4:2:0, BT.709 limited range. Footage with transparency gets its alpha as a second picture
-// below the first one in the same frame, so colour and alpha never drift apart. The pack lives in the cache folder of the asset, keyed by its
-// SHA-256: out/cache/assets/<sha[0:2]>/<sha>/intra.h264 and intra.json (IntraIndex: codec, size, fps, per-frame byte range
+// ffmpeg encodes the footage at its exact frame rate to an H.264 stream in Annex B form. Every GOP-th frame is an IDR frame
+// with its own SPS and PPS and there are no B-frames, so the page gets any frame by a short decode from the IDR frame before
+// it. Width up to 1920 px (even size), 8-bit 4:2:0, BT.709 limited range. Footage with transparency gets its alpha as a
+// second picture below the first one in the same frame, so colour and alpha never drift apart. The pack lives in the cache
+// folder of the asset, keyed by its SHA-256: out/cache/assets/<sha[0:2]>/<sha>/intra.h264 and intra.json (IntraIndex: codec, size, fps, per-frame byte range
 // and time). recipe.json there gives the recipe version of each file: a pack of an older recipe is not current.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -17,9 +17,14 @@ import { CliError } from './out';
 import type { ProjectRef } from './project';
 
 /** Recipe version of intra.h264 and intra.json. A change to the encode or the index makes a new version. */
-export const INTRA_RECIPE = 2;
+export const INTRA_RECIPE = 3;
 export const INTRA_STREAM = 'intra.h264';
 export const INTRA_INDEX = 'intra.json';
+/**
+ * Frames from one key frame to the next. All frames as key frames (recipe 2) made packs 3 to 5 times as large and playback
+ * 2 to 3 times as slow to decode. More than 15 saves little more, and a jump then decodes more frames.
+ */
+const GOP = 15;
 /** Widest intra pack: wider footage is scaled down to this width. */
 const MAX_WIDTH = 1920;
 
@@ -38,7 +43,7 @@ const START_CODE = Uint8Array.of(0, 0, 1);
 
 /**
  * The access units of an Annex B stream that starts each one with an access unit delimiter (NAL type 9). The stream comes
- * in chunks of any size: an all-intra stream of a few minutes is larger than one buffer can be.
+ * in chunks of any size: the stream of a long clip is larger than one buffer can be.
  */
 export function accessUnits(chunks: Iterable<Uint8Array>): AccessUnit[] {
   const units: AccessUnit[] = [];
@@ -207,8 +212,8 @@ export function makeIntra(ref: ProjectRef, a: Asset, o: { force?: boolean } = {}
   const decoder = pic.alpha && (pic.codec === 'vp8' || pic.codec === 'vp9') ? ['-c:v', pic.codec === 'vp8' ? 'libvpx' : 'libvpx-vp9'] : [];
   const ff = Bun.spawnSync([
     'ffmpeg', '-v', 'error', '-nostdin', '-y', ...decoder, '-i', src, '-filter_complex', intraGraph(pic, fps), '-map', '[v]', '-an', '-sn', '-dn',
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '12', '-profile:v', 'high',
-    '-x264-params', 'keyint=1:min-keyint=1:scenecut=0:bframes=0:aud=1:repeat-headers=1',
+    '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-profile:v', 'high',
+    '-x264-params', `keyint=${GOP}:min-keyint=${GOP}:scenecut=0:bframes=0:aud=1:repeat-headers=1`,
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-f', 'h264', tmp,
   ]);
@@ -217,10 +222,10 @@ export function makeIntra(ref: ProjectRef, a: Asset, o: { force?: boolean } = {}
     throw fail(`ffmpeg failed: ${ff.stderr.toString().trim().split('\n').slice(-3).join(' | ')}`);
   }
   const units = accessUnits(fileChunks(tmp));
-  const bad = units.findIndex((u) => !u.nals.includes(7) || !u.nals.includes(8) || !u.nals.includes(5));
+  const bad = units.findIndex((u, i) => (i % GOP ? u.nals.includes(5) : ![7, 8, 5].every((n) => u.nals.includes(n))));
   if (!units.length || bad >= 0) {
     rmSync(tmp, { force: true });
-    throw fail(units.length ? `frame ${bad} of the stream is not an IDR frame with its own SPS and PPS` : 'ffmpeg gave no frames');
+    throw fail(units.length ? `frame ${bad} of the stream ${bad % GOP ? 'is an IDR frame out of place' : 'is not an IDR frame with its own SPS and PPS'}` : 'ffmpeg gave no frames');
   }
   const probe = Bun.spawnSync(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', tmp]);
   if (probe.exitCode !== 0) throw fail('ffprobe cannot read the intra stream');
@@ -237,6 +242,7 @@ export function makeIntra(ref: ProjectRef, a: Asset, o: { force?: boolean } = {}
     height: pic.alpha ? st.height / 2 : st.height,
     ...(pic.alpha ? { alpha: true as const } : {}),
     fps,
+    gop: GOP,
     matrix: 'bt709',
     range: 'tv',
     frames: units.map((u, i) => [u.offset, u.length, Math.round(i * usPerFrame)]),
