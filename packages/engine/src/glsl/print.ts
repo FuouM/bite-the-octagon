@@ -9,7 +9,8 @@
  */
 export const PRINT_SCREEN_GLSL = /* glsl */ `
 #ifdef PRINT_FIELDS
-// light effects: the soft noise of the print is drawn small and seldom (print-fields.ts), and the print reads it
+// light effects: the soft noise of the print is drawn small and seldom (print-fields.ts), and the print reads it while uPrintLight is 1
+uniform float uPrintLight;
 uniform sampler2D uPrintWander; // the two fields of printWander for uSeed (slow xy, fine zw)
 uniform sampler2D uPrintPaper;  // still: mottle of the paper, its tooth, mottle of a spot ink
 vec4 _printField(sampler2D f, vec2 px) { return textureLod(f, px / vec2(1920.0, 1080.0), 0.0); }
@@ -23,21 +24,21 @@ float screenAt(vec2 p, float cell, float ang) {
 // A pass with this function has the seed in its uniform uSeed.
 vec2 printWander(vec2 px, float s, float bleed) {
 #ifdef PRINT_FIELDS
-  vec4 f = _printField(uPrintWander, px);
-  return f.xy * bleed + f.zw * 0.7;
-#else
+  if (uPrintLight > 0.5) {
+    vec4 f = _printField(uPrintWander, px);
+    return f.xy * bleed + f.zw * 0.7;
+  }
+#endif
   vec2 wv = vec2(fbm(px * 0.028 + vec2(s * 1.7, 3.1), 3), fbm(px * 0.028 + vec2(31.0, s * 1.3), 3));
   vec2 wf = vec2(snoise(px * 0.21 + s * 3.0), snoise(px * 0.21 + 9.0 - s * 3.0));
   return wv * bleed + wf * 0.7;
-#endif
 }
 // the mottle of the paper
 float printMottle(vec2 px) {
 #ifdef PRINT_FIELDS
-  return _printField(uPrintPaper, px).x;
-#else
-  return fbm(px * 0.013 + 4.0, 2);
+  if (uPrintLight > 0.5) return _printField(uPrintPaper, px).x;
 #endif
+  return fbm(px * 0.013 + 4.0, 2);
 }
 `;
 
@@ -75,15 +76,22 @@ float printToneAt(vec2 uv, vec4 v, vec2 px, float cell) {
   if (L > -0.08 && L < 1.08) paper = mix(paper, sat(L), printThin(uv, printInk(v), cell * 0.8));
   return paper;
 }
+float _printTooth(vec2 px) {
+#ifdef PRINT_FIELDS
+  if (uPrintLight > 0.5) return _printField(uPrintPaper, px).y;
+#endif
+  return fbm(vec2(px.x * 0.0025, px.y * 0.04), 2);
+}
+float _printSpotMottle(vec2 px) {
+#ifdef PRINT_FIELDS
+  if (uPrintLight > 0.5) return _printField(uPrintPaper, px).z;
+#endif
+  return fbm(px * 0.02 + 9.0, 3);
+}
 // bone paper: mottled, with fine horizontal tooth
 vec3 printPaper(vec2 px) {
-#ifdef PRINT_FIELDS
-  float tooth = _printField(uPrintPaper, px).y;
-#else
-  float tooth = fbm(vec2(px.x * 0.0025, px.y * 0.04), 2);
-#endif
   vec3 p = C_BONE * (0.9 + 0.1 * printMottle(px));
-  return p * (0.992 + 0.008 * (tooth * 0.5 + 0.5) + 0.005 * (hash12(floor(px)) - 0.5));
+  return p * (0.992 + 0.008 * (_printTooth(px) * 0.5 + 0.5) + 0.005 * (hash12(floor(px)) - 0.5));
 }
 // spot ink: a saturated colour prints in its own hue, flat and mottled like a riso drum. rgb: the ink, a: how much
 // the colour is a spot colour (0 grey .. 1 saturated)
@@ -91,12 +99,7 @@ vec4 printSpot(vec3 raw, vec2 px) {
   float m = max(raw.r, max(raw.g, raw.b));
   float sat_ = m - min(raw.r, min(raw.g, raw.b));
   float spot = smoothstep(0.25, 0.45, sat_ / max(m, 1e-3)) * smoothstep(0.03, 0.08, m);
-#ifdef PRINT_FIELDS
-  float mott = _printField(uPrintPaper, px).z;
-#else
-  float mott = fbm(px * 0.02 + 9.0, 3);
-#endif
-  return vec4(raw / max(m, 1e-3) * (0.84 + 0.16 * mott), spot);
+  return vec4(raw / max(m, 1e-3) * (0.84 + 0.16 * _printSpotMottle(px)), spot);
 }
 // how much spot ink lands (screened): full on a full colour, a screen on a dark or faded one. Where it is partial
 // (the edge of a red fill on ink) the paper under the knocked-out black plate shows: the rim of a riso trap

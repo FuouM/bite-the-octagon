@@ -24,7 +24,7 @@ The pve rules are in `app/src/ui/styles/` (studio entry `nle.css`) and `app/site
 | Project options (`EN FONT` for god_ish) | See "Project options". |
 | SPEED (`<` and `>`) | 0.5x to 2x. The song plays faster or slower with its pitch. |
 | BLUR | Off, 4 or 12 sub-frames of motion blur. See "Motion blur". |
-| EFFECTS | Full (the default) or Light. See "Light effects". |
+| EFFECTS | Full (the default), Light or Auto. See "Light effects". |
 | RES | 0.5x (960 x 540), 1x (1920 x 1080) or 2x (3840 x 2160). |
 | Fullscreen (F, double click on the picture) | Shows the picture and the transport bar full screen. |
 
@@ -118,7 +118,15 @@ EFFECTS is on Full: each frame is the same as in the rendered video. Light is fo
 - **Print look** (`packages/engine/src/print-fields.ts`; `igaku` and `breaked_neuro`): the soft noise of the print is drawn at half size, and again only when it changes (12 times a second). Drawing, type and screens stay at full size.
 - **JPEG effect** (`packages/engine/src/jpeg-light.ts`; `god_ish`, and a few beats of `igaku`): one re-save of the frame in place of up to three, with the colour in planes of a quarter of the pixels. The blocks keep their size and place.
 
-The player remembers the choice. The shaders take it when they are made (`useLightEffects` in `gl.ts`), so a change loads the page again at the same song time, as RES does. Renders and stills never use it.
+**Auto** starts on the full effects and changes to the light form while the song plays, when the computer is too slow. It never changes the resolution. The rules are in `app/src/ui/auto-effects.ts`, and `tests/auto-effects.test.ts` plays them on simulated computers:
+
+- **To light:** after 0.5 to 1 s of late frames (under about 48 a second). One long stall does not count.
+- **Back to full:** a try at a cut of the film, after 6 s of good playback. When a try fails, the wait doubles, up to 2 minutes.
+- **Memory:** a clip that was too slow starts in the light form when it plays again.
+
+The numbers next to the title of the video say "light effects" while Auto has them on. The change needs no reload and no shader compile: with Light and Auto, the load makes both forms (`allowLightEffects` and `setLightEffects` in `gl.ts`).
+
+The player remembers the setting. A change of the setting loads the page again at the same song time, as RES does. Renders and stills never use the light form.
 
 ## Resolution
 

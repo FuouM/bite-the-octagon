@@ -75,19 +75,31 @@ export function warmTarget(): THREE.WebGLRenderTarget {
   return (warmRT ??= new THREE.WebGLRenderTarget(1, 1));
 }
 
-let lightEffects = false;
+let lightAllowed = false;
+/** 1 while the heavy effects take their light form: a uniform of each pass that has one. */
+const lightOn = { value: 0 };
 let printFields: PrintFields | null = null;
 
 /**
- * From now on, the heavy effects take their light form (print-fields.ts, jpeg-light.ts): much faster, and nearly the same picture.
- * A player calls it before it makes an Engine, when the visitor asks for it. Without it no shader changes: exports and stills never call it.
+ * From now on, the heavy effects are made with a light form (print-fields.ts, jpeg-light.ts) next to the full one: much faster, and
+ * nearly the same picture. `setLightEffects` picks between them. A player calls it before it makes an Engine. Without it the
+ * effects have their full form only: exports and stills never call it.
  */
-export function useLightEffects() {
-  lightEffects = true;
+export function allowLightEffects() {
+  lightAllowed = true;
 }
 
-/** True after `useLightEffects`. */
-export function hasLightEffects() { return lightEffects; }
+/** True after `allowLightEffects`. */
+export function hasLightEffects() { return lightAllowed; }
+
+/** The heavy effects take their light form (true) or their full form from the next frame. No shader compiles. */
+export function setLightEffects(on: boolean) {
+  if (!lightAllowed) throw new Error('setLightEffects: call allowLightEffects before the Engine is made');
+  lightOn.value = on ? 1 : 0;
+}
+
+/** True while the heavy effects take their light form. */
+export function lightEffects() { return lightOn.value === 1; }
 
 let newPasses: FSPass[] | null = null;
 /** From now on, every new FSPass is kept in a list until `takePasses` (the engine compiles its passes and those of its scenes at load). */
@@ -111,13 +123,13 @@ export class FSPass {
   mesh: THREE.Mesh;
   scene = new THREE.Scene();
   cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  /** The soft noise of the print look, when this pass reads it from textures (`useLightEffects`). */
+  /** The soft noise of the print look, when this pass can read it from textures (`allowLightEffects`). */
   private fields: PrintFields | null = null;
   constructor(frag: string, uniforms: Record<string, THREE.IUniform> = {}, opts: { blending?: THREE.Blending; transparent?: boolean } = {}) {
     let common = GLSL_COMMON;
-    if (lightEffects && frag.includes('PRINT_FIELDS') && uniforms.uSeed) {
+    if (lightAllowed && frag.includes('PRINT_FIELDS') && uniforms.uSeed) {
       this.fields = printFields ??= new PrintFields();
-      Object.assign(uniforms, this.fields.uniforms);
+      Object.assign(uniforms, this.fields.uniforms, { uPrintLight: lightOn });
       common = `#define PRINT_FIELDS\n${common}`;
     }
     this.mat = new THREE.RawShaderMaterial({
@@ -144,7 +156,8 @@ export class FSPass {
     renderer.setRenderTarget(keep);
   }
   render(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget | null, clear = false, scissor?: { x: number; y: number; w: number; h: number }) {
-    this.fields?.update(renderer, this.u.uSeed!.value as number);
+    // (the first draw makes the fields too, at load: so the change to the light form compiles nothing)
+    if (this.fields && (lightOn.value || !this.fields.ready)) this.fields.update(renderer, this.u.uSeed!.value as number);
     renderer.setRenderTarget(target);
     if (scissor) {
       renderer.setScissorTest(true);

@@ -4,7 +4,7 @@
 // picture is cropped and saved again. No state between frames: any frame renders alone.
 // After https://github.com/FuouM/rtjpeg (MIT), which does the same in one WebGPU compute pass.
 import * as THREE from 'three';
-import { FSPass, H, hasLightEffects, makeRT, W } from './gl';
+import { FSPass, H, hasLightEffects, lightEffects, makeRT, W } from './gl';
 import { arr, JpegLight, QC, QL } from './jpeg-light';
 import { lerp } from './util';
 
@@ -186,27 +186,30 @@ class JpegExact {
   }
 }
 
-/** The JPEG effect. With `useLightEffects` it is the one re-save of jpeg-light.ts. */
+/** The JPEG effect. While `lightEffects()` is true it is the one re-save of jpeg-light.ts. */
 export class Jpeg {
-  private readonly passes = hasLightEffects() ? new JpegLight() : new JpegExact();
+  private readonly full = new JpegExact();
+  private readonly light = hasLightEffects() ? new JpegLight() : null;
+  private readonly all = [...this.full.all, ...(this.light?.all ?? [])];
 
   /** Re-save `src` (a 1920x1080 frame) `o.passes` times into `out`. */
   render(renderer: THREE.WebGLRenderer, src: THREE.Texture, out: THREE.WebGLRenderTarget, o: JpegOpts) {
-    this.passes.render(renderer, src, out, o, qualityScale(o.quality));
+    (this.light && lightEffects() ? this.light : this.full).render(renderer, src, out, o, qualityScale(o.quality));
   }
 
   /** Make the programs of the passes ready now (`FSPass.warm`). */
   warm(renderer: THREE.WebGLRenderer) {
-    for (const p of this.passes.all) p.warm(renderer);
+    for (const p of this.all) p.warm(renderer);
   }
 
   /** As `warm`, but the programs compile in parallel and off the main thread where the browser can (`compileAsync`). */
   async warmAsync(renderer: THREE.WebGLRenderer) {
-    await Promise.all(this.passes.all.map((p) => renderer.compileAsync(p.scene, p.cam)));
+    await Promise.all(this.all.map((p) => renderer.compileAsync(p.scene, p.cam)));
     this.warm(renderer);
   }
 
   dispose() {
-    this.passes.dispose();
+    this.full.dispose();
+    this.light?.dispose();
   }
 }

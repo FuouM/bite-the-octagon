@@ -1,4 +1,4 @@
-// The soft noise of the print look (glsl/print.ts) for a player with `useLightEffects`. The noise is smooth, so half the size holds it, and it changes
+// The soft noise of the print look (glsl/print.ts) for a player with light effects. The noise is smooth, so half the size holds it, and it changes
 // 12 times a second at most. Drawn like that, the print pass reads two textures where it made up to 15 noise calls for each pixel,
 // and all that is sharp (drawing, type, screens, grain) stays at the size of the frame.
 import type * as THREE from 'three';
@@ -24,15 +24,16 @@ export class PrintFields {
   private readonly wanderRT = makeRT(W, H, { pxScale: 0.5, depthBuffer: false });
   private readonly paperRT = makeRT(W, H, { pxScale: 0.5, depthBuffer: false });
   private seed = Number.NaN;
-  private hasPaper = false;
+  /** The fields were drawn once. */
+  ready = false;
   readonly uniforms = { uPrintWander: { value: this.wanderRT.texture as THREE.Texture }, uPrintPaper: { value: this.paperRT.texture as THREE.Texture } };
 
   /** Makes the fields ready for a print with this seed. The render target stays as it was. */
   update(renderer: THREE.WebGLRenderer, seed: number) {
-    if (this.hasPaper && seed === this.seed) return;
+    if (this.ready && seed === this.seed) return;
     const keep = renderer.getRenderTarget();
-    if (!this.hasPaper) this.paper.render(renderer, this.paperRT);
-    this.hasPaper = true;
+    if (!this.ready) this.paper.render(renderer, this.paperRT);
+    this.ready = true;
     this.seed = seed;
     this.wander.u.uSeed!.value = seed;
     this.wander.render(renderer, this.wanderRT);

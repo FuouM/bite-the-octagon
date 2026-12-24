@@ -1,4 +1,4 @@
-// The light form of the JPEG effect (jpeg.ts), for a player with `useLightEffects`: the same steps in fewer reads. The luma has the
+// The light form of the JPEG effect (jpeg.ts), for a player with light effects: the same steps in fewer reads. The luma has the
 // size of the frame and the chroma has its own planes, a quarter of the pixels, and the cosines come from a table. It makes one
 // re-save in place of all: the blocks keep their size and place, and the loss of the saves before it is missing.
 // After https://github.com/FuouM/rtjpeg (MIT), which does the same steps in one WebGPU compute pass.
