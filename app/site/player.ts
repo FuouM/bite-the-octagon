@@ -697,7 +697,7 @@ async function main() {
   });
   const update = (now: number) => {
     if (audio.playing) {
-      t = audio.currentTime;
+      t = audio.frameTime(now);
       // the film ends before the file does (the export cuts the audio there): stop on the last frame as the studio does
       if (!looping && t >= duration) {
         audio.pause();

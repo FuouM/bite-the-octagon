@@ -330,3 +330,35 @@ test('switching resolution rebuilds the post shaders at the selected pixel scale
     post.dispose();
   }
 });
+
+test('the picture runs smoothly between the steps of the Web Audio clock, and a pause keeps the frame on screen', async () => {
+  const audio = new StudioAudioEngine('mix');
+  await audio.ready;
+  audio.seek(10);
+  await audio.play();
+  // The sound clock moves every 20 ms, the page draws every 16.7 ms.
+  const times = [];
+  for (let k = 0; k < 120; k++) {
+    const ms = k * 1000 / 60;
+    context.currentTime = Math.floor(ms / 20) * .02;
+    times.push(audio.frameTime(ms));
+  }
+  for (let k = 61; k < 120; k++) expect(Math.abs(times[k] - times[k - 1] - 1 / 60)).toBeLessThan(.005);
+  expect(Math.abs(times[119] - (10 + 119 / 60))).toBeLessThan(.045);
+  audio.pause();
+  expect(audio.currentTime).toBe(times[119]);
+  // A seek is taken at once, and the next start does not reuse the old reading.
+  audio.seek(30);
+  expect(audio.frameTime(2100)).toBe(30);
+  await audio.play();
+  expect(audio.frameTime(2200)).toBe(30);
+});
+
+test('a phone keeps the clock of its media element', async () => {
+  const audio = new StudioAudioEngine('mix', undefined, undefined, undefined, true);
+  await audio.play();
+  element.currentTime = 5.2;
+  expect(audio.frameTime(100)).toBe(5.2);
+  element.currentTime = 5.24;
+  expect(audio.frameTime(116)).toBe(5.24);
+});

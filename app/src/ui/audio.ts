@@ -1,7 +1,7 @@
 // High-Performance Zero-Latency Audio Engine for pve-next NLE Studio
 // Uses Web Audio API (AudioBuffer in memory) with HTML5 Audio fallback.
 // Eliminates demuxer seek stalls, buffer underruns, backward clock flicker, and clip jump hitches.
-
+import { SoundClock } from './sound-clock';
 
 declare global {
   interface Window {
@@ -135,6 +135,8 @@ export class StudioAudioEngine {
   private hushed = false;
   private unhushedAt = -Infinity;
   private mediaClock?: MediaClock;
+  /** Smooths the steps of the Web Audio clock for the picture (frameTime). */
+  private clock = new SoundClock();
   private loading: AbortController | null = null;
   private disposed = false;
   /** Errors after native playback started. Initial play failures reject play(). */
@@ -377,6 +379,16 @@ export class StudioAudioEngine {
     return this.mediaClock?.read() ?? this.fallbackAudio.currentTime;
   }
 
+  /**
+   * The song time of the picture at page time `now` (ms, of the animation frame). Web Audio moves its clock in steps
+   * (12 to 29 ms in Firefox), so a picture drawn at the raw time repeats frames and jumps: SoundClock runs on the page
+   * clock between the steps. The media element of a phone keeps its own clock (MediaClock, and the wait for sound).
+   */
+  frameTime(now: number): number {
+    const raw = this.currentTime;
+    return this.isPlaying && this.source ? this.clock.read(raw, now, this.rate) : raw;
+  }
+
   get playbackRate(): number {
     return this.rate;
   }
@@ -474,6 +486,9 @@ export class StudioAudioEngine {
       const elapsed = this.ctx.currentTime - this.startTime;
       const t = this.startOffset + elapsed * this.rate;
       this.currentT = this.source.loop && this.loopRange ? t % this.loopRange[1] : Math.min(this.duration || Infinity, t);
+      // The frame on the screen stays: the audio clock can be a step behind it.
+      const shown = this.clock.last;
+      if (shown !== undefined) this.currentT = Math.min(shown, (this.duration || Infinity) - .001);
       this.stopBufferSource();
     } else if (!this.isBufferReady) {
       if (!this.unplaced) this.currentT = this.mediaClock?.read() ?? this.fallbackAudio.currentTime;
@@ -481,6 +496,7 @@ export class StudioAudioEngine {
       this.fallbackAudio.pause();
     }
     this.isPlaying = false;
+    this.clock.reset();
     if (this.hushed) this.hush(false);
   }
 
@@ -539,6 +555,7 @@ export class StudioAudioEngine {
 
     this.startTime = this.ctx.currentTime;
     this.startOffset = offsetSec;
+    this.clock.reset();
 
     this.source.start(0, offsetSec);
   }
