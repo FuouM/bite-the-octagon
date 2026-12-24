@@ -84,7 +84,7 @@ export class Character<P extends FigurePose = FigurePose, A extends object = obj
     const vols: Vol[] = [], fs: FigureSolve<P, A, K>[] = [], states: unknown[] = [], ch = new Channels();
     const pieces: { part: number; piece: PartPiece }[] = [];
     this.parts.forEach((part, i) => {
-      const f: FigureSolve<P, A, K> = { body: this.body, R, p, lag, t: motion?.t ?? t, vols: vols.slice(), coarse: !!o.coarse, ch };
+      const f: FigureSolve<P, A, K> = { body: this.body, R, p, lag, t: motion?.t ?? t, ...(motion ? { motion } : {}), vols: vols.slice(), coarse: !!o.coarse, ch };
       const ts = rigStepStart();
       const s = part.solve(f);
       rigStepEnd(`solve ${part.name}`, ts);
