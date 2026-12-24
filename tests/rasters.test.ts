@@ -89,7 +89,8 @@ test('other devices, and a phone with clips=full, use the large size at 0.5x', a
 
 test('a size that cannot load leaves the picture as it is, and the next choice tries again', async () => {
   device({ phone: true });
-  const { addRaster, fitRasters, startRasters } = await load(), log: string[] = [], warn = console.warn;
+  const { addRaster, fitRasters, startRasters, retryAfter } = await load(), log: string[] = [], warn = console.warn;
+  retryAfter.length = 0;                // no tries of its own here: see the next test
   console.warn = () => { log.push('warned'); };
   try {
     addRaster(picture('a', log, { broken: 'large' }));
@@ -132,4 +133,65 @@ test('after a page that ended with large pictures a phone keeps the small ones u
   next.fitRasters(.5);
   await settle();
   expect(store.size).toBe(0);
+});
+
+test('a size that did not load is tried again after a pause, without holding up the others', async () => {
+  device();
+  const { addRaster, startRasters, retryAfter, stream } = await load(), log: string[] = [], warn = console.warn;
+  retryAfter.splice(0, Infinity, 30, 30);
+  let fails = 2;
+  const flaky = picture('flaky', log);
+  flaky.sizes[1]!.load = async () => {
+    if (fails-- > 0) throw Error('network');
+    return () => { log.push('flaky large'); };
+  };
+  console.warn = () => { log.push('warned'); };
+  try {
+    addRaster(flaky);
+    addRaster(picture('steady', log, { at: 5 }));
+    startRasters();
+    await settle();
+    expect(log.splice(0)).toEqual(['warned', 'steady large']);
+    expect(dataset.rastersWaiting).toBe('1');
+    await Bun.sleep(45);                // the first pause: it fails once more
+    await settle();
+    expect(log.splice(0)).toEqual(['warned']);
+    await Bun.sleep(45);                // the second: it loads
+    await settle();
+    expect(log).toEqual(['flaky large']);
+    expect([dataset.rastersWaiting, dataset.rastersLarge, stream.revision]).toEqual(['0', '2', 2]);
+  } finally { console.warn = warn; }
+});
+
+test('after the last pause a size waits for the network or for the visitor', async () => {
+  device();
+  const { addRaster, fitRasters, startRasters, retryAfter } = await load(), log: string[] = [], warn = console.warn;
+  retryAfter.splice(0, Infinity, 10);
+  let online = false, tries = 0;
+  const offline = picture('a', log);
+  offline.sizes[1]!.load = async () => {
+    tries++;
+    if (!online) throw Error('offline');
+    return () => { log.push('a large'); };
+  };
+  console.warn = () => {};
+  try {
+    addRaster(offline);
+    startRasters();
+    await settle();
+    await Bun.sleep(60);
+    await settle();
+    expect([tries, dataset.rastersWaiting]).toEqual([2, '0']);   // the first try and one more: then it stops asking
+    await Bun.sleep(40);
+    expect(tries).toBe(2);
+    dispatchEvent(new Event('online')); // back, but the file is still missing: its tries start again
+    await settle();
+    await Bun.sleep(60);
+    await settle();
+    expect(tries).toBe(4);
+    online = true;
+    fitRasters(1);                      // the visitor chooses
+    await settle();
+    expect(log).toEqual(['a large']);
+  } finally { console.warn = warn; }
 });

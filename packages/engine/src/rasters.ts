@@ -16,8 +16,16 @@ export const mobile=()=>matchMedia('(pointer: coarse)').matches || /iPhone|iPad|
 /** Changes when a picture is replaced, so a paused player draws again. */
 export const stream={revision:0};
 
-const rasters:(Raster&{failed?:number})[]=[];
+/**
+ * A size that did not load is tried again after these pauses (ms): a phone on a train loses the network for a moment, and
+ * the picture would stay small for the rest of the song. After the last one it waits for the network or the visitor.
+ */
+export const retryAfter=[4000,15000,60000];
+
+type Kept=Raster&{failed?:number; tries?:number; retryAt?:number};
+const rasters:Kept[]=[];
 let output=SCALE, started=false, working=false, crashed=false, large=false;
+let retry:ReturnType<typeof setTimeout>|undefined;
 
 export function addRaster(raster:Raster){
   const i=rasters.findIndex(r=>r.at>raster.at);
@@ -28,14 +36,22 @@ export function addRaster(raster:Raster){
 export function startRasters(){
   started=true;
   watch();
+  // The network is back: every size that failed gets its tries again, now.
+  addEventListener('online',()=>{
+    forget();
+    void fit();
+  });
   void fit();
 }
 /** The visitor chose another output resolution. */
 export function fitRasters(scale:number){
   output=scale;
   crashed=false;
-  for(const r of rasters)r.failed=undefined;
+  forget();
   if(started)void fit();
+}
+function forget(){
+  for(const r of rasters)r.failed=r.tries=r.retryAt=undefined;
 }
 
 // A large screen shows the difference even at 0.5x, so only phones go below the sizes for 1x. ?clips=full lifts that.
@@ -44,26 +60,40 @@ function suits({sizes}:Raster){
   const want=crashed?0:Math.max(output,least()), i=sizes.findIndex(s=>want<=s.upTo);
   return i<0?sizes.length-1:i;
 }
+/** The size that suits `r` failed, and its next try is not due. */
+const held=(r:Kept)=>r.failed===suits(r) && performance.now()<(r.retryAt??Infinity);
 async function fit(){
   if(working)return;
   working=true;
+  clearTimeout(retry);
   const data=document.documentElement.dataset;
   data.rasters='working';
   for(;;){
     // One at a time, and chosen again each time: the output can change in between.
-    const r=rasters.find(r=>r.now!==suits(r) && r.failed!==suits(r));
+    const r=rasters.find(r=>r.now!==suits(r) && !held(r));
     if(!r)break;
     const size=suits(r);
     if(size>0)mark(true);
     try{
       (await r.sizes[size]!.load())();
       r.now=size;
+      r.failed=r.tries=r.retryAt=undefined;
       stream.revision++;
     }catch(e){
+      const wait=retryAfter[r.tries??0];
       r.failed=size;
-      console.warn('Keeping the present size of '+r.name,e);
+      r.tries=(r.tries??0)+1;
+      r.retryAt=wait===undefined?Infinity:performance.now()+wait;
+      console.warn('Keeping the present size of '+r.name+(wait===undefined?'':', next try in '+wait/1000+' s'),e);
     }
   }
+  // The others did not wait for the one that failed. Come back for it when its pause is over.
+  const waiting=rasters.filter(r=>r.now!==suits(r) && Number.isFinite(r.retryAt??Infinity));
+  if(waiting.length){
+    const due=Math.min(...waiting.map(r=>r.retryAt!));
+    retry=setTimeout(()=>void fit(),Math.max(0,due-performance.now())+1);
+  }
+  data.rastersWaiting=String(waiting.length);
   mark(large=rasters.some(r=>r.now>0));
   data.rasters='done';
   data.rastersLarge=String(rasters.filter(r=>r.now===r.sizes.length-1).length);
