@@ -1,4 +1,5 @@
-import { stream, useClips } from '@pve/engine/clips';
+import { useClips } from '@pve/engine/clips';
+import { fitRasters, stream } from '@pve/engine/rasters';
 // The real-time player of the static site: the engine draws each frame in the visitor's browser, the
 // audio clock (Web Audio) sets the song time. Controls: play/pause, seek bar with section ticks, section
 // jumps, volume, loop, speed, video, subtitles (language, word highlight), the options of the project
@@ -444,6 +445,7 @@ async function main() {
     const scale = Number(res.value);
     clearFences();
     engine.resizePlayer(scale);
+    fitRasters(scale);
     guardHD = appleTouch && scale >= 1;
     nextDraw = retryAt = retryDraw = lastPaint = errors = 0;
     dirty = true;

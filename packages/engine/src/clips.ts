@@ -1,15 +1,16 @@
 // The static player uses the actual VP9 takes. The studio keeps full-resolution
 // source cells for exports. The scene still chooses the cell on every draw.
+import {addRaster,mobile,startRasters,stream} from './rasters';
 import {packets,matte,cut,deadline,type Clip,type Cutout,type Decoded,type Job,type Matte,type Packet,type Reply,type SheetSize} from './clip-frames';
 
 export type Atlas = {canvas:HTMLCanvasElement; getFrame?:FramePool; bytes?:number; cols:number; w:number; h:number};
-export const mobile = () => matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/.test(navigator.userAgent);
 export const useClips = () => document.documentElement.hasAttribute('data-webm-clips') &&
   new URLSearchParams(location.search).get('clips') !== 'original';
 
-// Phones play smaller clips. With ?clips=full they trade each one for its full-size version once playback is ready.
-const originals=new Map<string,Clip>();
-let large=!mobile();
+// Each clip as it is loaded for a small and for a large output. Opaque takes have one file: small ones become a reduced
+// sheet, large ones stay in their decoded planes, which take less than half the memory of RGBA.
+const sizes=(clip:Clip):[Clip,Clip]|[Clip]=>clip.mobile ? [{...clip,...clip.mobile},clip]
+  : clip.packed||clip.planar ? [clip] : [clip,{...clip,planar:true}];
 
 type Paint=(frame:CanvasImageSource,i:number)=>void;
 
@@ -30,6 +31,12 @@ function startWorker(){
     if(data.stalled)stopWorker('VP9 decoder stalled');
   };
   worker.onerror=()=>stopWorker('Clip worker failed');
+}
+/** The next clip starts a new one. */
+function restWorker(){
+  if(!worker||waiting.size)return; // A late original of the opening keeps it.
+  worker.terminate();
+  worker=undefined;
 }
 function stopWorker(reason:string){
   worker?.terminate();
@@ -109,9 +116,10 @@ async function native(list:Packet[],plane:'color'|'mask',clip:Clip,paint:Paint){
   }finally{video.remove();video.removeAttribute('src');video.load();URL.revokeObjectURL(url)}
 }
 
-function surface(w:number,h:number){
+/** `read`: in main memory, for pixels that the page writes or reads. Without it the browser can draw on the GPU. */
+export function surface(w:number,h:number,read=true){
   const c=document.createElement('canvas');c.width=w;c.height=h;
-  const a=c.getContext('2d',{willReadFrequently:true});
+  const a=c.getContext('2d',{willReadFrequently:read});
   if(!a)throw Error('Not enough canvas memory');
   return a;
 }
@@ -121,14 +129,14 @@ let drawing=0;
 export const nextDraw=()=>{drawing++};
 /** `copied`: the caller has finished with the picture when it asks for the next one, so its canvas is free again. */
 export type FramePool=(i:number,copied?:boolean)=>HTMLCanvasElement;
-export function framePool(w:number,h:number,paint:(ctx:CanvasRenderingContext2D,i:number)=>void):FramePool&{free():void}{
+export function framePool(w:number,h:number,paint:(ctx:CanvasRenderingContext2D,i:number)=>void,read=true):FramePool&{free():void}{
   type Slot={i:number;used:number;ctx:CanvasRenderingContext2D};
   const slots:Slot[]=[];
   const get=(i:number,copied=false)=>{
     let slot=slots.find(s=>s.i===i);
     if(!slot){
       slot=slots.find(s=>s.used<drawing && slots.every(o=>s.used<=o.used));
-      if(!slot)slots.push(slot={i:-1,used:0,ctx:surface(w,h)});
+      if(!slot)slots.push(slot={i:-1,used:0,ctx:surface(w,h,read)});
       slot.i=-1;
       paint(slot.ctx,i);
       slot.i=i;
@@ -168,12 +176,13 @@ async function nativeCutouts(clip:Clip,list:Packet[]){
   return frames;
 }
 
-async function atlas(clip:Clip,data:Uint8Array<ArrayBuffer>):Promise<Atlas>{
+async function atlas(clip:Clip,data:Uint8Array<ArrayBuffer>,swap=false):Promise<Atlas>{
   // Reduced opaque takes. A planar take only becomes a sheet when it has to be seeked.
-  const divisor=clip.planar ? Math.max(1,clip.width/(large?768:608)) : large?2:4;
+  const divisor=clip.planar ? Math.max(1,clip.width/(mobile()?608:768)) : 4;
   const w=Math.ceil(clip.width/divisor),h=Math.ceil(clip.height/divisor);
   const cols=Math.ceil(Math.sqrt(clip.frames*h/w));
   const sheet=()=>surface(cols*w,Math.ceil(clip.frames/cols)*h);
+  if(swap&&!webCodecs())throw Error('No VP9 decoder beside the page');
   if(webCodecs()){
     try{
       const done=await decoded(clip,data,clip.packed||clip.planar?undefined:{w,h,cols});
@@ -183,8 +192,8 @@ async function atlas(clip:Clip,data:Uint8Array<ArrayBuffer>):Promise<Atlas>{
       target.putImageData(new ImageData(done.sheet!,target.canvas.width),0,0);
       return {canvas:target.canvas,cols,w,h};
     }catch(e){
-      // Seeking a hidden video would interrupt playback, and the phone already has a smaller take to keep.
-      if(large&&mobile())throw e;
+      // Seeking a hidden video would interrupt playback, and the phone already has a take to keep.
+      if(swap)throw e;
       console.warn('Native WebM fallback',clip.file,e);
     }
   }
@@ -232,8 +241,6 @@ function videoBank(clip:Clip,frames:Uint8Array[]):Atlas{
   return {canvas:getFrame(0,true),getFrame,cols:1,w,h,bytes:w*h*(4+frames.length*1.5)};
 }
 
-// Changes when a decoded clip replaces its preview, so a paused player draws again.
-export const stream={revision:0};
 const base=()=>new URL('./clips/',document.baseURI);
 const inFlight=new Map<string,Promise<ArrayBuffer>>();
 function request(file:string){
@@ -258,7 +265,9 @@ function request(file:string){
   }
   return inFlight.get(file)!;
 }
-type Entry=[string,Clip];
+type Entry=[key:string,sizes:Clip[],at:number];
+/** Phones load the small size before Play, other devices the large one. */
+const first=([,list]:Entry)=>mobile()?list[0]!:list.at(-1)!;
 let plan:Promise<Entry[]>|undefined;
 let preview:HTMLImageElement|undefined;
 function image(file:string){
@@ -312,13 +321,9 @@ export function primeClips(){
   if(!plan)preview=image('live/stage/perform.webp');
   if(!plan)plan=request('live/stage/perform.json?v=street').then(data=>{
     const index:Record<string,Clip>=JSON.parse(new TextDecoder().decode(data));
-    const list=Object.entries(index).sort((a,b)=>a[1].at-b[1].at);
-    for(const [key,clip] of list){
-      originals.set(key,{...clip});
-      if(mobile()&&clip.mobile)Object.assign(clip,clip.mobile);
-    }
+    const list=Object.entries(index).sort((a,b)=>a[1].at-b[1].at).map(([key,clip]):Entry=>[key,sizes(clip),clip.at]);
     if(!mobile() || (typeof VideoDecoder!=='undefined' && !location.search.includes('decoder=native')))
-      void request(list[0]![1].file);
+      void request(first(list[0]!).file);
     return list;
   });
   return plan;
@@ -327,14 +332,15 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
   const entries=await primeClips();
   const status=document.getElementById('splash-status');
   const data=document.documentElement.dataset;
-  let bytes=0,count=0,position=0;
+  let bytes=0,count=0,position=0,resting:number|undefined;
   // Populate every later take before enabling Play. These small frames use
   // the same cell IDs and anchors as their full-resolution replacements.
   async function previews(){
     const img=await readImage(preview??image('live/stage/perform.webp'))
       .catch(()=>readImage(image('live/stage/perform.webp?retry=1')));
     preview=undefined;
-    for(const [key,clip] of entries){
+    for(const entry of entries){
+      const [key]=entry,clip=first(entry);
       if(!clip.at)continue;
       const [w,h,boxes]=clip.preview!;
       if(boxes.length!==clip.frames)throw Error('Incomplete preview '+key);
@@ -353,8 +359,25 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
       }
     }
   }
+  function offer([key,list,at]:Entry,now:number){
+    if(!webCodecs())return; // Seeking a video for another size would interrupt playback.
+    addRaster({name:key,at,now,sizes:list.map((size,k)=>({
+      upTo:k<list.length-1?.5:Infinity,
+      async load(){
+        try{
+          const sheet=await atlas(size,new Uint8Array(await request(size.file)),true);
+          return ()=>accept(key,size,sheet);
+        }finally{
+          inFlight.delete(size.file);
+          clearTimeout(resting);
+          resting=window.setTimeout(restWorker,2000);
+        }
+      }
+    }))});
+  }
   async function upgrade(i:number){
-    const [key,clip]=entries[i]!;
+    const entry=entries[i]!,[key,list]=entry,clip=first(entry);
+    let now=-1,late:Promise<unknown>|undefined;
     try{
       const {sheet,original}:Opening=key==='in'
         ? await opening(clip)
@@ -362,8 +385,10 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
       const size=sheet.bytes??sheet.canvas.width*sheet.canvas.height*4;
       accept(key,clip,sheet);
       bytes+=size;
-      if(original)void original.then(full=>{
+      if(!original)now=list.indexOf(clip);
+      else late=original.then(full=>{
         accept(key,clip,full);
+        now=list.indexOf(clip);
         bytes+=(full.bytes??full.canvas.width*full.canvas.height*4)-size;
         data.clipBytes=String(bytes);
         stream.revision++;
@@ -374,6 +399,9 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
       stream.revision++;
     }finally{
       inFlight.delete(clip.file);
+      // A late original of the opening would cover a size that was chosen in the meantime.
+      if(late)void late.then(()=>offer(entry,now));
+      else offer(entry,now);
     }
   }
   if(status)status.textContent='Preparing playback';
@@ -386,36 +414,19 @@ export async function loadClips(accept:(key:string,clip:Clip,atlas:Atlas)=>void)
   async function ahead(){
     while(position<entries.length){
       const i=position++;
-      for(const [,v] of entries.slice(i,i+3))void request(v.file);
+      for(const v of entries.slice(i,i+3))void request(first(v).file);
       await new Promise(resolve=>setTimeout(resolve,4));
       try{await upgrade(i)}
       catch(e){if(!hasPreview)throw e;data.previewFallback='true';console.warn('Keeping preview for '+entries[i]![0],e)}
     }
-  }
-  async function enlarge(){
-    large=true;
-    for(const [key,small] of entries){
-      if(!webCodecs())return;
-      const clip=originals.get(key)!;
-      // The puppet is composed on the page and drawn small, so its full size would cost frames for little detail.
-      if(key!=='poses' && key!=='vox' && (clip.mobile || !clip.packed))try{
-        accept(key,clip,await atlas(clip,new Uint8Array(await request(clip.file))));
-        stream.revision++;
-      }catch(e){console.warn('Keeping the phone-size '+key,e)}
-      finally{inFlight.delete(clip.file)}
-    }
-    data.clipsFull='true';
   }
   // Native seeking uses a video element per plane. Avoid contending for
   // hardware decoder slots on phones, but keep parallel network prefetch.
   const serial=mobile() && (typeof VideoDecoder==='undefined'||location.search.includes('decoder=native'));
   const loading=Promise.all(serial?[ahead()]:[ahead(),ahead()]).then(()=>{
     data.clipsReady='true';
-    const more=mobile() && new URLSearchParams(location.search).get('clips')==='full';
-    void (more?enlarge():Promise.resolve()).then(()=>{
-      // Every clip is on the page now, so the decoder's buffers can go. A late original of the opening keeps it.
-      if(worker&&!waiting.size)stopWorker('Clips are loaded');
-    });
+    restWorker();
+    startRasters();
   });
   if(!hasPreview)await loading;
 }

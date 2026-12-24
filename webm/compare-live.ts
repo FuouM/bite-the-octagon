@@ -80,7 +80,7 @@ export async function capture(site: string, profile: ProfileName, list: { at: nu
     // Count finished draws, so a frame is only read after the seek has reached the canvas.
     const { page, messages } = await open(browser, profile, { throttle: false, init: SEEK_INIT + `;(()=>{const p=WebGL2RenderingContext.prototype,f=p.fenceSync;window.__drawn=0;p.fenceSync=function(...a){window.__drawn++;return f.apply(this,a)}})()` });
     await page.goto(`http://127.0.0.1:${server.port}/?project=octagon&playback=live${query}`);
-    await page.waitForFunction(() => document.documentElement.dataset.clipsReady === 'true', null, { timeout: 180000 });
+    await page.waitForFunction(() => document.documentElement.dataset.clipsReady === 'true' && document.documentElement.dataset.rasters !== 'working', null, { timeout: 180000 });
     await page.evaluate(() => { document.getElementById('splash')!.hidden = true; });
     const shots = new Map<number, Uint8Array>();
     for (const { at } of list) {

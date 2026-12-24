@@ -131,6 +131,9 @@ export class StudioAudioEngine {
   /** Jumps made to currentT while unplaced, and when the last one was. */
   private jumps = 0;
   private jumpedAt = 0;
+  /** Muted until the first jump lands, so the opening of the song is not heard. */
+  private hushed = false;
+  private unhushedAt = -Infinity;
   private mediaClock?: MediaClock;
   private loading: AbortController | null = null;
   private disposed = false;
@@ -185,6 +188,15 @@ export class StudioAudioEngine {
       this.onPlaybackError?.(media.error);
     });
     media.addEventListener('pause', () => {
+      // Safari can pause an element that is unmuted outside a tap. Start it again. If it refuses, ask for a tap.
+      if (this.isPlaying && !this.isBufferReady && media.paused && !media.ended && performance.now() - this.unhushedAt < 1500) {
+        this.unhushedAt = -Infinity;
+        media.play().catch((error) => {
+          this.pause();
+          this.onPlaybackError?.(error);
+        });
+        return;
+      }
       // The OS can interrupt media playback without going through pause().
       if (this.mediaStarted && media.paused && !media.ended && !media.error && !this.isBufferReady && this.isPlaying) this.pause();
     });
@@ -201,6 +213,12 @@ export class StudioAudioEngine {
     media.src = this.url;
   }
 
+  private hush(on: boolean) {
+    if (this.hushed && !on && this.isPlaying) this.unhushedAt = performance.now();
+    this.hushed = on;
+    this.fallbackAudio.muted = on || this.volume === 0;
+  }
+
   private soundBegan() {
     const media = this.fallbackAudio;
     if ((this.mediaBegan && !this.unplaced) || media.paused || media.readyState < 1 || this.isBufferReady) return;
@@ -211,8 +229,10 @@ export class StudioAudioEngine {
     // A phone can also drop the jump and play on from 0. Hold the picture and jump again until it lands. The element
     // shows the new time at once, so that only counts when the seek has ended, or did not take it back for a while.
     const settled = !this.jumps || !media.seeking || performance.now() - this.jumpedAt > 400;
-    if (!this.unplaced || (settled && media.currentTime > this.currentT - .25) || this.jumps >= 12) this.unplaced = false;
-    else if (!this.jumps || performance.now() - this.jumpedAt > 400) {
+    if (!this.unplaced || (settled && media.currentTime > this.currentT - .25) || this.jumps >= 12) {
+      this.unplaced = false;
+      if (this.hushed) this.hush(false);
+    } else if (!this.jumps || performance.now() - this.jumpedAt > 400) {
       this.jumps++;
       this.jumpedAt = performance.now();
       media.currentTime = this.currentT;
@@ -227,6 +247,7 @@ export class StudioAudioEngine {
   private placeMedia() {
     this.unplaced = (this.unplaced || !this.mediaBegan) && this.currentT > 0;
     this.jumps = 0;
+    if (this.hushed && !this.unplaced) this.hush(false);
     if (!this.unplaced || !this.mediaClock) this.fallbackAudio.currentTime = this.currentT;
     this.mediaClock?.reset(this.currentT);
   }
@@ -237,7 +258,7 @@ export class StudioAudioEngine {
     const spans = (r: TimeRanges) => Array.from({ length: r.length }, (_, i) => `${r.start(i).toFixed(1)}-${r.end(i).toFixed(1)}`).join(' ') || 'none';
     for (const event of ['loadedmetadata', 'canplay', 'play', 'playing', 'pause', 'waiting', 'stalled', 'seeking', 'seeked', 'error', 'timeupdate']) {
       media.addEventListener(event, () => log(`${((performance.now() - from) / 1000).toFixed(2)} ${event}: element ${media.currentTime.toFixed(2)}, picture ${this.currentTime.toFixed(2)}, ` +
-        `state ${media.readyState}${media.seeking ? ' seeking' : ''}, played ${spans(media.played)}`));
+        `state ${media.readyState}${media.seeking ? ' seeking' : ''}${media.muted ? ' muted' : ''}, played ${spans(media.played)}`));
     }
   }
 
@@ -403,7 +424,7 @@ export class StudioAudioEngine {
   setVolume(v: number) {
     this.volume = Math.max(0, Math.min(1, v));
     if (this.master) this.master.gain.value = this.volume;
-    this.fallbackAudio.muted = this.volume === 0;
+    this.fallbackAudio.muted = this.hushed || this.volume === 0;
     this.fallbackAudio.volume = this.volume;
   }
   async play() {
@@ -429,6 +450,7 @@ export class StudioAudioEngine {
       // Keep native play() in the original tap handler on mobile.
       this.prepareMedia();
       if (this.unplaced || this.fallbackAudio.currentTime !== this.currentT) this.placeMedia();
+      if (this.mediaClock) this.hush(this.unplaced);
       await this.fallbackAudio.play();
       if (token === this.playId) {
         this.mediaStarted = true;
@@ -439,6 +461,7 @@ export class StudioAudioEngine {
     } catch (err) {
       if (token !== this.playId || this.isBufferReady) return;
       this.isPlaying = false;
+      if (this.hushed) this.hush(false);
       throw err;
     }
   }
@@ -458,6 +481,7 @@ export class StudioAudioEngine {
       this.fallbackAudio.pause();
     }
     this.isPlaying = false;
+    if (this.hushed) this.hush(false);
   }
 
   toggle() {

@@ -1,4 +1,5 @@
-import {framePool,loadClips,nextDraw,useClips,type Atlas} from '@pve/engine/clips'
+import {addRaster} from '@pve/engine/rasters'
+import {framePool,loadClips,nextDraw,surface,useClips,type Atlas} from '@pve/engine/clips'
 import type * as THREE from 'three'
 import { Scene, perRenderer, type Frame } from '@pve/engine/scene'
 import { Layer2D } from '@pve/engine/gl'
@@ -106,22 +107,29 @@ const cache=perRenderer(async ctx=>{
        const body=poses,patches=expressions
        // Flatten just the current pose and expression so shadows, opacity
        // and filters apply once, including when two singers overlap.
-       const cv=document.createElement('canvas')
-       cv.width=body.w;cv.height=body.h
-       const ctx=cv.getContext('2d',{willReadFrequently:true})!
+       // The whole figure stays on the GPU. Only a blink reads pixels, so it gets a face-sized canvas of its own.
+       const sx=body.w/720,sy=body.h/400,w=144*sx,h=160*sy
+       const ctx=surface(body.w,body.h,false),face=surface(Math.ceil(w),Math.ceil(h)) // The preview has fractions.
        const puppet=framePool(body.w,body.h,(output,i)=>{
-         const pose=Math.floor((i%60)/6), cell=lib.db.vox![i]!
-         ctx.clearRect(0,0,body.w,body.h)
-         ctx.drawImage(body.getFrame!(pose,true),0,0)
-         const sx=body.w/720, sy=body.h/400
+         const pose=Math.floor((i%60)/6), cell=lib.db.vox![i]!, portrait=body.getFrame!(pose,true)
          const x=Math.round((cell.x-72)*sx), y=Math.round((cell.y-28)*sy)
-         const patch=(n:number)=>ctx.drawImage(patches.getFrame!(n,true),x,y,144*sx,160*sy)
-         patch(i%60)
-         if(i>=60)applyLids(ctx,pose,x,y,144*sx,160*sy,()=>patch(60+pose))
-         articulate(cv,output,i,cell.y)
-       })
+         const patch=(to:CanvasRenderingContext2D,n:number,x:number,y:number)=>to.drawImage(patches.getFrame!(n,true),x,y,w,h)
+         ctx.clearRect(0,0,body.w,body.h)
+         ctx.drawImage(portrait,0,0)
+         if(i<60)patch(ctx,i,x,y)
+         else{
+           const {width,height}=face.canvas
+           face.clearRect(0,0,width,height)
+           face.drawImage(portrait,-x,-y)
+           patch(face,i-60,0,0)
+           applyLids(face,pose,0,0,w,h,()=>patch(face,60+pose,0,0))
+           ctx.clearRect(x,y,width,height)
+           ctx.drawImage(face.canvas,x,y)
+         }
+         articulate(ctx.canvas,output,i,cell.y)
+       },false)
        lib.puppet=puppet
-       release=()=>{puppet.free();cv.width=0}
+       release=()=>{puppet.free();ctx.canvas.width=0;face.canvas.width=0}
        return
      }
      const old=lib.ims[key]
@@ -161,7 +169,17 @@ const cache=perRenderer(async ctx=>{
    const image=new Image()
    image.src='./clips/live/backdrops.jpg'
    await image.decode()
-   for(let i=0;i<27;i++)lib.frames['bg'+i+'.jpg']=[image,i%5*640,Math.floor(i/5)*276,640,276]
+   for(let i=0;i<27;i++){
+     const name='bg'+i+'.jpg',put=(cell:Library['frames'][string])=>()=>{lib.frames[name]=cell}
+     const small=put([image,i%5*640,Math.floor(i/5)*276,640,276])
+     small()
+     addRaster({name,at:0,now:0,sizes:[{upTo:.5,load:async()=>small},{upTo:Infinity,load:async()=>{
+       const plate=new Image()
+       plate.src=path+name
+       await plate.decode()
+       return put([plate,0,0,plate.naturalWidth,plate.naturalHeight])
+     }}]})
+   }
  }
  await Promise.all([clips(),stills(),fonts,backdrops()])
  return {lib,layer:new Layer2D(1920,1080,undefined,{gpu:true})}

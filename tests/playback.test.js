@@ -87,6 +87,71 @@ test('an iPhone is not asked to seek before it makes sound', async () => {
   expect(stuck).toBeUndefined();
 });
 
+test('the opening of the song is muted until an iPhone reaches the start position', async () => {
+  const audio = new StudioAudioEngine('mix', undefined, undefined, undefined, true, 0, true);
+  element.played = { length: 0 };
+  audio.seek(20);
+  await audio.play();
+  expect(element.muted).toBe(true);
+  audio.setVolume(.8);                  // the volume slider must not uncover it
+  expect(element.muted).toBe(true);
+  element.currentTime = .03;
+  audio.currentTime;                    // jumps
+  expect([element.currentTime, element.muted]).toEqual([20, true]);
+  audio.currentTime;                    // landed
+  expect(element.muted).toBe(false);
+
+  // Safari may pause it for being unmuted outside a tap.
+  let plays = 0;
+  const play = element.play;
+  element.play = function () { plays++; return play.call(this); };
+  element.paused = true;
+  element.dispatchEvent(new Event('pause'));
+  await Bun.sleep(1);
+  expect([plays, element.paused, audio.playing]).toEqual([1, false, true]);
+  element.paused = true;                // a second one is a real interruption
+  element.dispatchEvent(new Event('pause'));
+  expect([plays, audio.playing]).toEqual([1, false]);
+
+  // Going to the start of the song before it lands leaves nothing to wait for.
+  const home = new StudioAudioEngine('mix', undefined, undefined, undefined, true, 0, true);
+  element.played = { length: 0 };
+  home.seek(20);
+  await home.play();
+  element.currentTime = .03;
+  home.currentTime;
+  expect(element.muted).toBe(true);
+  home.seek(0);
+  expect([element.currentTime, element.muted]).toEqual([0, false]);
+
+  // From the start of the song nothing has to be hidden.
+  const fresh = new StudioAudioEngine('mix', undefined, undefined, undefined, true, 0, true);
+  await fresh.play();
+  expect(element.muted).toBe(false);
+});
+
+test('an iPhone that refuses to go on after the mute asks for a tap', async () => {
+  const audio = new StudioAudioEngine('mix', undefined, undefined, undefined, true, 0, true);
+  let reported;
+  audio.onPlaybackError = e => { reported = e; };
+  element.played = { length: 0 };
+  audio.seek(20);
+  await audio.play();
+  element.currentTime = .03;
+  audio.currentTime;
+  audio.currentTime;
+  const play = element.play;
+  element.play = async () => { throw new DOMException('tap first', 'NotAllowedError'); };
+  element.paused = true;
+  element.dispatchEvent(new Event('pause'));
+  await Bun.sleep(1);
+  expect(reported?.name).toBe('NotAllowedError');
+  expect([audio.playing, element.muted]).toEqual([false, false]);
+  element.play = play;
+  await audio.play();
+  expect([audio.playing, element.muted]).toEqual([true, false]);
+});
+
 test('a start position dropped before the metadata is set as soon as it arrives', async () => {
   const audio = new StudioAudioEngine('mix', undefined, undefined, undefined, true);
   let sound = 0;
