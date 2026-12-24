@@ -3,6 +3,7 @@
 // Zero blur, zero ambient glow shadows, zero scale transforms.
 
 import { Engine, type TimelineEntry } from '@pve/engine/engine';
+import type { SceneVersion } from '@pve/core';
 import type { ProjectInputs } from '../inputs';
 import { NleTimeline } from './timeline';
 import { NleTransport } from './transport';
@@ -11,27 +12,35 @@ import { StudioAudioEngine } from './audio';
 import { Volume } from './volume';
 import { NotesEditor } from './notes';
 import { ChatPanel } from './chat';
-import { updateSceneTimestamp } from '../project';
+import { LibraryPane } from './library';
+import { entryVersion, updateSceneTimestamp } from '../project';
 import { RenderDialog } from './render-dialog';
 import { Metronome } from './metronome';
 import { PerfGraph } from './perf-graph';
 import { NleFullscreenControls } from './fs-controls';
+import { StudioLoop } from './loop';
+import { PaeFollow } from './pae';
+import { PICTURE } from './picture';
+import { barBeatAt, projectFps, stepFrames } from './timecode';
 export class NleStudio {
   private audio: StudioAudioEngine;
   private transport: NleTransport;
+  private pae: PaeFollow;
+  private following = false;
   private volume = new Volume();
   private fsControls: NleFullscreenControls;
   private timeline: NleTimeline;
   private badges: AgentChangeDetector;
   private notesEditor: NotesEditor;
   private chat: ChatPanel;
+  private library: LibraryPane;
   private t = 0;
   private renderDialog: RenderDialog;
   private metronome: Metronome;
   private perfGraph: PerfGraph;
   private lastTickT = 0;
   private playing = false;
-  private loop: [number, number] | null = null;
+  private loop: StudioLoop;
   private lastAudioT = 0;
   private lastPerf = 0;
   private frames = 0;
@@ -57,8 +66,7 @@ export class NleStudio {
     audio: StudioAudioEngine,
   ) {
     this.t = initialT ?? 0;
-    const v = project.video;
-    this.videoFps = (v && typeof v === 'object' && 'fps' in v && typeof v.fps === 'number') ? v.fps : 30;
+    this.videoFps = projectFps(project.video);
     const savedFollow = localStorage.getItem(NleStudio.STORAGE_FOLLOW);
     this.follow = savedFollow !== null ? savedFollow === 'true' : true;
     const savedSpeed = localStorage.getItem(NleStudio.STORAGE_SPEED);
@@ -84,7 +92,7 @@ export class NleStudio {
     const transportContainer = document.getElementById('transport-container')!;
     this.transport = new NleTransport(transportContainer, {
       onTogglePlay: () => this.toggle(),
-      onStep: (frames) => this.seek(this.t + frames / 30),
+      onStep: (frames) => this.seek(stepFrames(this.t, this.videoFps, frames)),
       onSeekStart: () => this.seek(0),
       onToggleLoop: () => this.toggleLoop(),
       onToggleFollow: () => this.toggleFollow(),
@@ -95,6 +103,8 @@ export class NleStudio {
       onRender: () => this.renderDialog.open(),
       onToggleFullscreen: () => this.toggleFullscreen(),
     }, this.volume);
+    this.transport.setFrameRate(this.videoFps);
+    this.pae = new PaeFollow(project.id, this.transport.paeButton, PICTURE);
 
     // Mount Fullscreen Bottom Hover Player Controls
     const canvasFrame = document.getElementById('canvas-frame')!;
@@ -128,22 +138,25 @@ export class NleStudio {
       {
         onSeek: (targetT) => this.seek(targetT),
         onClipSelect: (clip, engageLoop) => {
-          this.seek(clip.start);
-          if (engageLoop) {
-            this.loop = [clip.start, clip.end];
-            this.timeline.setLoop(this.loop);
-            this.transport.update({ loop: true });
-          }
+          if (engageLoop) this.loop.loopClip(clip);
+          else this.seek(clip.start);
+          this.selectClip(clip);
         },
         onClipDoubleClick: (clip) => {
-          this.loop = [clip.start, clip.end];
-          this.timeline.setLoop(this.loop);
-          this.transport.update({ loop: true });
-          this.seek(clip.start);
+          this.loop.loopClip(clip);
           if (!this.playing) this.toggle();
         },
       },
     );
+    this.loop = new StudioLoop({
+      audio: this.audio,
+      timeline: this.timeline,
+      controls: (on) => {
+        this.transport.update({ loop: on });
+        this.fsControls.setLoop(on);
+      },
+      seek: (t) => this.seek(t),
+    });
     this.timeline.setFollow(this.follow);
     this.transport.update({ follow: this.follow });
     document.getElementById('menu-follow')?.setAttribute('aria-pressed', String(this.follow));
@@ -157,27 +170,26 @@ export class NleStudio {
     this.notesEditor = new NotesEditor(project.id, {
       getTime: () => this.t,
       getClip: () => this.timelineEntries.find((c) => this.t >= c.start && this.t < c.end)?.id ?? '',
-      getBarBeat: () => {
-        const timing = this.project.timing;
-        if (!timing || !timing.downbeats || timing.downbeats.length === 0) return { bar: 1, beat: 1 };
-        let barIdx = 0;
-        for (let i = 0; i < timing.downbeats.length; i++) {
-          if (timing.downbeats[i]! <= this.t) barIdx = i;
-          else break;
-        }
-        const db = timing.downbeats[barIdx]!;
-        const nextDb = timing.downbeats[barIdx + 1] ?? db + (timing.downbeats[1] ? timing.downbeats[1] - timing.downbeats[0]! : 1.2);
-        const beatProg = ((this.t - db) / (nextDb - db)) * 4;
-        return { bar: barIdx, beat: beatProg };
-      },
+      getFps: () => this.videoFps,
+      getBarBeat: () => barBeatAt(this.engine.audio, this.t),
       pause: () => {
         if (this.playing) this.toggle();
       },
     });
     this.chat = new ChatPanel(project.id);
+    this.library = new LibraryPane(project.id, {
+      entries: this.timelineEntries,
+      selectClip: (clip) => {
+        this.seek(clip.start);
+        this.selectClip(clip);
+      },
+      markClips: (clips) => this.timeline.updateData({ assetClips: clips }),
+      // the map object of the engine: a scene that asks for a new id finds it without a new page
+      addAssets: (map) => Object.assign(this.engine.assets.map, map),
+    });
     this.renderDialog = new RenderDialog({
       projectId: project.id,
-      getLoopRange: () => this.loop,
+      getLoopRange: () => this.loop.range,
       getCurrentClip: () => this.timelineEntries.find((c) => !c.over && this.t >= c.start && this.t < c.end)?.id ?? '',
       onProgressUpdate: (progressMap) => {
         this.timeline.updateData({ renderProgress: progressMap });
@@ -213,6 +225,9 @@ export class NleStudio {
 
   private toggle() {
     if (this.renderDialog.isWebCodecsRendering()) return;
+    const stops = this.following && this.playing;
+    this.releasePae();
+    if (stops) return;
     if (!this.playing && this.t >= this.engine.duration - 0.05) {
       this.seek(0);
     }
@@ -222,16 +237,13 @@ export class NleStudio {
   }
 
   private toggleLoop() {
-    if (this.loop) {
-      this.loop = null;
-    } else {
-      const activeClip = this.timelineEntries.find((c) => this.t >= c.start && this.t < c.end);
-      if (activeClip) this.loop = [activeClip.start, activeClip.end];
-    }
-    this.audio.setLoop(this.loop);
-    this.timeline.setLoop(this.loop);
-    this.transport.update({ loop: this.loop !== null });
-    this.fsControls.setLoop(this.loop !== null);
+    this.loop.toggle(this.t, this.timelineEntries);
+  }
+
+  /** The selected clip: an outline on the timeline, and the 'Used by clip' filter of the Library pane. */
+  private selectClip(clip: TimelineEntry) {
+    this.timeline.updateData({ selectedClip: clip.id });
+    this.library.setClip(clip.id);
   }
 
   private toggleFollow() {
@@ -288,8 +300,22 @@ export class NleStudio {
   }
 
 
+  /** The user takes the playhead back from the audio editor: the studio goes on, paused, from the frame it shows. */
+  private releasePae() {
+    this.pae.release();
+    this.endFollow();
+  }
+
+  private endFollow() {
+    if (!this.following) return;
+    this.following = false;
+    this.playing = false;
+    this.audio.seek(this.t);
+  }
+
   private seek(targetT: number) {
     if (this.renderDialog.isWebCodecsRendering()) return;
+    this.releasePae();
     this.audio.seek(targetT);
     this.t = this.audio.currentTime;
     this.timeline.setTime(this.t);
@@ -306,8 +332,7 @@ export class NleStudio {
       time: this.t,
       duration: this.engine.duration,
       bpm: this.project.timing?.bpm ?? 200,
-      bar: this.engine.audio.barAt(this.t),
-      beat: this.engine.audio.beatAt(this.t),
+      barBeat: barBeatAt(this.engine.audio, this.t),
       fps: this.fps,
       playing: this.playing,
       speed: this.speed,
@@ -318,7 +343,7 @@ export class NleStudio {
       time: this.t,
       duration: this.engine.duration,
       playing: this.playing,
-      loop: this.loop !== null,
+      loop: this.loop.range !== null,
       sectionName,
       fps: this.fps,
       renderMs: this.renderMsAvg,
@@ -333,6 +358,11 @@ export class NleStudio {
       if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key.toLowerCase() === 'r') {
         ev.preventDefault();
         this.renderDialog.toggle();
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === 'f') {
+        ev.preventDefault();
+        this.library.focusSearch();
         return;
       }
       if (document.fullscreenElement) {
@@ -385,10 +415,10 @@ export class NleStudio {
         this.seek(this.t - (ev.shiftKey ? 5 : 1));
       } else if (ev.key === '.') {
         ev.preventDefault();
-        this.seek((Math.round(this.t * this.videoFps) + 1) / this.videoFps);
+        this.seek(stepFrames(this.t, this.videoFps, 1));
       } else if (ev.key === ',') {
         ev.preventDefault();
-        this.seek((Math.round(this.t * this.videoFps) - 1) / this.videoFps);
+        this.seek(stepFrames(this.t, this.videoFps, -1));
       } else if (ev.key === 'l' || ev.key === 'L') {
         ev.preventDefault();
         this.toggleLoop();
@@ -431,6 +461,12 @@ export class NleStudio {
       } else if ((ev.key === 'c' || ev.key === 'C') && !ev.ctrlKey && !ev.metaKey) {
         ev.preventDefault();
         this.chat.toggle();
+      } else if ((ev.key === 'a' || ev.key === 'A') && !ev.ctrlKey && !ev.metaKey) {
+        ev.preventDefault();
+        this.library.toggle();
+      } else if (ev.key === 'F2' && this.library.isOpen) {
+        ev.preventDefault();
+        this.library.renameSelected();
       }
     });
 
@@ -443,12 +479,13 @@ export class NleStudio {
     document.getElementById('menu-notes')?.addEventListener('click', () => this.notesEditor.toggle());
     document.getElementById('menu-graph')?.addEventListener('click', () => this.perfGraph.toggle());
     document.getElementById('menu-chat')?.addEventListener('click', () => this.chat.toggle());
+    document.getElementById('menu-library')?.addEventListener('click', () => this.library.toggle());
     document.getElementById('menu-fullscreen')?.addEventListener('click', () => {
       this.toggleFullscreen();
     });
 
     document.getElementById('canvas-frame')?.addEventListener('dblclick', (e) => {
-      if ((e.target as HTMLElement).closest('button, select, input, #snippet-overlay, .pl-controls')) return;
+      if ((e.target as HTMLElement).closest('button, select, input, #snippet-overlay, .daw-player-controls')) return;
       this.toggleFullscreen();
     });
 
@@ -481,12 +518,20 @@ export class NleStudio {
   }
 
   private startTick() {
-    const tick = () => {
+    const tick = (frameT: number) => {
       const tickT = performance.now();
+      const pae = this.renderDialog.isWebCodecsRendering() ? null : this.pae.position();
+      if (!pae) this.endFollow();
       this.playing = this.audio.playing;
-      if (this.playing) {
-        this.t = this.audio.currentTime;
-        if (!this.loop && this.t >= this.engine.duration) {
+      if (pae) {
+        // the audio editor makes the sound
+        if (this.playing) this.audio.pause();
+        this.following = true;
+        this.playing = pae.playing;
+        this.t = Math.min(pae.time, this.engine.duration - 0.001);
+      } else if (this.playing) {
+        this.t = this.audio.frameTime(frameT);
+        if (!this.loop.range && this.t >= this.engine.duration) {
           this.audio.pause();
           this.seek(0);
           this.playing = false;
@@ -511,14 +556,22 @@ export class NleStudio {
       // engine and the canvas: a preview render between its frames would seek the scenes to the playhead and back.
       let renderMs = 0;
       let rendered = false;
-      if (!this.renderDialog.isWebCodecsRendering() && (this.playing || this.t !== this.drawnT || this.engine.generation !== this.drawnGen)) {
+      const at = !this.renderDialog.isWebCodecsRendering() && (this.playing || this.t !== this.drawnT || this.engine.generation !== this.drawnGen) ? this.engine.liveTime(this.t, 1 / 60) : null;
+      if (at !== null) {
         this.perfGraph.beginFrame();
         const t0 = performance.now();
-        this.engine.render(this.t, 1 / 60);
+        // async scene work (decoded video frames): playback does not wait; a paused frame draws again once it is ready
+        const want = at;
+        // (drawnGen -1: that second draw. A reloaded scene has a new generation and starts again.)
+        if (this.playing || want !== this.drawnT || (this.drawnGen !== -1 && this.drawnGen !== this.engine.generation)) this.preparedT = -1;
+        void this.engine.prepare(want, 1 / 60)?.then(() => {
+          if (!this.playing && this.t === want && this.preparedT !== want) { this.preparedT = want; this.drawnGen = -1; }
+        });
+        this.engine.render(at, 1 / 60);
         renderMs = performance.now() - t0;
         rendered = true;
         this.renderMsAvg = this.renderMsAvg * 0.85 + renderMs * 0.15;
-        this.drawnT = this.t;
+        this.drawnT = at;
         this.drawnGen = this.engine.generation;
       }
       // a reload of an edited scene may run in the time this frame left over
@@ -565,6 +618,8 @@ export class NleStudio {
   /** The time and the engine generation of the frame on the canvas (see startTick). */
   private drawnT = -1;
   private drawnGen = -1;
+  /** The paused time whose async scene work (Engine.prepare) already drew its frame again. */
+  private preparedT = -1;
   private reloadTimer = 0;
   private pumping = false;
   /** Resolves in the next tick that has time left after its frame (see frameBudget). */
@@ -574,15 +629,15 @@ export class NleStudio {
 
   private attachHmr() {
     if (!import.meta.hot) return;
-    import.meta.hot.on('pve:scene-reload', (data: { projectId: string; scenes: string[]; versions: Record<string, string>; timestamp: number }) => {
+    import.meta.hot.on('pve:scene-reload', (data: { projectId: string; scenes: string[]; versions: Record<string, SceneVersion>; timestamp: number }) => {
       if (data.projectId !== this.project.id) return;
       for (const s of data.scenes) updateSceneTimestamp(s, data.timestamp);
       for (const e of this.timelineEntries) {
         if (!e.scene || !data.scenes.includes(e.scene)) continue;
         // the new code version: a memo of the old code is not used (no version: the clip computes)
-        const v = data.versions[e.scene];
-        if (v === undefined) delete e.version;
-        else e.version = v;
+        delete e.version;
+        delete e.assets;
+        Object.assign(e, entryVersion(e.id, data.versions[e.scene]));
         this.stale.add(e);
       }
       if (this.engine.overlayScene && data.scenes.includes(this.engine.overlayScene)) this.overlayStale = true;

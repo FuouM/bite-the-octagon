@@ -42,11 +42,15 @@ function lineRec(v: View, li: number, o: AtOptions): Record<string, unknown> {
   return rec;
 }
 
-/** The syllable that sounds at t in line `li`: the last one that started, or the first one before the line sings. */
-function sylRec(v: View, li: number, t: number): Record<string, unknown> {
+/**
+ * The syllable that sounds at t in line `li` (or syllable `pick`): the last one that started, or the first one before
+ * the line sings. Undefined when the line has no syllables.
+ */
+function sylRec(v: View, li: number, t: number, pick?: number): Record<string, unknown> | undefined {
   const cal = v.timing.lines[li]!;
   const flat = cal.words.flatMap((w) => w.syl.map((s) => ({ s, w: w.text })));
-  let k = flat.findLastIndex((x) => x.s.start <= t + 1e-9);
+  if (!flat.length) return undefined;
+  let k = pick ?? flat.findLastIndex((x) => x.s.start <= t + 1e-9);
   const before = k < 0;
   if (before) k = 0;
   const { s, w } = flat[k]!;
@@ -110,13 +114,14 @@ function rangeAt(v: View, t0: number, t1: number, o: AtOptions): Record<string, 
 export function coordinate(v: View, s: string): number | undefined {
   const { timing, resolved: { fps } } = v;
   let m: RegExpMatchArray | null;
-  if ((m = s.match(/^bar\s*[: ]?\s*(\d+)(?:\.(\d+))?$/i))) {
+  // `bar 111.3` is bar.beat. `bar:111.3` is a time expression (a fractional bar), below.
+  if ((m = s.match(/^bar\s*(\d+)(?:\.(\d+))?$/i))) {
     const bar = Number(m[1]), beat = m[2] === undefined ? 1 : Number(m[2]);
     if (!(bar >= 1 && bar <= timing.downbeats.length)) throw new CliError({ rule: 'locator', message: `'${s}': the song has bars 1..${timing.downbeats.length}` });
     if (beat < 1) throw new CliError({ rule: 'locator', message: `'${s}': beats count from 1 in a bar` });
     return timing.timeOfBeat(Math.round(timing.beatAt(timing.downbeats[bar - 1]!)) + beat - 1);
   }
-  if ((m = s.match(/^beat\s*[: ]?\s*(\d+(?:\.\d+)?)$/i))) return timing.timeOfBeat(Number(m[1]));
+  if ((m = s.match(/^beat\s*(\d+(?:\.\d+)?)$/i))) return timing.timeOfBeat(Number(m[1]));
   if ((m = s.match(/^f(?:rame)?\s*[: ]?\s*(\d+)$/i))) return Number(m[1]) / fps;
   if ((m = s.match(/^line\s*[: ]?\s*(\d+)$/i))) {
     const line = timing.lines[Number(m[1])];
@@ -131,8 +136,20 @@ export function coordinate(v: View, s: string): number | undefined {
   }
   if ((m = s.match(/^(\d+):(\d+(?:\.\d+)?)$/))) return Number(m[1]) * 60 + Number(m[2]);
   if ((m = s.match(/^(\d+(?:\.\d+)?)s?$/i))) return Number(m[1]);
-  if (/^(@|clip:|section:|lyric:|word:|syl:|bar:|beat:|end\b)/.test(s)) return timeOf(v, s);
+  // a time expression, also a number with a snap or an offset (`2+1b`, `2@beat~`): the timeline resolver reads it
+  if (/^(@|clip:|section:|lyric:|word:|syl:|bar:|beat:|end\b)/.test(s) || /^\d+(?:\.\d+)?\s*(?:@|[+-]\s*\d)/.test(s)) return timeOf(v, s);
   return undefined;
+}
+
+/**
+ * `line n` and `syl n.k` name one lyric. Where two lines overlap, the point of a time gives the first line that sounds.
+ * This gives the line and the syllable that the query names instead. Other queries get nothing here.
+ */
+function named(v: View, q: string, t: number, o: AtOptions): Record<string, unknown> {
+  const m = q.match(/^line\s*[: ]?\s*(\d+)$/i) ?? q.match(/^syl\s+(\d+)\.(\d+)$/i);
+  if (!m) return {};
+  const li = Number(m[1]);
+  return { line: lineRec(v, li, o), syl: sylRec(v, li, t, m[2] === undefined ? undefined : Number(m[2])), gap: undefined };
 }
 
 /** Records for one query: a coordinate, a range `a..b` of coordinates, or text to look for. */
@@ -150,7 +167,7 @@ export function at(v: View, query: string, o: AtOptions): Record<string, unknown
     return [{ q, ...rangeAt(v, a, b, o) }];
   }
   const t = coordinate(v, q);
-  if (t !== undefined) return [{ q, ...pointAt(v, t, o) }];
+  if (t !== undefined) return [{ q, ...pointAt(v, t, o), ...named(v, q, t, o) }];
 
   // text: lyric lines, words, syllables, Japanese, English, sections, markers, clips. A trailing #n picks one hit.
   const pick = q.match(/^(.*\S)\s*#(\d+)$/);

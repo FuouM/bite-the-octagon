@@ -1,13 +1,9 @@
 <!doctype html>
 <html lang="en">
 <head>
-<script>
-  // The regular project link always enters the live renderer.
-  document.documentElement.setAttribute('data-webm-clips','');
-</script>
 <meta charset="utf-8" />
 <title>pve</title>
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="description" content="Music videos that are code. Each one is drawn live in your browser, frame by frame, to the song." />
 <link rel="icon" href="data:," />
 <link rel="stylesheet" href="./player.css" />
@@ -19,25 +15,24 @@
       <span>PVE</span>
       <span class="daw-chip daw-chip--accent">PLAYER</span>
     </a>
-    <a class="daw-menu-btn" href="https://github.com/MisterMeanGreen/bite-the-octagon" target="_blank" rel="noopener">Source code</a>
-    <a class="daw-menu-btn" href="./watch.html">Video only</a>
+    <a class="daw-menu-btn" href="https://github.com/FuouM/probable-video-editor" target="_blank" rel="noopener">Source code</a>
     <div class="daw-menubar-right" id="menu-right">
-      <button class="daw-menu-btn" id="menu-fullscreen" title="Toggle fullscreen (F)">Fullscreen (F)</button>
+      <button class="daw-menu-btn sw-desktop-only" id="menu-fullscreen" title="Toggle fullscreen (F)">Fullscreen (F)</button>
     </div>
   </header>
 
   <div class="group-box pl-monitor">
     <div class="group-box-title">
       <span id="title">pve</span>
-      <strong class="pl-res" id="mon-res"></strong>
-      <span class="pl-muted">&middot;</span>
+      <strong class="pl-res sw-desktop-only" id="mon-res"></strong>
+      <span class="sw-muted sw-desktop-only">&middot;</span>
       <span class="pl-fps" id="mon-fps"></span>
-      <span class="pl-muted">&middot;</span>
-      <span class="pl-muted" id="mon-ms"></span>
+      <span class="sw-muted sw-desktop-only">&middot;</span>
+      <span class="sw-muted sw-desktop-only" id="mon-ms"></span>
     </div>
 
-    <div class="pl-frame" id="frame">
-      <div class="pl-view">
+    <div class="daw-player starting" id="frame">
+      <div class="daw-player-view">
         <canvas id="c"></canvas>
         <div class="pl-subs" id="subs" hidden></div>
         <div class="pl-dialog-wrap" id="splash">
@@ -46,7 +41,7 @@
             <img class="pl-cover" id="cover" alt="" hidden />
             <div class="ds-modal-body pl-dialog-body">
               <p>A music video that is code. Your browser draws every frame live, in time with the song. This is not a video file.</p>
-              <p class="pl-muted">Needs WebGL2. A desktop GPU is best. Pick a lower resolution below if it stutters.</p>
+              <p class="sw-muted">Needs WebGL2. A desktop GPU is best. Pick a lower resolution (RES) if it stutters.</p>
               <div class="pl-videos" id="videos" hidden></div>
               <div id="loader-host"></div>
               <p class="pl-status" id="splash-status"></p>
@@ -61,50 +56,63 @@
       </div>
 
       <!-- the seek bar (#seek) is built by player.ts (SoulWindow seekBar) as the first child -->
-      <div class="pl-controls" id="controls">
-        <div class="daw-transport pl-bar">
-          <div class="daw-transport-group">
+      <div class="daw-player-controls" id="controls">
+        <div class="daw-transport">
+          <div class="daw-transport-group daw-player-main">
             <button class="daw-tbtn" id="btn-start" title="Go to start (Home)" aria-label="Go to start"></button>
             <button class="daw-tbtn" id="btn-prev" title="Previous section (PageUp)" aria-label="Previous section"></button>
             <button class="daw-tbtn daw-tbtn-play" id="btn-play" title="Play / pause (Space)" aria-label="Play"></button>
             <button class="daw-tbtn" id="btn-next" title="Next section (PageDown)" aria-label="Next section"></button>
             <button class="daw-tbtn" id="btn-loop" title="Loop (L)" aria-label="Loop" aria-pressed="false"></button>
           </div>
-          <div class="pl-time"><span id="time-now">0:00</span> <span class="pl-muted">/</span> <span id="time-total">0:00</span></div>
-          <div class="daw-chip" id="chip-section" title="Current section"><span class="pl-muted">SECTION:</span> <strong id="section">&mdash;</strong></div>
-          <div class="pl-stat" id="stat" title="Video, output size, frames per second, CPU time of one frame"></div>
+          <div class="daw-player-time"><span id="time-now">0:00</span> <span class="sw-muted">/</span> <span id="time-total">0:00</span></div>
+          <div class="daw-chip" id="chip-section" title="Current section"><span class="sw-muted">SECTION:</span> <strong id="section">&mdash;</strong></div>
+          <div class="daw-player-stat" id="stat" title="Video, output size, frames per second, CPU time of one frame"></div>
           <div class="daw-transport-spacer"></div>
           <div class="daw-transport-group">
             <button class="daw-tbtn" id="btn-mute" title="Mute (M)" aria-label="Mute"></button>
-            <input class="daw-range pl-vol" id="vol" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume" title="Volume (Up / Down)" />
+            <input class="daw-range daw-player-vol" id="vol" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume" title="Volume (Up / Down)" />
           </div>
           <div class="daw-transport-group" id="sub-group" hidden>
             <button class="daw-tbtn pl-cc" id="btn-sub" title="Subtitles (C)" aria-label="Subtitles" aria-pressed="false">CC</button>
-            <select class="input-field ds-select pl-select" id="sub-lang" aria-label="Subtitle language" title="Subtitle language"></select>
           </div>
-          <label class="pl-field" id="field-video" title="Video" hidden>
-            <span class="pl-muted">VIDEO:</span>
-            <select class="input-field ds-select pl-select" id="video" aria-label="Video"></select>
-          </label>
-          <span id="options"></span>
-          <label class="pl-field" title="Playback speed ( &lt; and &gt; )">
-            <span class="pl-muted">SPEED:</span>
-            <select class="input-field ds-select pl-select" id="speed" aria-label="Playback speed"></select>
-          </label>
-          <label class="pl-field" id="field-blur" title="Motion blur: the film's own, where it has it. Costs more GPU time">
-            <span class="pl-muted">BLUR:</span>
-            <select class="input-field ds-select pl-select" id="blur" aria-label="Motion blur"></select>
-          </label>
-          <label class="pl-field" title="Output resolution">
-            <span class="pl-muted">RES:</span>
-            <select class="input-field ds-select pl-select" id="res" aria-label="Resolution"></select>
-          </label>
+          <!-- on a phone these are a sheet that #btn-more opens (SoulWindow attachPlayer) -->
+          <div class="daw-player-more">
+            <label class="daw-player-field" id="field-lang" title="Subtitle language" hidden>
+              <span class="sw-muted sw-mobile-only">SUBTITLES:</span>
+              <select class="input-field ds-select" id="sub-lang" aria-label="Subtitle language"></select>
+            </label>
+            <label class="daw-player-field sw-desktop-only" id="field-video" title="Video" hidden>
+              <span class="sw-muted">VIDEO:</span>
+              <select class="input-field ds-select" id="video" aria-label="Video"></select>
+            </label>
+            <span id="options"></span>
+            <label class="daw-player-field" title="Playback speed ( &lt; and &gt; )">
+              <span class="sw-muted">SPEED:</span>
+              <select class="input-field ds-select" id="speed" aria-label="Playback speed"></select>
+            </label>
+            <label class="daw-player-field" id="field-blur" title="Motion blur: the film's own, where it has it. Costs more GPU time">
+              <span class="sw-muted">BLUR:</span>
+              <select class="input-field ds-select" id="blur" aria-label="Motion blur"></select>
+            </label>
+            <label class="daw-player-field" title="Output resolution (reloads the player at the same time)">
+              <span class="sw-muted">RES:</span>
+              <select class="input-field ds-select" id="res" aria-label="Resolution"></select>
+            </label>
+          </div>
           <div class="daw-transport-group">
+            <button class="daw-tbtn daw-player-more-btn" title="Settings"></button>
             <button class="daw-tbtn" id="btn-full" title="Fullscreen (F)" aria-label="Fullscreen"></button>
           </div>
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- the other videos under the picture on a phone; elsewhere the VIDEO list has them -->
+  <div class="group-box group-box--flush pl-more sw-mobile-only" id="more" hidden>
+    <div class="group-box-title"><span>Videos</span></div>
+    <div class="group-box-body pl-videos" id="more-videos"></div>
   </div>
 </div>
 <script>
@@ -121,11 +129,10 @@
   // player.ts and boot.ts call it for the files that they load themselves, the listener below for the scripts and style
   // sheets of the page. The first call decides.
   // the browser keeps 250 Resource Timing entries by default: a video loads more files than that
-  performance.setResourceTimingBufferSize?.(10000);
+  performance.setResourceTimingBufferSize(10000);
   const PVE_RELOAD = 'pve.player.reloaded';
   let pveFailure = null;
-  // Embedded and private browsers can deny all storage access.
-  window.pveLoadDone = () => { try { sessionStorage.removeItem(PVE_RELOAD); } catch {} };
+  window.pveLoadDone = () => sessionStorage.removeItem(PVE_RELOAD);
   window.pveLoadFailure = (urls) => (pveFailure ??= (async () => {
     const entry = (doc) => {
       const s = doc.querySelector('script[type="module"][src]');
@@ -144,13 +151,11 @@
       play.textContent = 'Unavailable';
       return;
     }
-    try {
-      if (sessionStorage.getItem(PVE_RELOAD) === null) {
-        sessionStorage.setItem(PVE_RELOAD, '1');
-        location.reload();
-        return;
-      }
-    } catch { /* Offer the manual button without creating a reload loop. */ }
+    if (sessionStorage.getItem(PVE_RELOAD) === null) {
+      sessionStorage.setItem(PVE_RELOAD, '1');
+      location.reload();
+      return;
+    }
     const help = document.getElementById('reload');
     help.textContent = updated
       ? 'This site was updated after the page opened. Reload the page to get the new version.'

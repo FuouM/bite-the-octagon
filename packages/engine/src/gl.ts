@@ -1,7 +1,7 @@
 // GL plumbing on top of three.js: HDR render targets, fullscreen shader passes,
 // a texture compositor and Canvas2D layers uploaded as textures.
 import * as THREE from 'three';
-import { commonShader, GLSL_COMMON } from './glsl/common';
+import { GLSL_COMMON } from './glsl/common';
 import { SCALE } from './scale';
 
 export { SCALE };
@@ -74,6 +74,18 @@ export function warmTarget(): THREE.WebGLRenderTarget {
   return (warmRT ??= new THREE.WebGLRenderTarget(1, 1));
 }
 
+let newPasses: FSPass[] | null = null;
+/** From now on, every new FSPass is kept in a list until `takePasses` (the engine compiles its passes and those of its scenes at load). */
+export function collectPasses() {
+  newPasses ??= [];
+}
+/** The passes made since `collectPasses`. Ends the collection. */
+export function takePasses(): FSPass[] {
+  const list = newPasses ?? [];
+  newPasses = null;
+  return list;
+}
+
 /**
  * A fullscreen fragment-shader pass. Write `frag` as the body of a GLSL ES 3.0 shader that
  * declares its own uniforms and `void main()` writing `fragColor`. `vUv` (0..1) is provided,
@@ -84,11 +96,11 @@ export class FSPass {
   mesh: THREE.Mesh;
   scene = new THREE.Scene();
   cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  constructor(frag: string, uniforms: Record<string, THREE.IUniform> = {}, opts: { blending?: THREE.Blending; transparent?: boolean; scale?: number } = {}) {
+  constructor(frag: string, uniforms: Record<string, THREE.IUniform> = {}, opts: { blending?: THREE.Blending; transparent?: boolean } = {}) {
     this.mat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: `precision highp float;\nin vec3 position;\n${FS_VERT}`,
-      fragmentShader: `precision highp float;\nprecision highp int;\nin vec2 vUv;\nout vec4 fragColor;\n${opts.scale == null ? GLSL_COMMON : commonShader(opts.scale)}\n${frag}`,
+      fragmentShader: `precision highp float;\nprecision highp int;\nin vec2 vUv;\nout vec4 fragColor;\n${GLSL_COMMON}\n${frag}`,
       uniforms,
       depthTest: false,
       depthWrite: false,
@@ -98,6 +110,7 @@ export class FSPass {
     this.mesh = new THREE.Mesh(fullscreenGeometry(), this.mat);
     this.mesh.frustumCulled = false;
     this.scene.add(this.mesh);
+    newPasses?.push(this);
   }
   get u() { return this.mat.uniforms; }
   /** Draw the pass once into 1 px now (at load): its program is then ready, and its first render in playback does
@@ -263,15 +276,13 @@ export function scaleContext2D(c: CanvasRenderingContext2D, s: number) {
     return new DOMMatrix([m.a / s, m.b / s, m.c / s, m.d / s, m.e / s, m.f / s]);
   };
   for (const k of ['shadowBlur', 'shadowOffsetX', 'shadowOffsetY'] as const) {
-    const d = Object.getOwnPropertyDescriptor(proto, k);
-    if (!d?.get || !d.set) continue;
+    const d = Object.getOwnPropertyDescriptor(proto, k)!;
     Object.defineProperty(c, k, { configurable: true, get() { return d.get!.call(this) / s; }, set(v: number) { d.set!.call(this, v * s); } });
   }
-  // WebKit may omit the filter accessor. Never wrap a missing setter:
-  // Layer2D.clear resets filter on every frame, including unfiltered scenes.
+  // Safari has no `filter`: there a scene sets a plain property that does nothing, as at scale 1
   const fd = Object.getOwnPropertyDescriptor(proto, 'filter');
   const px = (v: string, k: number) => v.replace(/(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)px/gi, (_, n: string) => `${+n * k}px`);
-  if (fd?.get && fd.set) Object.defineProperty(c, 'filter', { configurable: true, get() { return px(fd.get!.call(this), 1 / s); }, set(v: string) { fd.set!.call(this, px(String(v), s)); } });
+  if (fd) Object.defineProperty(c, 'filter', { configurable: true, get() { return px(fd.get!.call(this), 1 / s); }, set(v: string) { fd.set!.call(this, px(String(v), s)); } });
   setT.call(c, s, 0, 0, s, 0, 0);
   return c;
 }

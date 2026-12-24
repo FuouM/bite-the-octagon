@@ -1,12 +1,13 @@
 // The engine: owns the renderer, loads scenes for the timeline, renders any song time
 // deterministically (with preroll for stateful scenes), composites transitions, HUD, post.
 import * as THREE from 'three';
+import type { Assets } from './assets';
 import { AudioData } from './audio';
 import { Lyrics } from './lyrics';
-import { Compositor, FSPass, W, H, PW, PH, SS_TAP, FRAME_SKEW, COPY_FRAG, makeRT, clearRT, setLayerRenderer } from './gl';
+import { Compositor, FSPass, W, H, PW, PH, SS_TAP, FRAME_SKEW, COPY_FRAG, collectPasses, takePasses, makeRT, clearRT, setLayerRenderer } from './gl';
 import { DEFAULT_POST, Post, type PostParams } from './post';
 import { Hud } from './hud';
-import type { Frame, Overlay, OverlayClass, Scene, SceneClass, SceneCtx, PostOverrides } from './scene';
+import type { Frame, FrameHook, Overlay, OverlayClass, Scene, SceneClass, SceneCtx, PostOverrides } from './scene';
 import { loadFonts } from './type';
 import { loadStrokeFonts } from './stroke';
 import { clearMarks, markScope } from './marks';
@@ -37,6 +38,8 @@ export interface TimelineEntry {
   over?: boolean;
   /** Code version of the scene (a hash, see SceneCtx.memo). Without one, ctx.memo always computes. */
   version?: string;
+  /** With a version: the asset ids that the scene's code names, the only ones its ctx.asset gives (see Assets.url). */
+  assets?: string[];
 }
 
 /** What the engine plays: the song analysis, the lyrics and the resolved edit. */
@@ -48,13 +51,23 @@ export interface EngineProject {
   /** Scene file name of the overlay (e.g. 'hud'). */
   overlayScene?: string;
   overlay?: () => Promise<{ default: OverlayClass }>;
-  /** URL of the project's video/assets/ folder, with a trailing slash (SceneCtx.assets). */
-  assets: string;
+  /** The project's video/assets/ folder and library (SceneCtx.asset). */
+  assets: Assets;
+  /** Frames per second of the video (SceneCtx.fps). */
+  fps: number;
+  /** URL of the project folder (SceneCtx.projectUrl). */
+  url?: string;
   /** Font files the project replaces: path under fonts/ (e.g. `stroke/EMSAllure.svg`) -> URL. */
   fonts?: Record<string, string>;
 }
 
-interface Loaded { entry: TimelineEntry; scene: Scene | null; error?: string; lastT: number }
+/** `hooks`: the steps that the scene registered with SceneCtx.beforeFrame. */
+interface Loaded { entry: TimelineEntry; scene: Scene | null; error?: string; lastT: number; hooks: FrameHook[]; early?: boolean }
+
+/** Seconds before a clip starts at which a live loop starts the frame steps of its first frame. */
+const EARLY = 1;
+/** A live loop shows a frame that is ready too late when it is at most this many seconds behind (more is a jump of the playhead). */
+const LATE = 2;
 
 /** What Engine.init reports: count of total is the percent. `ids` (once, as the scenes start) lists every entry that loads; `scene` names one that has finished. */
 export interface InitProgress { phase: string; count: number; total: number; detail: string; ids?: string[]; scene?: string }
@@ -84,12 +97,15 @@ function ternaryOffsets(steps: number) {
 export class Engine {
   renderer: THREE.WebGLRenderer;
   ctx!: SceneCtx;
+  assets!: Assets;
   audio!: AudioData;
   lyrics!: Lyrics;
   hud!: Hud;
   post!: Post;
   comp = new Compositor();
   loaded = new Map<string, Loaded>();
+  /** The steps that the overlay registered with SceneCtx.beforeFrame (called for every frame). */
+  private overlayHooks: FrameHook[] = [];
   // (the scene targets and the motion-blur sums have a depth buffer: it carries the tile mask of per-tile refinement)
   private rts = [makeRT(), makeRT(), makeRT()];
   // Over transitions ping-pong between these, each reading the one before as `under`
@@ -107,53 +123,8 @@ export class Engine {
   /** Share of the last frame's extra sub-frames (beyond the first set) actually shaded (1 = every tile). */
   lastShaded = 1;
   readonly finalRT = new THREE.WebGLRenderTarget(PW, PH, { type: THREE.UnsignedByteType, depthBuffer: false });
-  // Live player only. Keep the renderer, audio session and decoded scene bank.
-  // The export and tile-refinement paths still use the original project size.
-  resizePlayer(scale: number) {
-    const width = W * scale, height = H * scale;
-    if (this.canvas.width === width && this.canvas.height === height) return;
-    const post = new Post(scale);
-    this.post.dispose();
-    this.post = post;
-    this.renderer.setRenderTarget(null);
-    for (const target of [...this.rts, ...this.overRTs, this.mixRT, this.sumRT, this.newRT, this.avgRT]) {
-      target.setSize(width, height);
-    }
-    this.renderer.setSize(width, height, false);
-    this.lastT = -1;
-  }
-
-  // Single opaque scenes can feed the same post shader directly. Exports,
-  // transitions and motion blur still use the normal render targets.
-  liveLayer(t: number, cpuOnly: boolean): HTMLCanvasElement | null {
-    const active = this.timeline.filter(e => t >= e.start && t < e.end);
-    const e = active[0];
-    if (!e || active.length !== 1 || e.over) return null;
-    const scene = this.loaded.get(e.id)?.scene;
-    if (!scene?.drawLayer || scene.stateful) return null;
-    SS_TAP.value = -1;
-    FRAME_SKEW.value = 0;
-    clearMarks();
-    markScope(e.id, true);
-    const seek = this.lastT < 0 || t < this.lastT || t - this.lastT > .25;
-    this.lastT = t;
-    const { layer, post } = scene.drawLayer(this.frameFor(e, t, seek ? 0 : 1/60, seek, false, null, 1, 0));
-    if (!cpuOnly) {
-      const p = { ...DEFAULT_POST, ...e.post, ...post };
-      const hud = this.hud.draw(t, { opacity: this.hudOff ? 0 : p.hud, frame: p.frame, paper: p.paper, overlay: p.overlay ?? {} });
-      this.post.render(this.renderer, layer.upload(), hud, null, p, t);
-      this.lastPost = p;
-    }
-    return layer.canvas;
-  }
-
   /** Packed RGB readback of the finished frame (readStart / readFinish). */
-  private exportBuffers?: PackedReadback;
-  get readback(): PackedReadback {
-    // The live player never reads back packed RGB. Only allocate the three
-    // pixel-pack buffers (9 bytes per output pixel) once an export needs them.
-    return this.exportBuffers ??= new PackedReadback(this.renderer, this.finalRT);
-  }
+  readonly readback: PackedReadback;
   readonly blit: FSPass;
   readonly xfade: FSPass;
   readonly accum: FSPass;
@@ -179,12 +150,17 @@ export class Engine {
   private sliceUntil = Infinity;
   private sliceWaiters: (() => void)[] = [];
 
-  constructor(public canvas: HTMLCanvasElement, private loadProject: () => Promise<EngineProject>) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+  /**
+   * `readable` (default true): the canvas keeps its frame, so that a caller can read it (toDataURL, drawImage) at any time.
+   * That costs a copy of the frame each time it shows. The web player only shows it, and passes false.
+   */
+  constructor(public canvas: HTMLCanvasElement, private loadProject: () => Promise<EngineProject>, o: { readable?: boolean } = {}) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, preserveDrawingBuffer: o.readable ?? true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(PW, PH, false);
     this.renderer.autoClear = false;
     setLayerRenderer(this.renderer);
+    collectPasses();
     this.blit = new FSPass(COPY_FRAG, { src: { value: null } });
     this.xfade = new FSPass(`uniform sampler2D a; uniform sampler2D b; uniform float k;
       void main(){ fragColor = mix(texture(a, vUv), texture(b, vUv), k); }`, { a: { value: null }, b: { value: null }, k: { value: 0 } });
@@ -202,23 +178,29 @@ export class Engine {
     am.blendSrcAlpha = THREE.ZeroFactor; am.blendDstAlpha = THREE.OneFactor;
     this.tiles = new TileRefiner(this.renderer, this);
     for (const rt of [...this.rts, ...this.overRTs, this.mixRT, this.newRT, this.sumRT]) this.tiles.maskedRTs.set(rt, { margin: 0 });
+    this.readback = new PackedReadback(this.renderer, this.finalRT);
   }
 
   async init(
     only?: (e: TimelineEntry) => boolean,
     onProgress?: (p: InitProgress) => void,
     warm = false,
-    systemFonts = true,
   ) {
     onProgress?.({ phase: 'manifest', count: 5, total: 100, detail: 'Loading manifest & project inputs...' });
     const project = await this.loadProject();
     onProgress?.({ phase: 'fonts', count: 15, total: 100, detail: 'Loading typographic font faces...' });
-    if (systemFonts) await Promise.all([loadFonts(project.fonts), loadStrokeFonts(project.fonts)]);
+    await Promise.all([loadFonts(project.fonts), loadStrokeFonts(project.fonts)]);
     this.audio = project.audio;
     this.lyrics = project.lyrics;
     this.timeline = project.timeline;
+    this.assets = project.assets;
     this.ctx = {
-      renderer: this.renderer, audio: this.audio, lyrics: this.lyrics, comp: this.comp, W, H, id: '', params: {}, start: 0, end: 0, assets: project.assets,
+      renderer: this.renderer, audio: this.audio, lyrics: this.lyrics, comp: this.comp, W, H, id: '', params: {}, start: 0, end: 0,
+      asset: (id, file) => this.assets.url(id, file),
+      assetInfo: (id) => this.assets.info(id),
+      fps: project.fps,
+      projectUrl: project.url,
+      beforeFrame: () => { throw new Error('beforeFrame: only a clip or the overlay registers frame steps'); },
       mapTileMask: (rt, map) => this.tiles.mapTileMask(rt, map),
       ensureClip: (id) => this.ensureClip(id),
       renderClip: (id, t, target, dt) => this.renderClip(id, t, target, dt),
@@ -233,8 +215,10 @@ export class Engine {
       this.overlayScene = project.overlayScene;
       try {
         const mod = await project.overlay();
-        overlay = new mod.default({ ...this.ctx, id: 'overlay', params: {}, start: 0, end: this.audio.duration });
+        const hooks: FrameHook[] = [];
+        overlay = new mod.default({ ...this.ctx, id: 'overlay', params: {}, start: 0, end: this.audio.duration, beforeFrame: (h) => { hooks.push(h); } });
         await overlay.init();
+        this.overlayHooks = hooks;
       } catch (err) {
         this.errors.push(`[overlay] ${String((err as Error)?.stack ?? err)}`);
         console.error('overlay failed', err);
@@ -252,6 +236,7 @@ export class Engine {
     await Promise.all(
       entries.map(async (e) => {
         await this.loadEntry(e);
+        if (warm) this.startPasses();
         done++;
         onProgress?.({
           phase: 'scenes',
@@ -262,8 +247,35 @@ export class Engine {
         });
       }),
     );
-    if (warm) await this.warmClips(entries, onProgress);
+    if (!warm) takePasses();
+    else {
+      await this.warmPasses(onProgress);
+      await this.warmClips(entries, onProgress);
+    }
     onProgress?.({ phase: 'ready', count: 100, total: 100, detail: 'Ready.' });
+  }
+
+  /** The passes that compile now (startPasses), each with the end of its compile. */
+  private compiling: { pass: FSPass; done: Promise<unknown> }[] = [];
+
+  /** Starts the programs of the passes made since the last call: they compile in parallel where the browser can, while other scenes load. */
+  private startPasses() {
+    for (const pass of takePasses()) this.compiling.push({ pass, done: this.renderer.compileAsync(pass.scene, pass.cam) });
+    collectPasses();
+  }
+
+  /**
+   * Makes every FSPass that the engine and the scenes made at load ready. A clip often draws some passes only later than its first frame, and
+   * warmClips does not reach them: they would compile during playback. Each pass draws 1 px, because the GPU driver can finish a program
+   * only at its first draw.
+   */
+  private async warmPasses(onProgress?: (p: InitProgress) => void) {
+    this.startPasses();
+    takePasses();
+    const list = this.compiling.splice(0);
+    onProgress?.({ phase: 'scenes', count: 100, total: 100, detail: `Compiling ${list.length} passes...` });
+    await Promise.all(list.map((c) => c.done));
+    for (const { pass } of list) pass.warm(this.renderer);
   }
 
   /**
@@ -275,6 +287,8 @@ export class Engine {
     const clips = entries.filter((e) => !e.over && this.loaded.get(e.id)?.scene);
     for (const [i, e] of clips.entries()) {
       onProgress?.({ phase: 'scenes', count: 100, total: 100, detail: `Warming the first frame of ${e.id} (${i + 1}/${clips.length})...` });
+      const ready = this.prepare(e.start);
+      if (ready) await ready;
       this.warmClip(e.id);
       // (the loader paints between the clips)
       const { promise, resolve } = Promise.withResolvers<void>();
@@ -287,9 +301,37 @@ export class Engine {
   private warmClip(id: string) {
     const e = this.timeline.find((x) => x.id === id);
     if (!e || e.over || !this.loaded.get(id)?.scene) return;
+    this.warmed.add(id);
     this.render(e.start, 1 / 60, false);
     this.lastT = -1;
     for (const rec of this.loaded.values()) rec.lastT = -1;
+  }
+
+  private warmed = new Set<string>();
+  private warmFence: WebGLSync | null = null;
+  /**
+   * Warms one more clip (see warmClips) and returns true, or false when all are warm: for a player that opens before that
+   * (`init` without `warm`) and has nothing to draw. The clips after `t` come first. It holds up the page for one frame of the clip,
+   * the shader compiles included. While the GPU still draws the clip before, it only returns true: Play then waits for one
+   * clip at most. A clip whose frame has asynchronous steps (footage) is left to playback.
+   */
+  warmNext(t: number): boolean {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (this.warmFence) {
+      if (gl.getSyncParameter(this.warmFence, gl.SYNC_STATUS) !== gl.SIGNALED && !gl.isContextLost()) return true;
+      gl.deleteSync(this.warmFence);
+      this.warmFence = null;
+    }
+    const cold = this.timeline.filter((e) => !e.over && !this.warmed.has(e.id) && this.loaded.get(e.id)?.scene);
+    const e = cold.find((x) => x.end > t) ?? cold[0];
+    if (!e) return false;
+    if (this.prepare(e.start)) this.warmed.add(e.id);
+    else {
+      this.warmClip(e.id);
+      this.warmFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+    }
+    return true;
   }
 
   /** SceneCtx.slice: nothing while the load has time, else a promise that paceLoads resolves. */
@@ -315,16 +357,18 @@ export class Engine {
     if (existing) return existing;
     const p = (async () => {
       const prev = replace ? this.loaded.get(e.id) : undefined;
-      const rec: Loaded = { entry: e, scene: null, lastT: -1 };
+      const rec: Loaded = { entry: e, scene: null, lastT: -1, hooks: [] };
       if (!prev?.scene) this.loaded.set(e.id, rec);
       try {
         const mod = await e.load();
         await this.slice();
         const params = e.params ?? {}, version = e.version;
-        const ctx: SceneCtx = { ...this.ctx, id: e.id, params, start: e.start, end: e.end };
+        const ctx: SceneCtx = { ...this.ctx, id: e.id, params, start: e.start, end: e.end, beforeFrame: (h) => { rec.hooks.push(h); } };
         if (version !== undefined) {
           const key = `${version}|${e.start}|${e.end}|${JSON.stringify(params)}`;
-          ctx.memo = (name, compute) => memo(`${this.ctx.assets}|${e.id}|${name}`, key, compute);
+          ctx.memo = (name, compute) => memo(`${this.assets.base}|${e.id}|${name}`, key, compute);
+          const named = e.assets ?? [];
+          ctx.asset = (id, file) => this.assets.url(id, file, named);
         }
         const s = new mod.default(ctx);
         await this.slice();
@@ -383,9 +427,11 @@ export class Engine {
     if (!this.overlayLoader) return;
     try {
       const mod = await this.overlayLoader();
-      const overlay = new mod.default({ ...this.ctx, id: 'overlay', params: {}, start: 0, end: this.audio.duration });
+      const hooks: FrameHook[] = [];
+      const overlay = new mod.default({ ...this.ctx, id: 'overlay', params: {}, start: 0, end: this.audio.duration, beforeFrame: (h) => { hooks.push(h); } });
       await overlay.init();
       this.hud = new Hud(overlay);
+      this.overlayHooks = hooks;
       this.lastT = -1;
       this.generation++;
     } catch (err) {
@@ -396,6 +442,83 @@ export class Engine {
 
 
   get duration() { return this.audio.duration; }
+
+  /**
+   * Makes the asynchronous inputs of the frame at `t` ready: the steps of SceneCtx.beforeFrame (footage decodes) and
+   * Scene.prepare of the scenes on screen (the video of Flash movies, one frame `dt` each side). Null when there is
+   * nothing to wait for, else a promise that resolves when they are ready. Pass the arguments of the render that follows.
+   * Stills, exports and benchmarks await it before `render`. A live loop asks `liveTime`, which waits for the steps only.
+   */
+  prepare(t: number, dt = 1 / 60, samples: number | AdaptiveSampling = 1, shutter = 0.5): Promise<void> | null {
+    const waits: Promise<void>[] = [];
+    const steps = this.frameSteps(t, dt, samples, shutter);
+    if (steps) waits.push(steps);
+    for (const { entry: e, scene } of this.loaded.values()) {
+      if (!scene?.prepare || t + dt < e.start || t - dt >= e.end) continue;
+      waits.push(scene.prepare(Math.max(0, t - dt - e.start), Math.min(e.end - e.start, t + dt - e.start)));
+    }
+    return waits.length ? Promise.all(waits).then(() => {}) : null;
+  }
+
+  /**
+   * Runs the steps of SceneCtx.beforeFrame for the frame at `t`: null when all are ready. A step that is not ready makes
+   * its scene fail in render. The span of the frame holds its sub-frames (half the shutter on each side of t when
+   * `samples` is not 1).
+   */
+  private frameSteps(t: number, dt: number, samples: number | AdaptiveSampling, shutter: number): Promise<void> | null {
+    const half = samples === 1 ? 0 : (dt * shutter) / 2;
+    const from = Math.max(0, t - half), to = t + half;
+    const waits: Promise<void>[] = [];
+    const step = (h: FrameHook) => {
+      const w = h(from, to);
+      if (w) waits.push(w);
+    };
+    this.overlayHooks.forEach(step);
+    for (const rec of this.loaded.values()) {
+      if (!rec.scene || to < rec.entry.start || from >= rec.entry.end) continue;
+      rec.hooks.forEach(step);
+    }
+    return waits.length ? Promise.all(waits).then(() => {}) : null;
+  }
+
+  private liveWait: Promise<void> | null = null;
+  private liveFailedT = NaN;
+  private liveLateT = NaN;
+
+  /**
+   * The frame steps for a live loop (playback in the studio and the player), which cannot await. It returns the song time
+   * to render now: `t` when its frame is ready. Else it starts the frame steps, and returns null, or the time that the last
+   * call waited for: a computer or a network that is too slow then shows fewer frames, a little late, and does not freeze.
+   * Ask again on the next tick (`generation` changes when the steps end). A step that fails goes into `errors` once, and
+   * the frame at that time then renders: its scene shows the error. Render at once: the next call lets the frame go.
+   */
+  liveTime(t: number, dt = 1 / 60, samples: number | AdaptiveSampling = 1, shutter = 0.5): number | null {
+    if (this.liveWait) return null;
+    const late = this.liveLateT;
+    this.liveLateT = NaN;
+    if (this.liveFailedT === t) return t;
+    this.startEarly(t);
+    const ready = this.frameSteps(t, dt, samples, shutter);
+    if (!ready) return t;
+    this.liveWait = ready
+      .then(() => { this.liveFailedT = NaN; }, (err: unknown) => {
+        this.liveFailedT = t;
+        this.errors.push(`[frame ${t}] ${String((err as Error)?.stack ?? err)}`);
+        console.error(`the frame steps at ${t} failed`, err);
+      })
+      .finally(() => { this.liveWait = null; this.liveLateT = t; this.generation++; });
+    return late < t && t - late <= LATE ? late : null;
+  }
+
+  /** Starts the frame steps of the clips that start soon, once each: a cut to footage then does not wait for its first frame. */
+  private startEarly(t: number) {
+    for (const rec of this.loaded.values()) {
+      const { start } = rec.entry, soon = rec.scene !== null && start > t && start - t <= EARLY;
+      // (a step that fails here fails again, with its error, at the cut)
+      if (soon && !rec.early) for (const h of rec.hooks) h(start, start)?.catch(() => {});
+      rec.early = soon;
+    }
+  }
 
   /** The Frame that entry `e` gets at song time t (also used by benchmarks). */
   frameFor(e: TimelineEntry, t: number, dt: number, seeked: boolean, preroll: boolean, under: THREE.Texture | null, tin: number, tout: number, ft = t): Frame {
@@ -693,7 +816,7 @@ export class Engine {
     this.avgRT.dispose();
     this.tiles.dispose();
     this.finalRT.dispose();
-    this.exportBuffers?.dispose();
+    this.readback.dispose();
 
     this.blit.dispose();
     this.xfade.dispose();

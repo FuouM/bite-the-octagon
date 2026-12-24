@@ -53,6 +53,11 @@ export interface RigProbe {
   /** Cloth: a grid of points (`rows` of `cols`, row-major, top row first; `closed`: the last column meets the first)
    *  and the bodies it must stay out of (`hits`, names of `bodies`). */
   cloth?: { name: string; rows: number; cols: number; closed: boolean; pts: RigV3[]; hits: string[] }[];
+  /** Capsules of things that are not the body (the legs of a spider mount, a prop in a hand), each with the cloth grids
+   *  it must stay out of (`through`, names of `cloth`): a leg that goes through a skirt. */
+  props?: { name: string; a: RigV3; b: RigV3; r: number; through: string[] }[];
+  /** Pairs of parts of `layers` where the first must draw in front of the second (hair in front of the ears). */
+  inFront?: [string, string][];
 }
 
 /** A setting of a figure: a number in a range, or one of named choices. */
@@ -84,6 +89,12 @@ export interface RigFigure<P = unknown> {
   renderers?: readonly RigRenderer<P>[];
   /** The regression frames of `pve rig regress`: frames known to be hard, compared with approved PNGs. */
   regress?: readonly RigRegress[];
+  /**
+   * Objects of numbers that the project's scenes read (an exported constant table such as `SPIDER`), by name. `--set
+   * NAME.key=v` and `pve rig sweep <pose> NAME.key=a..b` write the number into the object for the draw of that tile, so
+   * a scene constant is tried from the CLI. Each tile starts from the values the objects had at init.
+   */
+  tunables?: Record<string, Record<string, number>>;
 }
 
 /** A named renderer of a figure (see `RigFigure.renderers`). */
@@ -116,7 +127,7 @@ export interface RigTag {
   layer?: number;
 }
 
-export type RigIssueKind = 'reach' | 'length' | 'inside' | 'sunk' | 'float' | 'jump' | 'slide' | 'flicker' | 'cloth';
+export type RigIssueKind = 'reach' | 'length' | 'inside' | 'sunk' | 'float' | 'jump' | 'slide' | 'flicker' | 'cloth' | 'prop' | 'order';
 
 /** One fault: its kind, the time, the part, the measured value and the limit it broke. */
 export interface RigIssue { kind: RigIssueKind; t: number; where: string; value: number; limit: number; note: string }
@@ -156,12 +167,14 @@ export interface RigLimits {
   flicker: number;
   /** Depth the cloth may cut into a body it must stay out of (default 3). */
   cloth: number;
+  /** Depth a prop capsule may cut through a cloth grid it must stay out of (default 2). */
+  prop: number;
   /** A step where this part of the joints or more jump (in two limbs or more) switches the whole pose: the motion
    *  checks skip its jumps and slides (default 1/3). */
   switch: number;
 }
 
-export const RIG_LIMITS: RigLimits = { reach: 0.02, length: 0.02, inside: 6, sunk: 4, jumpK: 4, jumpMin: 12, ground: 3, slide: 4, flicker: 2, cloth: 3, switch: 1 / 3 };
+export const RIG_LIMITS: RigLimits = { reach: 0.02, length: 0.02, inside: 6, sunk: 4, jumpK: 4, jumpMin: 12, ground: 3, slide: 4, flicker: 2, cloth: 3, prop: 2, switch: 1 / 3 };
 
 /** A step where the whole figure changes at once, at the time of the sample after it. `why` is `cut` (the shot cuts:
  *  the figure changes its place or size on the picture) or `pose` (the pose switches: most joints jump together). */
@@ -360,6 +373,17 @@ export function poseIssues(pr: RigProbe, t: number, lim: RigLimits = RIG_LIMITS)
       if (d.depth > lim.cloth) out.push({ kind: 'cloth', t, where: `${cl.name} in ${body.name}`, value: d.depth, limit: lim.cloth, note: `the ${cl.name} cuts ${d.depth.toFixed(0)} units into the ${body.name} (${d.n} of its points)` });
     }
   }
+  for (const pp of pr.props ?? []) {
+    for (const cl of (pr.cloth ?? []).filter((c) => pp.through.includes(c.name))) {
+      const d = clothDepth(cl, pp);
+      if (d.depth > lim.prop) out.push({ kind: 'prop', t, where: `${pp.name} through ${cl.name}`, value: d.depth, limit: lim.prop, note: `the ${pp.name} goes ${d.depth.toFixed(0)} units through the ${cl.name} (${d.n} of its points)` });
+    }
+  }
+  for (const [front, back] of pr.inFront ?? []) {
+    const f = pr.layers?.[front], b = pr.layers?.[back];
+    if (f === undefined || b === undefined) throw new Error(`rig: inFront names a part without a layer (${f === undefined ? front : back})`);
+    if (f <= b) out.push({ kind: 'order', t, where: `${front} over ${back}`, value: f, limit: b, note: `the ${front} (layer ${f}) draws behind the ${back} (layer ${b})` });
+  }
   return out;
 }
 
@@ -375,8 +399,8 @@ function clothSamples(cl: NonNullable<RigProbe['cloth']>[number]): RigV3[] {
   return out;
 }
 
-/** How deep the cloth cuts into a body, and the samples inside it. */
-function clothDepth(cl: NonNullable<RigProbe['cloth']>[number], b: NonNullable<RigProbe['bodies']>[number]): { depth: number; n: number; at: RigV3[] } {
+/** How deep the cloth cuts into a capsule (a body or a prop), and the samples inside it. */
+function clothDepth(cl: NonNullable<RigProbe['cloth']>[number], b: { a: RigV3; b: RigV3; r: number }): { depth: number; n: number; at: RigV3[] } {
   let depth = 0;
   const at: RigV3[] = [];
   for (const p of clothSamples(cl)) {
@@ -515,7 +539,7 @@ const trackName = (tr: Track) => `${tr.clip}#${tr.n}`;
 
 /** What the board's API answers to the CLI. */
 export interface RigApi {
-  list(): { height: number; poses: string[]; params: Record<string, RigParam>; renderers: string[]; regress: RigRegress[] };
+  list(): { height: number; poses: string[]; params: Record<string, RigParam>; renderers: string[]; regress: RigRegress[]; tunables: Record<string, Record<string, number>> };
   /** The faults of each pose at its own time t (`check` over the frames around it, the faults at t only). */
   cells(specs: RigSpec[], lim?: Partial<RigLimits>): RigIssue[][];
   numbers(s: RigSpec): RigProbe;
@@ -569,19 +593,41 @@ export function rigBoard<P>(make: (ctx: SceneCtx) => RigFigure<P> | Promise<RigF
       this.fig = await make(this.ctx);
       this.tiles = (this.ctx.params.tiles as RigTile[] | undefined) ?? [];
       const fig = this.fig;
+      // the values of the tunables at init: each tile starts from them
+      const tunables = fig.tunables ?? {};
+      const initial = Object.fromEntries(Object.entries(tunables).map(([n, o]) => [n, { ...o }]));
+      /** `NAME.key` of a tunable, or null for a setting of `params`. */
+      const tunableOf = (k: string): [string, string] | null => {
+        if (k in fig.params) return null;
+        const i = k.indexOf('.');
+        const name = i < 0 ? '' : k.slice(0, i), key = k.slice(i + 1);
+        return name in tunables && typeof tunables[name]![key] === 'number' ? [name, key] : null;
+      };
       const poseOf = (s: RigSpec) => {
         const fn = fig.poses[s.pose];
         if (!fn) throw new Error(`rig: no pose '${s.pose}' (poses: ${Object.keys(fig.poses).join(', ')})`);
+        const tuned: [string, string, number][] = [], set: [string, RigValue][] = [];
         for (const [k, v] of s.set ?? []) {
+          const tk = tunableOf(k);
+          if (tk) {
+            if (typeof v !== 'number') throw new Error(`rig: '${k}' takes a number (got '${v}')`);
+            tuned.push([tk[0], tk[1], v]);
+            continue;
+          }
           const r = fig.params[k];
-          if (!r) throw new Error(`rig: no setting '${k}' (settings: ${Object.keys(fig.params).join(', ')})`);
+          const names = [...Object.keys(fig.params), ...Object.entries(tunables).flatMap(([n, o]) => Object.keys(o).filter((x) => typeof o[x] === 'number').map((x) => `${n}.${x}`))];
+          if (!r) throw new Error(`rig: no setting '${k}' (settings: ${names.join(', ')})`);
           if ('choices' in r ? !r.choices.includes(String(v)) : typeof v !== 'number') {
             throw new Error(`rig: '${k}' takes ${'choices' in r ? r.choices.join(' | ') : 'a number'} (got '${v}')`);
           }
+          set.push([k, v]);
         }
         return (u: number) => {
+          // the tunables of this tile: the init values, then its own (the draw after the pose reads them too)
+          for (const [n, o] of Object.entries(tunables)) Object.assign(o, initial[n]);
+          for (const [n, k, v] of tuned) tunables[n]![k] = v;
           let p = fn(u);
-          for (const [k, v] of s.set ?? []) p = fig.set(p, k, v);
+          for (const [k, v] of set) p = fig.set(p, k, v);
           return p;
         };
       };
@@ -612,7 +658,7 @@ export function rigBoard<P>(make: (ctx: SceneCtx) => RigFigure<P> | Promise<RigF
       const api: RigApi = {
         list: () => ({
           height: fig.height, poses: Object.keys(fig.poses), params: fig.params, renderers: (fig.renderers ?? []).map((r) => r.name),
-          regress: [...(fig.regress ?? [])],
+          regress: [...(fig.regress ?? [])], tunables: initial,
         }),
         cells: (specs, l) => specs.map((s) => cellOf(s, limits(l))),
         numbers: (s) => fig.probe(poseOf(s)(s.t), s.t, poseOf(s)),

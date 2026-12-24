@@ -1,6 +1,7 @@
 // Benchmarks of baked physics (physics.ts): 1500 small boxes on a ground, hit by a kinematic box that sweeps
 // through them for 4 s at 120 Hz. `physics.bake` is the init() cost. `physics.sample` is the per-frame cost
-// of writing 1500 instance matrices. Both run on the CPU. Engine modules load with import() in setup.
+// of writing 1500 instance matrices. `physics.cloth.bake` is the init() cost of a cloth of 24 x 16 particles in the wind
+// for 4 s, `physics.cloth.sample` the per-frame cost of its mesh (positions and normals). All run on the CPU. Engine modules load with import() in setup.
 import { defineBench } from './bench/kit';
 import { mulberry32 } from './util';
 import type * as THREE from 'three';
@@ -28,6 +29,15 @@ function spec(): BakeSpec {
     });
   }
   return { t0: 0, t1: 4, hz: 120, bodies };
+}
+
+/** A flag of 24 x 16 particles, pinned at its left edge. */
+function flag(): BakeSpec {
+  const cols = 24, rows = 16, s = 1.6 / (cols - 1);
+  return {
+    t0: 0, t1: 4, hz: 120, bodies: [],
+    soft: [{ kind: 'cloth', at: [0, 2, 0], du: [s, 0, 0], dv: [0, -s, 0], cols, rows, pins: Array.from({ length: rows }, (_, j) => j * cols), wind: () => [5, 0, 1] }],
+  };
 }
 
 export const bench: EffectBench[] = [
@@ -60,6 +70,33 @@ export const bench: EffectBench[] = [
       s.mesh.geometry.dispose();
       (s.mesh.material as THREE.Material).dispose();
       s.mesh.dispose();
+    },
+  }),
+  defineBench<BakeSpec>({
+    id: 'physics.cloth.bake',
+    kind: 'helper',
+    n: 3,
+    warmup: 0,
+    setup: () => flag(),
+    async run(_, s) {
+      const { bake } = await import('./physics');
+      await bake(s);
+    },
+  }),
+  defineBench<{ baked: Baked; geo: THREE.BufferGeometry; ts: number }>({
+    id: 'physics.cloth.sample',
+    kind: 'helper',
+    async setup() {
+      const { bake } = await import('./physics');
+      const baked = await bake(flag());
+      return { baked, geo: baked.soft[0]!.geometry(), ts: 0 };
+    },
+    run(_, s) {
+      s.ts = (s.ts + 0.0173) % 4;
+      s.baked.soft[0]!.update(s.geo, s.ts);
+    },
+    dispose(_, s) {
+      s.geo.dispose();
     },
   }),
 ];

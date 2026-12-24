@@ -1,0 +1,5 @@
+# Bite the Octagon edition.
+[test]
+# Lyric-Sync is a copy inside this repository (upstream pve has it as a sibling folder): its tests run in its own folder.
+# api.test.ts looks for uses of engine exports in the videos of upstream pve, which this repository does not hold.
+pathIgnorePatterns = ["Lyric-Sync/**", "packages/cli/test/api.test.ts"]

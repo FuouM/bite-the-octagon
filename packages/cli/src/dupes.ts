@@ -6,16 +6,21 @@
 //   - the same or a close name.
 // A finding below the score threshold does not show. A `// dupe-ok` comment on the line of the symbol or on the
 // line before it, or an entry in `video/dupes.ignore`, keeps a symbol out of the report.
-import { existsSync, readFileSync, statSync } from 'node:fs';
+// `video/dupes.baseline` lists the copies that were there before `pve check` failed on them (`pve dupes --baseline`).
+// A strong finding that is not in it is new: `pve check` gives an error.
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { scanFile, type FileScan } from './decls';
 import { ENGINE_SRC, engineModules, REPO, sourceFiles, type EngineModule } from './engine-index';
 import type { ProjectRef } from './project';
 
 export const IGNORE_FILE = 'video/dupes.ignore';
+export const BASELINE_FILE = 'video/dupes.baseline';
 export const IGNORE_MARK = 'dupe-ok';
 /** Default lowest score of a finding. */
 export const MIN_SCORE = 0.45;
+/** A finding with at least this score is strong: the same body, a twin (same name and parameter count) or a close body. */
+export const STRONG_SCORE = 0.5;
 /** A fingerprint shorter than this (in tokens) is too generic to compare. */
 const MIN_TOKENS = 10;
 const SHINGLE = 4;
@@ -54,6 +59,8 @@ export interface Finding {
   engine: { module: string; export: string; file: string; line: number };
   score: number;
   reason: string;
+  /** A strong finding that the baseline does not list. */
+  fresh: boolean;
 }
 
 function shingles(fp: string[]): Set<string> {
@@ -134,9 +141,12 @@ function nameScore(a: Unit, b: Unit): number {
   return best;
 }
 
-/** The entries of the ignore file: `symbol`, `file.ts` (relative to `video/`) or `file.ts:symbol`. `#` starts a comment. */
-function readIgnore(ref: ProjectRef): string[] {
-  const file = path.join(ref.dir, IGNORE_FILE);
+/** The key of a finding in the baseline: `scenes/room.ts:mix3`. It has no line and no engine name, so an edit of either keeps it. */
+const baselineKey = (f: { file: string; symbol: string }) => `${f.file.replace(/^video\//, '')}:${f.symbol}`;
+
+/** The entries of the ignore file or of the baseline: `symbol`, `file.ts` (relative to `video/`) or `file.ts:symbol`. `#` starts a comment. */
+function readList(ref: ProjectRef, name: string): string[] {
+  const file = path.join(ref.dir, name);
   if (!existsSync(file)) return [];
   return readFileSync(file, 'utf8').split(/\r?\n/).map((l) => l.replace(/#.*/, '').trim()).filter(Boolean);
 }
@@ -190,7 +200,8 @@ function engineSide(dir: string): EngineSide {
 export function findDupes(ref: ProjectRef, o: DupeOptions = {}): Finding[] {
   const min = o.min ?? MIN_SCORE;
   const { df, byName, byAffix } = engineSide(o.engineDir ?? path.join(REPO, ENGINE_SRC));
-  const ignore = o.all ? [] : readIgnore(ref);
+  const ignore = o.all ? [] : readList(ref, IGNORE_FILE);
+  const known = new Set(readList(ref, BASELINE_FILE));
   const videoDir = path.join(ref.dir, 'video');
   const out: Finding[] = [];
   for (const rel of existsSync(videoDir) ? sourceFiles(videoDir) : []) {
@@ -237,6 +248,7 @@ export function findDupes(ref: ProjectRef, o: DupeOptions = {}): Finding[] {
           file: p.file, line: p.line, symbol: p.name, kind: p.kind,
           engine: { module: e.module!, export: e.kind === 'glsl' ? `${e.export} › ${e.name}` : e.name, file: e.file, line: e.line },
           score: Math.round(score * 100) / 100, reason: body + name,
+          fresh: score >= STRONG_SCORE && !known.has(baselineKey({ file: p.file, symbol: p.name })),
         };
       }
       if (best) out.push(best);
@@ -245,7 +257,23 @@ export function findDupes(ref: ProjectRef, o: DupeOptions = {}): Finding[] {
   return out.sort((a, b) => b.score - a.score || a.file.localeCompare(b.file) || a.line - b.line);
 }
 
+/** Writes the baseline: takes off the copies that are gone. `accept` also adds every strong finding of now. Without entries and without a file it writes nothing. */
+export function writeBaseline(ref: ProjectRef, o: DupeOptions & { accept?: boolean } = {}): { total: number; added: string[]; removed: string[]; fresh: string[] } {
+  const before = readList(ref, BASELINE_FILE);
+  const strong = findDupes(ref, { engineDir: o.engineDir, min: STRONG_SCORE });
+  const of = new Map(strong.map((f) => [baselineKey(f), `${f.engine.module} ${f.engine.export}`]));
+  const keys = [...of.keys()].filter((k) => o.accept || before.includes(k)).sort();
+  if (keys.length || existsSync(path.join(ref.dir, BASELINE_FILE))) {
+    writeFileSync(path.join(ref.dir, BASELINE_FILE), [
+      '# Copies of engine exports that were here before pve check failed on new ones (pve dupes --baseline).',
+      '# Replace a copy with an import, then run the command again: the list only gets shorter.',
+      ...keys.map((k) => `${k}  # ${of.get(k)}`), '',
+    ].join('\n'));
+  }
+  return { total: keys.length, added: keys.filter((k) => !before.includes(k)), removed: before.filter((k) => !of.has(k)), fresh: [...of.keys()].filter((k) => !keys.includes(k)) };
+}
+
 /** One line per finding: `video/scenes/_x.ts:12  lerp  =  @pve/engine/util lerp (packages/engine/src/util.ts:13)  0.95  same body`. */
 export function formatDupe(f: Finding): string {
-  return `${f.file}:${f.line}  ${f.symbol}  =  ${f.engine.module} ${f.engine.export} (${f.engine.file}:${f.engine.line})  ${f.score.toFixed(2)}  ${f.reason}`;
+  return `${f.file}:${f.line}  ${f.symbol}  =  ${f.engine.module} ${f.engine.export} (${f.engine.file}:${f.engine.line})  ${f.score.toFixed(2)}  ${f.reason}${f.fresh ? '  NEW' : ''}`;
 }

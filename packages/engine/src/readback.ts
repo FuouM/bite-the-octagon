@@ -30,14 +30,11 @@ export class PackedReadback {
   readonly rgbPass = new FSPass(/* glsl */ `
     uniform sampler2D src;
     void main() {
+      // 4 bytes from two neighbour pixels: byte 4x is channel x % 3 of pixel 4x / 3
       ivec2 o = ivec2(gl_FragCoord.xy);
-      vec4 v;
-      for (int c = 0; c < 4; c++) {
-        int b = o.x * 4 + c, i = b / 3, ch = b - i * 3;
-        vec4 p = texelFetch(src, ivec2(i, o.y), 0);
-        v[c] = ch == 0 ? p.r : ch == 1 ? p.g : p.b;
-      }
-      fragColor = v;
+      int i = o.x * 4 / 3, ch = o.x % 3;
+      vec3 p = texelFetch(src, ivec2(i, o.y), 0).rgb, q = texelFetch(src, ivec2(i + 1, o.y), 0).rgb;
+      fragColor = ch == 0 ? vec4(p, q.r) : ch == 1 ? vec4(p.gb, q.rg) : vec4(p.b, q);
     }`, { src: { value: null } });
 
   /** `src`: the RGBA8 frame (PW x PH) to read. */

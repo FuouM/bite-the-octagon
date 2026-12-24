@@ -1,13 +1,14 @@
 // Transport bar of the studio: SoulWindow pro `.daw-transport` with a VFD readout (`seg7Html`, updated by `seg7Set`).
 import { seg7Html, seg7Set } from 'soulwindow/runtime';
-import { ICON } from './fs-controls';
+import { TRANSPORT_ICONS as ICON } from 'soulwindow/runtime';
 import type { Volume } from './volume';
+import { fmtBarBeatLcd, frameAt, type BarBeat } from './timecode';
 
 export interface TransportState {
   playing: boolean;
   time: number;
-  bar: number;
-  beat: number;
+  /** Bar and beat at `time` (barBeatAt). */
+  barBeat: BarBeat;
   duration: number;
   bpm: number;
   fps: number;
@@ -46,6 +47,8 @@ export class NleTransport {
   private chipStatus: HTMLElement;
   private clipLabel: HTMLElement;
   private annPlay: HTMLElement;
+  /** The project frame rate: the frame readout counts these frames. */
+  private frameRate = 30;
 
   constructor(
     container: HTMLElement,
@@ -76,6 +79,7 @@ export class NleTransport {
         <button class="daw-tbtn daw-on" id="btn-follow" title="Follow Playhead (F)">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M14.082 2.182a.5.5 0 0 1 .103.557L8.528 15.467a.5.5 0 0 1-.917-.007L5.57 10.694.803 8.652a.5.5 0 0 1-.006-.916l12.728-5.657a.5.5 0 0 1 .556.103z"/></svg>
         </button>
+        <button class="daw-tbtn sw-hidden" id="btn-pae" title="Follow the playhead of Probable Audio Editor">PAE</button>
       </div>
 
       <!-- Smoked Glass Hardware VFD / LCD Panel (Lyric-Sync standard) -->
@@ -163,6 +167,11 @@ export class NleTransport {
     this.bindEvents();
   }
 
+  /** The button of the audio editor link (pae.ts). */
+  get paeButton(): HTMLButtonElement {
+    return this.el.querySelector('#btn-pae')!;
+  }
+
   private bindEvents() {
     this.btnPlay.onclick = () => this.cb.onTogglePlay();
     this.btnLoop.onclick = () => this.cb.onToggleLoop();
@@ -234,9 +243,14 @@ export class NleTransport {
     if (this.changed(el, text)) seg7Set(el, text);
   }
 
+  /** Sets the project frame rate of video.json (not the preview performance FPS). */
+  setFrameRate(fps: number) {
+    this.frameRate = fps;
+  }
+
   update(s: Partial<TransportState>) {
     if (s.time !== undefined) {
-      const frameNum = Math.floor(s.time * 30);
+      const frameNum = frameAt(s.time, this.frameRate);
       this.setLcd(this.vfdMain, String(frameNum).padStart(4, '0'));
 
       const m = Math.floor(s.time / 60);
@@ -244,10 +258,8 @@ export class NleTransport {
       this.setLcd(this.vfdTime, `${String(m).padStart(2, '0')}:${sec.toFixed(2).padStart(5, '0')}`);
     }
 
-    if (s.bar !== undefined && s.beat !== undefined) {
-      const barNum = Math.max(1, Math.floor(s.bar) + 1);
-      const beatNum = Math.floor(s.beat % 4) + 1;
-      this.setLcd(this.vfdBar, `${String(barNum).padStart(3, '0')}.${beatNum}`);
+    if (s.barBeat !== undefined) {
+      this.setLcd(this.vfdBar, fmtBarBeatLcd(s.barBeat));
     }
 
     if (s.bpm !== undefined) {

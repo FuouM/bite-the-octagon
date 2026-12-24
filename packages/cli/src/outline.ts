@@ -164,7 +164,8 @@ export function find(p: View, text: string): FindHit[] {
 
   // keep only expressions that resolve to the hit (a repeated section name resolves to its first match)
   const ctx = {
-    timing, fps: r.fps,
+    timing, fps: r.fps, offsets: r.offsets,
+    hasMarker: (name: string) => Object.hasOwn(r.markers, name),
     marker: (name: string) => r.markers[name] ?? NaN,
     clipEdge: (id: string, edge: 'start' | 'end') => { const c = r.clips.find((x) => x.id === id); return c ? c[edge] : NaN; },
   };

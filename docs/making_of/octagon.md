@@ -12,7 +12,7 @@ In the `wire` section of the [score](../../projects/octagon/video/scenes/_score.
 
 ## The singer and the spoken cut
 
-The [live clips](../../webm/clips/README.md) separate ten HD poses from the mouth shapes and blinks. The jaw moves into the neck and shoulders while the eyes stay put. Carrying that movement through one continuous surface avoids a second beard line below the lower lip. Check the monochrome close-up around 16.56 seconds, where a seam is easiest to spot.
+The [takes](../../webm/clips/README.md) separate ten HD poses from the mouth shapes and blinks. The jaw moves into the neck and shoulders while the eyes stay put. Carrying that movement through one continuous surface avoids a second beard line below the lower lip. Check the monochrome close-up around 16.56 seconds, where a seam is easiest to spot.
 
 At 27.994 seconds the tunnel cuts to “What’s the word on the street?” The HD footage contains a different performance. The original 640 × 360 take keeps the right mouth shapes. [street.py](../../webm/street.py) trims the black edge, holds the clean end frames and sharpens the shot at 1248 × 702 for desktop and 768 × 432 for phones. Each word still follows its own cue.
 
@@ -154,4 +154,4 @@ The mix, REAPER edit, original ZUTOMAYO video, Octagon footage and other Jack Bl
 
 The PVE project check reports 15 off-grid cut warnings. These cuts follow the vocal and instrumental accents intentionally. The V9 movie retains the approved stereo mix. Render.cmd uses the supplied full-length WAV for a fresh AAC encode, including the short tail after the last whole picture frame.
 
-[Probable Video Editor](https://github.com/FuouM/probable-video-editor/tree/5c16c1d1d6a535b1952d249193b05a96390fc848) and [Lyric-Sync](https://github.com/FuouM/Lyric-Sync) are included with their licenses. Additional font notices are under Notices and video/assets.
+[Probable Video Editor](https://github.com/FuouM/probable-video-editor) and [Lyric-Sync](https://github.com/FuouM/Lyric-Sync) are included with their licenses. Additional font notices are under Notices and video/assets.

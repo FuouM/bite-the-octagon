@@ -28,7 +28,8 @@ const vec2 PRES = RES + 2.0 * PAD;
 vec2 LP() { return floor(FRAG_PX + uOutFrame * PAD - uOff); }
 vec4 at(vec2 q) {
   vec2 P = q + uOff;
-  return uInFrame > 0.5 ? texture(tex, (P - PAD + 0.5) / RES) : texture(tex, (P + 0.5) / PRES);
+  // (level 0: no derivatives, so D3D does not have to unroll the loops around it)
+  return textureLod(tex, uInFrame > 0.5 ? (P - PAD + 0.5) / RES : (P + 0.5) / PRES, 0.0);
 }
 float Ck(float k) { return k < 0.5 ? 0.70710678 : 1.0; }
 float cosT(float x, float k) { return cos((2.0 * x + 1.0) * k * PI / 16.0); }
@@ -153,9 +154,9 @@ export class Jpeg {
   private fc = new FSPass(FWD_COL, uniforms());
   private ic = new FSPass(INV_COL, uniforms());
   private ir = new FSPass(INV_ROW, uniforms());
-  private a = makeRT(W + 2 * PAD, H + 2 * PAD);
-  private b = makeRT(W + 2 * PAD, H + 2 * PAD);
-  private r = makeRT(W + 2 * PAD, H + 2 * PAD);
+  private a = makeRT(W + 2 * PAD, H + 2 * PAD, { depthBuffer: false });
+  private b = makeRT(W + 2 * PAD, H + 2 * PAD, { depthBuffer: false });
+  private r = makeRT(W + 2 * PAD, H + 2 * PAD, { depthBuffer: false });
 
   /** Re-save `src` (a 1920x1080 frame) `o.passes` times into `out`. */
   render(renderer: THREE.WebGLRenderer, src: THREE.Texture, out: THREE.WebGLRenderTarget, o: JpegOpts) {
@@ -185,6 +186,12 @@ export class Jpeg {
   /** Make the programs of the four passes ready now (`FSPass.warm`). */
   warm(renderer: THREE.WebGLRenderer) {
     for (const p of [this.fr, this.fc, this.ic, this.ir]) p.warm(renderer);
+  }
+
+  /** As `warm`, but the programs compile in parallel and off the main thread where the browser can (`compileAsync`). */
+  async warmAsync(renderer: THREE.WebGLRenderer) {
+    await Promise.all([this.fr, this.fc, this.ic, this.ir].map((p) => renderer.compileAsync(p.scene, p.cam)));
+    this.warm(renderer);
   }
 
   dispose() {

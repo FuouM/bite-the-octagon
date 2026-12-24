@@ -11,7 +11,7 @@ import { fetchInputs } from './inputs';
 import { NleStudio } from './ui/nle';
 import { StudioAudioEngine } from './ui/audio';
 import { Loader } from './ui/loader';
-import { mountThemeMenu } from './ui/theme-menu';
+import { themeMenu } from './ui/soulwindow';
 
 const params = new URLSearchParams(location.search);
 const EXPORT = params.has('export');
@@ -24,7 +24,7 @@ canvas.width = PW;
 canvas.height = PH;
 
 const themeHost = document.getElementById('menu-right');
-if (themeHost && !EXPORT) mountThemeMenu(themeHost);
+if (themeHost && !EXPORT) themeHost.append(themeMenu());
 
 const engine = new Engine(canvas, loadProject);
 
@@ -76,57 +76,69 @@ async function boot() {
 // ------------------------------------------------------------------ export API
 /** The last frame stream() rendered (a range starting right after it needs no warm-up). */
 let lastStreamed = -2;
-const senders = new Map<string, Promise<Sender>>();
-interface Sender { send(fill: (buf: Uint8Array) => Promise<unknown>): Promise<void> }
+const senders = new Map<string, Sender>();
+interface Sender { send(n: number, fill: (buf: Uint8Array) => Promise<unknown>): Promise<void> }
+
+/** Frames that one sender worker posts before a new one takes over: about 100 MB. */
+const WORKER_FRAMES = Math.max(4, Math.floor(1e8 / Engine.RGB_BYTES));
 
 /**
- * A WebSocket written from a worker thread: send() fills a pooled frame buffer, transfers it to the worker
- * (no copy) and returns once the buffer is on its way, waiting first while `inflight` frames are unacknowledged.
+ * Posts frames from a worker thread, one HTTP request per frame (`<url>&n=<frame>`): send() fills a pooled frame buffer,
+ * transfers it to the worker (no copy) and returns once the buffer is on its way, waiting first while `inflight` frames
+ * are not answered. The body is a Blob: Chrome hands it over in shared memory. A WebSocket masks each byte of a frame and
+ * the receiver unmasks it, which costs about five times the CPU time in the receiver.
+ * A Blob keeps its memory until the garbage collector of its thread runs, and that sees only a small object: after some
+ * hundred frames Chrome is out of blob memory. So a worker posts WORKER_FRAMES frames and ends, which frees its Blobs.
  */
-function sender(url: string, inflight: number): Promise<Sender> {
-  let s = senders.get(url);
-  if (s) return s;
-  s = new Promise<Sender>((resolve, reject) => {
-    const src = `let ws;
-      onmessage = (e) => {
-        const m = e.data;
-        if (m.open) {
-          ws = new WebSocket(m.open); ws.binaryType = 'arraybuffer';
-          ws.onopen = () => postMessage({ open: true });
-          ws.onerror = () => postMessage({ error: 'websocket error' });
-          ws.onclose = () => postMessage({ error: 'websocket closed' });
-          ws.onmessage = (ev) => postMessage({ acked: +ev.data || 0 });
-        } else {
-          ws.send(m.buf); // (copies the frame: the buffer can go straight back)
-          postMessage({ free: m.buf }, [m.buf]);
-        }
-      };`;
-    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-    const free: ArrayBuffer[] = [];
-    let sent = 0, acked = 0, failed = '', pool = 0;
-    let wake: (() => void) | null = null;
-    const notify = () => { const f = wake; wake = null; f?.(); };
-    const wait = () => new Promise<void>((r) => { wake = r; });
-    w.onmessage = (e) => {
+function sender(url: string, inflight: number): Sender {
+  const known = senders.get(url);
+  if (known) return known;
+  const src = `onmessage = (e) => {
+      const { url, n, buf } = e.data;
+      const body = new Blob([buf]); // (copies the frame: the buffer can go straight back)
+      postMessage({ free: buf }, [buf]);
+      fetch(url, { method: 'POST', body }).then(
+        (r) => postMessage(r.ok ? { acked: true } : { error: 'frame ' + n + ' was not taken (HTTP ' + r.status + ')' }),
+        (err) => postMessage({ error: 'frame ' + n + ' was not sent: ' + err }),
+      );
+    };`;
+  const script = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+  const free: ArrayBuffer[] = [];
+  let open = 0, failed = '', pool = 0;
+  let wake: (() => void) | null = null;
+  const notify = () => { const f = wake; wake = null; f?.(); };
+  const wait = () => new Promise<void>((r) => { wake = r; });
+  interface Poster { w: Worker; sent: number; open: number }
+  let poster: Poster | null = null;
+  const newPoster = (): Poster => {
+    const p: Poster = { w: new Worker(script), sent: 0, open: 0 };
+    p.w.onmessage = (e) => {
       const m = e.data;
-      if (m.open) resolve({ send });
-      else if (m.error) { failed = m.error; reject(new Error(m.error)); notify(); }
-      else if (m.acked !== undefined) { acked = Math.max(acked, m.acked); notify(); }
-      else if (m.free) { free.push(m.free); notify(); }
+      if (m.free) free.push(m.free);
+      else {
+        if (m.error) failed ||= m.error;
+        open--;
+        if (--p.open === 0 && p.sent === WORKER_FRAMES) p.w.terminate();
+      }
+      notify();
     };
-    async function send(fill: (buf: Uint8Array) => Promise<unknown>) {
-      while (!failed && sent - acked >= inflight) await wait();
-      if (failed) throw new Error(failed);
+    p.w.onerror = (e) => { failed ||= `sender worker: ${e.message}`; notify(); };
+    return p;
+  };
+  const s: Sender = {
+    async send(n, fill) {
+      while (!failed && open >= inflight) await wait();
       // pooled frame buffers: enough to keep `inflight` frames moving without starving the render loop
       if (!free.length && pool < Math.max(2, inflight)) { free.push(new ArrayBuffer(Engine.RGB_BYTES)); pool++; }
-      while (!free.length) await wait();
+      while (!failed && !free.length) await wait();
+      if (failed) throw new Error(failed);
       const buf = free.pop()!;
       await fill(new Uint8Array(buf));
-      w.postMessage({ buf }, [buf]);
-      sent++;
-    }
-    w.postMessage({ open: url });
-  });
+      if (!poster || poster.sent === WORKER_FRAMES) poster = newPoster();
+      poster.sent++; poster.open++; open++;
+      poster.w.postMessage({ url: `${url}&n=${n}`, n, buf }, [buf]);
+    },
+  };
   senders.set(url, s);
   return s;
 }
@@ -154,8 +166,12 @@ function setupExport() {
     width: PW,
     height: PH,
     timeline: TIMELINE.map(({ id, start, end }) => ({ id, start, end })),
-    /** Render a single frame at t (seeks as needed), with the shutter of a frame at `fps` as in stream(). */
-    still(t: number, samples: number | AdaptiveSampling = 1, shutter = 0.5, fps = 60) { return engine.render(t, 1 / fps, true, samples, shutter); },
+    /** Render a single frame at t (seeks as needed), with the shutter of a frame at `fps` as in stream(). Awaits the frame steps first (Engine.prepare). */
+    async still(t: number, samples: number | AdaptiveSampling = 1, shutter = 0.5, fps = 60) {
+      const ready = engine.prepare(t, 1 / fps, samples, shutter);
+      if (ready) await ready;
+      return engine.render(t, 1 / fps, true, samples, shutter);
+    },
     /** The named objects of the last rendered frame (scenes call `mark`), boxes in 1920x1080 px. */
     marks() { return [...marks()]; },
     /** The metrics (scenes call `metric`) and, when `recordCams(true)`, the cameras of the last rendered frame. */
@@ -177,21 +193,26 @@ function setupExport() {
       return btoa(s);
     },
     /**
-     * Render [from, to) at fps and stream raw rgb24 frames (bottom-up) over a WebSocket, in order.
-     * Returns when all frames were handed to the socket, with per-frame statistics: sub-frames, GPU time of
+     * Render [from, to) at fps and post raw rgb24 frames (bottom-up) to `url`, one HTTP request per frame.
+     * Returns when all frames were handed to the sender, with per-frame statistics: sub-frames, GPU time of
      * the render (a TIME_ELAPSED query per frame; null without EXT_disjoint_timer_query_webgl2 or after a
-     * disjoint event) and the wall time of the loop iteration. The receiver acknowledges each frame it has
-     * taken (a text message with its running count) and at most `inflight` frames are unacknowledged:
+     * disjoint event) and the wall time of the loop iteration. The receiver answers the request of a
+     * frame once it has taken it, and at most `inflight` frames are unanswered:
      * backpressure from the encoder, so a slow encode (4K) cannot pile frames up in memory. Pipelined: frame
-     * n's readback is collected while n+1 renders, and the socket is written from a worker thread. Calls with
-     * the same `ws` reuse its connection, so a renderer can be handed several ranges; a range that goes on
-     * where the last one ended skips the warm-up.
+     * n's readback is collected while n+1 renders, and the requests come from a worker thread. Calls with
+     * the same `url` share it, so a renderer can be handed several ranges; a range that goes on
+     * where the last one ended skips the warm-up. With `webcodecs` the frames go out as H.264 chunks over a WebSocket to
+     * the same address, and the receiver sends its running count of chunks.
      */
-    async stream(opts: { from: number; to: number; fps: number; ws: string; samples?: number | AdaptiveSampling; shutter?: number; inflight?: number; webcodecs?: boolean }) {
+    async stream(opts: { from: number; to: number; fps: number; url: string; samples?: number | AdaptiveSampling; shutter?: number; inflight?: number; webcodecs?: boolean }) {
       const dt = 1 / opts.fps;
       const n0 = Math.round(opts.from * opts.fps), n1 = Math.round(opts.to * opts.fps);
       const S = opts.samples ?? 1, SH = opts.shutter ?? 0.5;
-      if (n0 > 0 && lastStreamed !== n0 - 1) engine.render((n0 - 1) * dt, dt, false, typeof S === 'number' ? S : 1, SH);
+      if (n0 > 0 && lastStreamed !== n0 - 1) {
+        const s0 = typeof S === 'number' ? S : 1, ready = engine.prepare((n0 - 1) * dt, dt, s0, SH);
+        if (ready) await ready;
+        engine.render((n0 - 1) * dt, dt, false, s0, SH);
+      }
       const gl = engine.renderer.getContext() as WebGL2RenderingContext;
       const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
       if (ext) gl.getParameter(ext.GPU_DISJOINT_EXT);
@@ -207,7 +228,7 @@ function setupExport() {
       };
 
       if (opts.webcodecs && typeof VideoEncoder !== 'undefined') {
-        const ws = new WebSocket(opts.ws);
+        const ws = new WebSocket(opts.url.replace(/^http/, 'ws'));
         ws.binaryType = 'arraybuffer';
         await new Promise<void>((res, rej) => {
           ws.onopen = () => res();
@@ -241,6 +262,8 @@ function setupExport() {
             await new Promise((r) => setTimeout(r, 1));
           }
           const w0 = performance.now();
+          const ready = engine.prepare(n * dt, dt, S, SH);
+          if (ready) await ready;
           const q = ext ? gl.createQuery() : null;
           if (ext && q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
           const k = engine.render(n * dt, dt, true, S, SH);
@@ -255,11 +278,13 @@ function setupExport() {
         encoder.close();
         ws.close();
       } else {
-        const snd = await sender(opts.ws, opts.inflight ?? 4);
+        const snd = sender(opts.url, opts.inflight ?? 4);
         const PBO_SLOTS = 3;
         const pending: number[] = [];
         for (let n = n0; n < n1; n++) {
           const w0 = performance.now();
+          const ready = engine.prepare(n * dt, dt, S, SH);
+          if (ready) await ready;
           const q = ext ? gl.createQuery() : null;
           if (ext && q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
           const k = engine.render(n * dt, dt, false, S, SH);
@@ -268,14 +293,14 @@ function setupExport() {
           pending.push(n);
           if (pending.length >= PBO_SLOTS) {
             const fn = pending.shift()!;
-            await snd.send((buf) => engine.readFinish(fn % PBO_SLOTS, buf));
+            await snd.send(fn, (buf) => engine.readFinish(fn % PBO_SLOTS, buf));
           }
           frames.push({ n, samples: k, gpuMs: null, wallMs: performance.now() - w0 });
           collect();
         }
         while (pending.length) {
           const fn = pending.shift()!;
-          await snd.send((buf) => engine.readFinish(fn % PBO_SLOTS, buf));
+          await snd.send(fn, (buf) => engine.readFinish(fn % PBO_SLOTS, buf));
         }
       }
       for (let tries = 0; queries.length && tries < 1000; tries++) {

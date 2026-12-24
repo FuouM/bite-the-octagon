@@ -1,9 +1,55 @@
+.DS_Store
 node_modules/
-dist/
+.vite/
+.deprecated/
+.scratch/
+
+# renders
 out/
+
+# projects: Lyric-Sync caches and song audio (stems) are local. pdoom_original keeps its audio in git.
+projects/*/lyricsync/
+# scratch projects (projects/_<name>/): experiments, never committed, left out of the typecheck
+projects/_*/
+projects/*/generated/beat_logits.json
+projects/*/user_input/**/*.wav
+projects/*/user_input/**/*.mp3
+projects/*/user_input/**/*.flac
+projects/*/user_input/**/*.ogg
+projects/*/user_input/**/*.m4a
+projects/*/user_input/**/*.aac
+projects/*/user_input/**/*.opus
+!projects/pdoom_original/user_input/**
+# Probable Audio Editor sessions: audio.json and renders.json stay in git, audio and editing state are local
+projects/*/pae/**/*.wav
+projects/*/pae/cache/
+projects/*/pae/user_input/
+projects/*/pae/media/
+projects/*/pae/*.pae-*
+# the static site's audio and footage are release assets (app/scripts/site-data.ts), not in git
+projects/*/site/*.mp3
+projects/*/site/*.h264
+# sardine: the UTAU sources (ust, aup) and the vocal renders are local. placements.json stays in git.
+projects/sardine/user_input/ust/
+projects/sardine/user_input/**/*.aup
+projects/sardine/generated/renders/
+# sardine: the video assets (sprites, timeline.json) are release assets listed in video/assets.json (pve assets), not in git
+projects/sardine/video/assets/
+# Flash movies: the movie folder is derived from the SWF (pve swf import writes it again), not in git
+projects/*/video/assets/swf/
+
+# notes & post-mortems
+.lessons/
+projects/*/video/notes/
+
+# Bite the Octagon edition: the repository has no CI and no release assets, so the song and the site files of
+# its one video stay in git. A clone can then build the site and the export.
+!projects/octagon/user_input/**
+!projects/octagon/site/*.mp3
+!projects/octagon/site/*.h264
+dist/
 .cache/
 .env*
 *.mp4
 *.zip
 *.aep
-.DS_Store

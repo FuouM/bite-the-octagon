@@ -33,6 +33,8 @@ export interface PostParams {
   shake: [number, number]; // frame offset in px
   zoom: number; // frame zoom (1 = none), for punch-ins on hits
   invert: number; // 0..1 invert (ink <-> bone), applied before grain
+  /** 0..1: amount of the tone shoulder. 0 passes linear colour through, so source colours (a Flash movie) stay exact. */
+  tone: number;
   /** Values for the project overlay (video.json `overlay`); the overlay defines the keys. */
   overlay?: Record<string, unknown>;
 }
@@ -55,6 +57,7 @@ export const DEFAULT_POST: PostParams = {
   shake: [0, 0],
   zoom: 1,
   invert: 0,
+  tone: 1,
 };
 
 /** Post overrides with no film effects: every post effect that would soften or tint the pixels is off. Use it for a pixel-art look. */
@@ -67,10 +70,13 @@ export class Post {
   readonly down: FSPass;
   readonly up: FSPass;
   readonly final: FSPass;
+  /** The final pass without bloom, halation, chromatic aberration, vignette and grain, for a frame where they are all 0 (NO_FILM_POST). It writes the same pixels. */
+  readonly plain: FSPass;
+  private warmed = false;
   readonly mips: THREE.WebGLRenderTarget[] = [];
   readonly ups: THREE.WebGLRenderTarget[] = [];
 
-  constructor(scale = SCALE) {
+  constructor() {
     // the bloom pyramid stays at the logical resolution at every output scale (same radii, same look)
     let w = W >> 1, h = H >> 1;
     for (let i = 0; i < MIPS; i++) {
@@ -83,10 +89,10 @@ export class Post {
       void main() {
         // 4-tap box downsample + soft threshold on luminance
         vec3 c = vec3(0.0);
-${scale === 1 ? `        c += texture(src, vUv + texel * vec2(-1, -1)).rgb; c += texture(src, vUv + texel * vec2(1, -1)).rgb;
+${SCALE === 1 ? `        c += texture(src, vUv + texel * vec2(-1, -1)).rgb; c += texture(src, vUv + texel * vec2(1, -1)).rgb;
         c += texture(src, vUv + texel * vec2(-1, 1)).rgb;  c += texture(src, vUv + texel * vec2(1, 1)).rgb;
         c *= 0.25;` : `        // output scale > 1: the same 4x4-logical-px box from a SCALE x larger source, as 2x2-texel bilinear taps
-        const int N = ${scale * 2};
+        const int N = ${SCALE * 2};
         for (int j = 0; j < N; j++) for (int i = 0; i < N; i++)
           c += texture(src, vUv + texel * (vec2(float(i), float(j)) * 2.0 - float(N - 1)) / PX_SCALE).rgb;
         c /= float(N * N);`}
@@ -96,7 +102,7 @@ ${scale === 1 ? `        c += texture(src, vUv + texel * vec2(-1, -1)).rgb; c +=
         rq = rq * rq / (4.0 * knee + 1e-5);
         float w = max(rq, l - threshold) / max(l, 1e-5);
         fragColor = vec4(c * w, 1.0);
-      }`, { src: { value: null }, texel: { value: new THREE.Vector2() }, threshold: { value: 1 }, knee: { value: 0.5 } }, { scale });
+      }`, { src: { value: null }, texel: { value: new THREE.Vector2() }, threshold: { value: 1 }, knee: { value: 0.5 } });
     this.down = new FSPass(/* glsl */ `
       uniform sampler2D src; uniform vec2 texel;
       void main() {
@@ -119,15 +125,16 @@ ${scale === 1 ? `        c += texture(src, vUv + texel * vec2(-1, -1)).rgb; c +=
           + texture(src, vUv + vec2(-o.x, o.y)).rgb + 2.0 * texture(src, vUv + vec2(0, o.y)).rgb + texture(src, vUv + o).rgb;
         fragColor = vec4(texture(prev, vUv).rgb + s / 16.0, 1.0);
       }`, { src: { value: null }, prev: { value: null }, texel: { value: new THREE.Vector2() }, radius: { value: 1 } });
-    this.final = new FSPass(/* glsl */ `
+    // `film` false leaves out the terms that are 0 in a frame without film effects: a software renderer pays for each texture read and hash
+    const finalFrag = (film: boolean) => /* glsl */ `
       uniform sampler2D src; uniform sampler2D bloomTex; uniform sampler2D haloTex; uniform sampler2D hudTex;
-      uniform float exposure, bloom, halation, ca, grain, vignette, hud, fade, flash, time, zoom, invert;
+      uniform float exposure, bloom, halation, ca, grain, vignette, hud, fade, flash, time, zoom, invert, tone;
       uniform vec2 shake; uniform vec2 res;
       ${SHOULDER_GLSL}
       void main() {
         vec2 uv = (vUv - 0.5) / zoom + 0.5 - shake / res;
         vec2 dc = uv - 0.5;
-        float r2 = dot(dc * vec2(res.x / res.y, 1.0), dc * vec2(res.x / res.y, 1.0));
+${film ? `        float r2 = dot(dc * vec2(res.x / res.y, 1.0), dc * vec2(res.x / res.y, 1.0));
         vec2 off = dc * r2 * ca / res.x * 4.0;
         vec3 col;
         col.r = texture(src, uv + off).r;
@@ -137,20 +144,23 @@ ${scale === 1 ? `        c += texture(src, vUv + texel * vec2(-1, -1)).rgb; c +=
         vec3 ha = texture(haloTex, uv).rgb;
         col += bl * bloom;
         col += vec3(1.0, 0.18, 0.04) * luma(ha) * halation;
-        col *= exposure;
+` : `        vec3 col = texture(src, uv).rgb;
+`}        col *= exposure;
         // HUD is composited in linear space before the shoulder so it gets grain & vignette too
         vec4 h = texture(hudTex, vUv);
         col = mix(col, h.rgb / max(h.a, 1e-4), h.a * hud);
-        col = shoulder(col);
+        // tone 1 (the default) takes the shoulder as it is: mix(x, y, 1.0) can round 1 level away from y
+        vec3 toned = shoulder(col);
+        col = tone >= 1.0 ? toned : mix(col, toned, tone);
         col = mix(col, vec3(0.8515) - col * 0.84, invert); // ink<->bone in linear-ish space
         col += C_BONE * flash;
-        // vignette
+${film ? `        // vignette
         float v = smoothstep(0.95, 0.25, length(dc * vec2(1.0, 0.8)));
         col *= mix(1.0, v, vignette);
-        col *= (1.0 - fade);
+` : ''}        col *= (1.0 - fade);
         vec3 s = toSRGB(sat(col));
-        // film grain: two scales, stronger in mid-tones
-${scale === 1 ? `        float g1 = hash12(gl_FragCoord.xy + fract(time * 13.37) * 1000.0) - 0.5;
+${film ? `        // film grain: two scales, stronger in mid-tones
+${SCALE === 1 ? `        float g1 = hash12(gl_FragCoord.xy + fract(time * 13.37) * 1000.0) - 0.5;
         float g2 = hash12(floor(gl_FragCoord.xy / 2.0) + fract(time * 7.13) * 1000.0) - 0.5;` : `        // output scale > 1: the fine grain is per physical px with its amplitude raised by PX_SCALE so its
         // power per logical px (what survives a downscale) matches 1x; the coarse grain keeps 2x2-logical-px cells
         float g1 = (hash12(gl_FragCoord.xy + fract(time * 13.37) * 1000.0) - 0.5) * PX_SCALE;
@@ -158,14 +168,17 @@ ${scale === 1 ? `        float g1 = hash12(gl_FragCoord.xy + fract(time * 13.37)
         float lm = luma(s);
         float amt = grain * (0.55 + 1.2 * lm * (1.0 - lm));
         s += (g1 * 0.6 + g2 * 0.4) * amt;
-        s += (hash12(gl_FragCoord.xy * 1.37 + time) - 0.5) / 255.0; // dither
+` : ''}        s += (hash12(gl_FragCoord.xy * 1.37 + time) - 0.5) / 255.0; // dither
         fragColor = vec4(sat(s), 1.0);
-      }`, {
+      }`;
+    const uniforms = {
       src: { value: null }, bloomTex: { value: null }, haloTex: { value: null }, hudTex: { value: null },
       exposure: { value: 1 }, bloom: { value: 0.5 }, halation: { value: 0.2 }, ca: { value: 1 }, grain: { value: 0.05 },
       vignette: { value: 0.3 }, hud: { value: 1 }, fade: { value: 0 }, flash: { value: 0 }, time: { value: 0 },
-      zoom: { value: 1 }, invert: { value: 0 }, shake: { value: new THREE.Vector2() }, res: { value: new THREE.Vector2(W, H) },
-    }, { scale });
+      zoom: { value: 1 }, invert: { value: 0 }, tone: { value: 1 }, shake: { value: new THREE.Vector2() }, res: { value: new THREE.Vector2(W, H) },
+    };
+    this.final = new FSPass(finalFrag(true), uniforms);
+    this.plain = new FSPass(finalFrag(false), uniforms);
   }
 
   /** Apply the chain: src (HDR linear) -> out (sRGB 8-bit target or screen). */
@@ -213,8 +226,15 @@ ${scale === 1 ? `        float g1 = hash12(gl_FragCoord.xy + fract(time * 13.37)
     f.time!.value = time;
     f.zoom!.value = p.zoom;
     f.invert!.value = p.invert;
+    f.tone!.value = p.tone;
     (f.shake!.value as THREE.Vector2).set(p.shake[0], p.shake[1]);
-    this.final.render(renderer, out);
+    const film = needBloom || p.ca !== 0 || p.grain !== 0 || p.vignette !== 0;
+    // both programs compile at the first frame: a post value that changes in a clip then does not stall playback
+    if (!this.warmed) {
+      this.warmed = true;
+      (film ? this.plain : this.final).warm(renderer);
+    }
+    (film ? this.final : this.plain).render(renderer, out);
   }
 
   dispose() {
@@ -224,5 +244,6 @@ ${scale === 1 ? `        float g1 = hash12(gl_FragCoord.xy + fract(time * 13.37)
     this.down.dispose();
     this.up.dispose();
     this.final.dispose();
+    this.plain.dispose();
   }
 }

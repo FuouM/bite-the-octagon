@@ -4,11 +4,11 @@
   "type": "module",
   "workspaces": ["packages/*", "app"],
   "scripts": {
-    "typecheck": "tsc -p packages/engine && tsc -p packages/aviutl && tsc -p packages/core && tsc -p packages/characters && tsc -p packages/cli && tsc -p app && tsc -p app/tsconfig.scripts.json && tsc -p .",
+    "typecheck": "tsc -p packages/engine && tsc -p packages/aviutl && tsc -p packages/core && tsc -p packages/characters && tsc -p packages/mocap && tsc -p packages/cli && tsc -p app && tsc -p app/tsconfig.scripts.json && tsc -p .",
     "pve": "bun packages/cli/src/main.ts",
     "golden": "bun packages/cli/src/main.ts golden",
     "determinism": "bun packages/cli/src/main.ts determinism",
-    "bench": "bun packages/cli/src/main.ts bench -p pdoom_original",
+    "bench": "bun packages/cli/src/main.ts bench -p pdoom_original --record",
     "verify-export": "bun packages/cli/src/main.ts verify-export",
     "test": "bun test",
     "site:data": "bun app/scripts/site-data.ts",

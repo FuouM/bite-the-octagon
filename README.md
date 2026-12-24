@@ -1,8 +1,8 @@
 # [VVMV] Bite the Octagon (GPT-6.3 Astra)
 
-[Live WebGL](https://mistermeangreen.github.io/bite-the-octagon/?project=octagon&playback=live) · [Source clips](webm/clips) · [Watch WebM](https://mistermeangreen.github.io/bite-the-octagon/watch.html)
+[Live WebGL](https://mistermeangreen.github.io/bite-the-octagon/?project=octagon) · [Source clips](webm/clips) · [Watch WebM](https://mistermeangreen.github.io/bite-the-octagon/watch.html)
 
-The live WebGL player starts with the opening WebM clips and prepares later shots in the background. When a shot loads late, smaller frames keep the scene moving on the audio clock. It draws up to 60 frames per second and skips pictures, never sound, when a device falls behind. Phones default to 960×540. [Live clip details](webm/clips/README.md) · [Watch WebM](https://mistermeangreen.github.io/bite-the-octagon/watch.html) plays a 720p30 recording of the live player, with its bloom, halation and grain.
+The live WebGL player is the web player of Probable Video Editor. It draws every frame in your browser, and loads each filmed take shortly before the song shows it. When a device falls behind, the picture shows fewer frames and the sound goes on. Phones open at 960×540. [Notes on this edition](docs/OCTAGON.md) · [Take details](webm/clips/README.md) · [Watch WebM](https://mistermeangreen.github.io/bite-the-octagon/watch.html) plays a 720p30 recording of the live player, with its bloom, halation and grain.
 
 | Video | Live in your browser | YouTube |
 |---|---|---|
@@ -28,7 +28,7 @@ bun run site:build
 bun run site:preview
 ```
 
-Open [the player](http://localhost:4173/?project=octagon) in a WebGL2 browser. Press Space to play, 0–9 to seek and F for fullscreen. The browser draws the frames live. [Player and deployment notes](docs/SITE.md)
+Open [the player](http://localhost:4173/?project=octagon) in a WebGL2 browser. Press Space to play, 0–9 to seek and F for fullscreen. The browser draws the frames live. [Player guide](docs/SITE.md) · [Edition and publishing notes](docs/OCTAGON.md)
 
 ## Edit or render
 

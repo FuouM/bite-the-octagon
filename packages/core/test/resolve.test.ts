@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { resolveAnchor, resolveVideo, ResolveError, type ResolveContext } from '../src/resolve.ts';
+import { markerAmbiguities, resolveAnchor, resolveVideo, ResolveError, type ResolveContext } from '../src/resolve.ts';
 import { TimingData, TimingError } from '../src/timing.ts';
 import type { VideoJson } from '../src/types.ts';
 import { syntheticSong, syntheticTiming } from './fixtures/song.ts';
@@ -51,6 +51,15 @@ describe('Grammar target variants and snapping', () => {
     expect(resolveAnchor('beat:4', ctx)).toBeCloseTo(2.0, 4);
     expect(resolveAnchor('bar:2', ctx)).toBeCloseTo(2.0, 4);
     expect(resolveAnchor('bar:3', ctx)).toBeCloseTo(4.0, 4);
+  });
+
+  it('frame:N and fN are 0-based frames at the fps, with offsets', () => {
+    const ctx = ctxFor(syntheticTiming(120), 30);
+    expect(resolveAnchor('f0', ctx)).toBe(0);
+    expect(resolveAnchor('f433', ctx)).toBeCloseTo(433 / 30, 9);
+    expect(resolveAnchor('frame:60', ctx)).toBeCloseTo(2, 9);
+    expect(resolveAnchor('f60 +1b', ctx)).toBeCloseTo(2.5, 9);
+    expect(resolveErrorOf(() => resolveAnchor('frame:x', ctx)).code).toBe('SYNTAX_ERROR');
   });
 
   it('beat:N is 0-based: beat:0 is the first beat', () => {
@@ -378,5 +387,192 @@ describe('resolveVideo', () => {
     const err = resolveErrorOf(() => resolveVideo(v, timing));
     expect(err.code).toBe('UNRESOLVED_ANCHOR');
     expect(err.path).toBe('transitions[0].at');
+  });
+});
+
+/** A grid whose tempo changes: beats 0.5 s apart to 2 s, then 1 s apart to 6 s, then 0.25 s apart to 7 s. */
+function changingTempo(): TimingData {
+  return new TimingData({
+    beats: [0, 0.5, 1, 1.5, 2, 3, 4, 5, 6, 6.25, 6.5, 6.75, 7],
+    downbeats: [0, 2, 6, 7],
+    duration: 7,
+    bpm: 120,
+    beatPeriod: 0.5,
+    lines: [],
+    sections: [],
+  });
+}
+
+describe('measured offsets (timing.offsets = "measured")', () => {
+  const measured = (timing: TimingData, fps = 30): ResolveContext => ({ timing, fps, offsets: 'measured' });
+
+  it('the default stays linear: a beat is 60 / bpm seconds and a bar is 4 beats', () => {
+    const ctx = ctxFor(changingTempo(), 30);
+    expect(resolveAnchor('bar:2+1bar', ctx)).toBeCloseTo(4, 9);
+    expect(resolveAnchor('beat:4+1b', ctx)).toBeCloseTo(2.5, 9);
+    expect(resolveAnchor('beat:8+1b', ctx)).toBeCloseTo(6.5, 9);
+    expect(resolveAnchor('bar:2+1bar', { ...ctx, offsets: 'linear' })).toBeCloseTo(4, 9);
+  });
+
+  it('a beat or bar offset lands on the grid point that the absolute expression names', () => {
+    const ctx = measured(changingTempo());
+    for (const [rel, abs] of [
+      ['bar:2+1bar', 'bar:3'],
+      ['beat:4+1b', 'beat:5'],
+      ['beat:8+1b', 'beat:9'],
+      ['bar:3-1bar', 'bar:2'],
+      ['beat:9-1b', 'beat:8'],
+      ['beat:3+3b', 'beat:6'],
+    ]) {
+      expect(resolveAnchor(rel!, ctx)).toBeCloseTo(resolveAnchor(abs!, ctx), 9);
+    }
+  });
+
+  it('fractional and chained offsets move one at a time; seconds and frames stay linear', () => {
+    const ctx = measured(changingTempo());
+    expect(resolveAnchor('beat:4 +0.5b', ctx)).toBeCloseTo(2.5, 9);
+    expect(resolveAnchor('bar:2 +0.5bar', ctx)).toBeCloseTo(4, 9);
+    expect(resolveAnchor('beat:4 +1b +1b', ctx)).toBeCloseTo(4, 9);
+    expect(resolveAnchor('beat:4 +2b -1b', ctx)).toBeCloseTo(3, 9);
+    expect(resolveAnchor('beat:8 +1b +0.1s', ctx)).toBeCloseTo(6.35, 9);
+    expect(resolveAnchor('beat:8 +3f', ctx)).toBeCloseTo(6.1, 9);
+    // the snap comes first, then the offset
+    expect(resolveAnchor('2.9@beat~ +1b', ctx)).toBeCloseTo(4, 9);
+  });
+
+  it('follows a change of meter: a bar is the measured bar, not 4 beats', () => {
+    // bars of 4, 3 and 4 beats
+    const meter = new TimingData({
+      beats: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5],
+      downbeats: [0, 2, 3.5, 5.5],
+      duration: 8, bpm: 120, beatPeriod: 0.5, lines: [], sections: [],
+    });
+    expect(resolveAnchor('bar:2+1bar', measured(meter))).toBeCloseTo(3.5, 9);
+    expect(resolveAnchor('bar:2+0.5bar', measured(meter))).toBeCloseTo(2.75, 9);
+    expect(resolveAnchor('bar:2+1bar', ctxFor(meter, 30))).toBeCloseTo(4, 9);
+  });
+
+  it('extrapolates before a pickup with the first interval', () => {
+    const pickup = new TimingData({
+      beats: [4, 5, 6, 7, 8, 8.5, 9, 9.5, 10], downbeats: [4, 8, 10],
+      duration: 10, bpm: 120, beatPeriod: 0.5, lines: [], sections: [],
+    });
+    expect(resolveAnchor('bar:1 -1bar', measured(pickup))).toBeCloseTo(0, 9);
+    expect(resolveAnchor('beat:0 -2b', measured(pickup))).toBeCloseTo(2, 9);
+  });
+
+  it('gives the linear result on a constant grid', () => {
+    for (const bpm of [110, 120, 160]) {
+      const timing = syntheticTiming(bpm);
+      for (const e of ['beat:2 +3b', 'bar:2 +0.5bar', 'bar:3 -1bar', 'syl:den +1b', 'beat:4 +1b -6f']) {
+        expect(resolveAnchor(e, measured(timing, 60))).toBeCloseTo(resolveAnchor(e, ctxFor(timing)), 9);
+      }
+    }
+  });
+
+  it('resolveVideo reads timing.offsets and passes the mode on', () => {
+    const timing = changingTempo();
+    const base = { ...video([{ id: 'a', at: 0 }, { id: 'b', at: 'bar:2+1bar' }]), fps: 30 };
+    const linear = resolveVideo(base, timing);
+    expect(linear.clips[1]!.start).toBeCloseTo(4, 9);
+    expect(linear.offsets).toBeUndefined();
+    const m = resolveVideo({ ...base, timing: { offsets: 'measured' } }, timing);
+    expect(m.clips[1]!.start).toBeCloseTo(6, 9);
+    expect(m.offsets).toBe('measured');
+  });
+});
+
+describe('marker names with a hyphen', () => {
+  const timing = syntheticTiming(120);
+  const start = (markers: VideoJson['markers'], at = '@hook-2') =>
+    resolveVideo(video([{ id: 'a', at }], markers), timing).clips[0]!.start;
+
+  it('a defined marker with the exact name wins', () => {
+    expect(start({ 'hook-2': { at: 3 } })).toBe(3);
+    expect(start({ 'hook-2': { at: 3 }, hook: { at: 4 } })).toBe(3);
+    expect(start({ 'drop-2b': { at: 5 }, drop: { at: 4 } }, '@drop-2b')).toBe(5);
+  });
+
+  it('without a marker of the exact name, the legacy subtraction stays', () => {
+    expect(start({ hook: { at: 4 } })).toBe(2);
+    // 2 beats at 120 bpm = 1 s
+    expect(start({ drop: { at: 4 } }, '@drop-2b')).toBe(3);
+    expect(start({ 'a-1': { at: 6 } }, '@a-1-2')).toBe(4);
+  });
+
+  it('a space before the offset always means the offset', () => {
+    expect(start({ 'hook-2': { at: 3 }, hook: { at: 4 } }, '@hook -2')).toBe(2);
+  });
+
+  it('an undefined name gives the legacy error', () => {
+    const err = resolveErrorOf(() => start({ other: { at: 1 } }));
+    expect(err.code).toBe('UNRESOLVED_ANCHOR');
+    expect(err.message).toContain('"@hook"');
+  });
+
+  it('without hasMarker in the context, resolveAnchor reads the legacy subtraction', () => {
+    expect(resolveAnchor('@hook-2', { ...ctxFor(timing), marker: (n) => (n === 'hook' ? 4 : 3) })).toBe(2);
+    expect(resolveAnchor('@hook-2', { ...ctxFor(timing), marker: (n) => (n === 'hook' ? 4 : 3), hasMarker: (n) => n === 'hook-2' })).toBe(3);
+  });
+
+  it('markerAmbiguities lists a reference that names two defined markers', () => {
+    const both = video([{ id: 'a', at: '@hook-2' }], { 'hook-2': { at: 3 }, hook: { at: 4 }, x: { at: '@hook-2 +1b' } });
+    expect(markerAmbiguities(both)).toEqual([
+      { path: 'markers.x.at', expr: '@hook-2 +1b', used: '@hook-2 +1b', others: ['@hook -2s +1b'] },
+      { path: 'clips[0].at', expr: '@hook-2', used: '@hook-2', others: ['@hook -2s'] },
+    ]);
+    expect(markerAmbiguities(video([{ id: 'a', at: '@hook-2' }], { 'hook-2': { at: 3 } }))).toEqual([]);
+    expect(markerAmbiguities(video([{ id: 'a', at: '@hook-2' }], { hook: { at: 3 } }))).toEqual([]);
+    expect(markerAmbiguities(video([{ id: 'a', at: '@hook -2' }], { 'hook-2': { at: 3 }, hook: { at: 4 } }))).toEqual([]);
+  });
+});
+
+describe('clip spans', () => {
+  const timing = syntheticTiming(120);
+
+  it('rejects a reversed clip with the field and both times', () => {
+    const err = resolveErrorOf(() => resolveVideo(video([{ id: 'b', at: 2, to: 1 }]), timing));
+    expect(err.code).toBe('INVALID_SPAN');
+    expect(err.path).toBe('clips[0].to');
+    expect(err.span).toEqual({ start: 2, end: 1 });
+    expect(err.message).toContain('starts at 2');
+    expect(err.message).toContain('ends at 1');
+  });
+
+  it('rejects a clip of zero length, also from tied implicit starts', () => {
+    expect(resolveErrorOf(() => resolveVideo(video([{ id: 'b', at: 0, to: 0 }]), timing)).code).toBe('INVALID_SPAN');
+    const tied = resolveErrorOf(() => resolveVideo(video([{ id: 'a', at: 'beat:4' }, { id: 'b', at: 'bar:2' }]), timing));
+    expect(tied.code).toBe('INVALID_SPAN');
+    expect(tied.path).toBe('clips[1].at');
+    expect(tied.span).toEqual({ start: 2, end: 2 });
+    // the last clip ends at the end of the song
+    const last = resolveErrorOf(() => resolveVideo(video([{ id: 'a', at: 0 }, { id: 'b', at: 'end' }]), timing));
+    expect(last.path).toBe('clips[1].at');
+  });
+
+  it('accepts a clip of one frame', () => {
+    const r = resolveVideo(video([{ id: 'a', at: 0 }, { id: 'b', at: 2, to: 2 + 1 / 60 }, { id: 'c', at: 2 + 1 / 60 }]), timing);
+    expect(r.clips[1]!.dur).toBeCloseTo(1 / 60, 12);
+  });
+});
+
+describe('non-finite times', () => {
+  const timing = syntheticTiming(120);
+  const ctx = ctxFor(timing);
+
+  it('rejects Infinity and numbers that overflow, also behind ||', () => {
+    for (const e of ['Infinity', 'bar:Infinity', 'beat:-Infinity', `1 +${'9'.repeat(400)}s`, 'lyric:drop:tol=Infinity @beat<=', 'Infinity || 3']) {
+      expect(resolveErrorOf(() => resolveAnchor(e, ctx)).code).toBe('SYNTAX_ERROR');
+    }
+    expect(resolveErrorOf(() => resolveAnchor('bar:1e308', ctx)).code).toBe('NON_FINITE_TIME');
+    expect(resolveErrorOf(() => resolveAnchor('bar:1e308 || 3', ctx)).code).toBe('NON_FINITE_TIME');
+    expect(resolveErrorOf(() => resolveAnchor(Number.POSITIVE_INFINITY, ctx)).code).toBe('NON_FINITE_TIME');
+  });
+
+  it('names the field of the clip', () => {
+    for (const to of ['Infinity', 'bar:Infinity']) {
+      const err = resolveErrorOf(() => resolveVideo(video([{ id: 'b', at: 0, to }]), timing));
+      expect(err.path).toBe('clips[0].to');
+    }
   });
 });

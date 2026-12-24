@@ -7,8 +7,9 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from 'playwright-core';
 import type { CamRecord, Mark, Metric } from '@pve/engine/marks';
-import { deadline, FRAME_MS, type PveWindow } from './browser';
-import type { Project } from './project';
+import { consoleTime, deadline, FRAME_MS, type PveWindow } from './browser';
+import { isGhostSyllable } from '@pve/core';
+import type { View } from './project';
 import type { StillOptions } from './render';
 
 export type Rect = [number, number, number, number];
@@ -19,9 +20,10 @@ const FW = 1920, FH = 1080;
 export async function marksAt(page: Page, times: number[], o: Omit<StillOptions, 'scale'>): Promise<Mark[][]> {
   const out: Mark[][] = [];
   for (const t of times) {
-    out.push(await deadline(page.evaluate(({ t, samples, shutter, fps }) => {
+    consoleTime(t);
+    out.push(await deadline(page.evaluate(async ({ t, samples, shutter, fps }) => {
       const P = (window as unknown as PveWindow).__pve!;
-      P.still(t, samples, shutter, fps);
+      await P.still(t, samples, shutter, fps);
       return P.marks();
     }, { t, samples: o.samples, shutter: o.shutter, fps: o.fps }), FRAME_MS, `the frame at ${t} s`));
   }
@@ -73,7 +75,7 @@ export async function cropStrip(page: Page, tiles: { t: number; rect: Rect | nul
   }, { w: cols * (cw + pad) + pad, h: rows * (ch + lab + pad) + pad });
   for (const [i, tile] of tiles.entries()) {
     const x = pad + (i % cols) * (cw + pad), y = pad + Math.floor(i / cols) * (ch + lab + pad);
-    await deadline(page.evaluate(({ tile, x, y, cw, lab, zoom, samples, shutter, fps }) => {
+    await deadline(page.evaluate(async ({ tile, x, y, cw, lab, zoom, samples, shutter, fps }) => {
       const w = window as unknown as StripWindow;
       const c = w.__strip!.getContext('2d')!;
       c.imageSmoothingEnabled = false;
@@ -81,7 +83,7 @@ export async function cropStrip(page: Page, tiles: { t: number; rect: Rect | nul
       c.fillStyle = '#ddd'; c.font = '12px monospace'; c.fillText(tile.label, x + 2, y + 14);
       c.restore();
       if (!tile.rect) { c.fillStyle = '#f55'; c.fillText('not drawn', x + 8, y + lab + 20); return; }
-      w.__pve!.still(tile.t, samples, shutter, fps);
+      await w.__pve!.still(tile.t, samples, shutter, fps);
       const src = document.getElementById('c') as HTMLCanvasElement;
       const k = src.width / 1920;
       const [rx, ry, rw, rh] = tile.rect;
@@ -106,16 +108,49 @@ export interface LyricCheck {
   state: 'shown' | 'cut' | 'off' | 'missing';
 }
 
-/** The sung syllables inside [from, to): the time each is checked at, its text and its word. */
-export function sungSyllables(p: Project, from: number, to: number): { t: number; syl: string; word: string }[] {
-  const out: { t: number; syl: string; word: string }[] = [];
+/** The syllables of a lyric check: the ones to look for on screen, and the counts of the ones that are not looked for. */
+export interface LyricTargets {
+  /** The time each sung syllable is checked at, its text and its word. */
+  sung: { t: number; syl: string; word: string }[];
+  /** Sync-only (ghost) syllables such as `(o)`: they are for the timing and are never drawn. */
+  ghost: number;
+  /** Syllables that start so near the end of the range that no frame of the range shows them. */
+  noFrame: number;
+}
+
+/**
+ * The syllables that start inside [from, to). A syllable is checked a little after its start, inside the syllable and
+ * inside the range. When that time is not before `to`, the check takes the last frame of the range at or after the start.
+ * When there is no such frame, the syllable is counted in `noFrame` and not checked.
+ */
+export function lyricTargets(p: Pick<View, 'timing' | 'resolved'>, from: number, to: number): LyricTargets {
+  const out: LyricTargets = { sung: [], ghost: 0, noFrame: 0 };
+  const fps = p.resolved.fps;
   for (const w of p.timing.words) {
     for (const s of w.syl) {
       if (s.start < from || s.start >= to) continue;
-      out.push({ t: Math.min(s.start + 0.08, (s.start + s.end) / 2, to - 1e-3), syl: s.text, word: w.text });
+      if (isGhostSyllable(s.text)) {
+        out.ghost++;
+        continue;
+      }
+      let t = Math.min(s.start + 0.08, (s.start + s.end) / 2);
+      if (!(t < to)) {
+        const f = Math.ceil(to * fps - 1e-6) - 1;
+        if (f / fps < s.start - 1e-6) {
+          out.noFrame++;
+          continue;
+        }
+        t = Math.max(s.start, f / fps);
+      }
+      out.sung.push({ t, syl: s.text, word: w.text });
     }
   }
   return out;
+}
+
+/** The sung syllables inside [from, to) that a lyric check looks for: the time each is checked at, its text and its word. */
+export function sungSyllables(p: Pick<View, 'timing' | 'resolved'>, from: number, to: number): { t: number; syl: string; word: string }[] {
+  return lyricTargets(p, from, to).sung;
 }
 
 /** Judge one syllable against a frame's marks: shown if a mark of it (or its word) is inside the frame. */
@@ -142,9 +177,10 @@ export async function framesAt(page: Page, times: number[], o: Omit<StillOptions
   await page.evaluate((on) => (window as unknown as PveWindow).__pve!.recordCams(on), cams);
   const out: FrameRecord[] = [];
   for (const t of times) {
-    out.push(await deadline(page.evaluate(({ t, samples, shutter, fps }) => {
+    consoleTime(t);
+    out.push(await deadline(page.evaluate(async ({ t, samples, shutter, fps }) => {
       const P = (window as unknown as PveWindow).__pve!;
-      P.still(t, samples, shutter, fps);
+      await P.still(t, samples, shutter, fps);
       return { t, marks: P.marks(), metrics: P.metrics(), cams: P.cameras() };
     }, { t, samples: o.samples, shutter: o.shutter, fps: o.fps }), FRAME_MS, `the frame at ${t} s`));
   }

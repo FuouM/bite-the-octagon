@@ -1,5 +1,5 @@
 // pve bench (DESIGN 12): runs the GPU benchmarks in headless Chrome (window.__pve.bench) and appends one
-// line per benchmark to bench/results.jsonl.
+// line per benchmark to out/bench/results.jsonl, or with --record to the tracked bench/results.jsonl.
 //   no names:        every engine effect and every clip of the project (the reference workload on pdoom_original)
 //   clip ids:        scene.<clip> of those clips only (the page loads only them)
 //   other names:     the benchmarks whose id contains the name (`post`, `lines.10k`)
@@ -8,7 +8,7 @@ import type { BenchOptions, BenchRecord } from '@pve/engine/bench/types';
 import { addBoard, BOARD_T0 } from './board';
 import { chromeVersion, withPages, type PveWindow } from './browser';
 import { table } from './out';
-import { appendRecords, compare, formatCompare, gitState, machine, RESULTS } from './records';
+import { appendRecords, compare, formatCompare, gitState, LOCAL_RESULTS, machine, RESULTS } from './records';
 
 /** Median scene cost at preview scale for 60 fps live preview (DESIGN 12.4). */
 export const BUDGET_MS = 1000 / 60;
@@ -24,6 +24,8 @@ export interface BenchArgs {
   dry?: boolean;
   compareRef?: string;
   out?: string;
+  /** Append to the tracked bench/results.jsonl (a reference run), not to the local out/bench/results.jsonl. */
+  record?: boolean;
   /** Scene files that video.json does not name (pve board scenes): `src` is the path on the dev server. */
   boards?: { src: string; id: string }[];
 }
@@ -42,7 +44,7 @@ export async function runBench(a: BenchArgs): Promise<BenchRun> {
   // only clips named: load only them (faster boot, no other scene compiles). Only boards named: load no clip.
   const only = boards.length && !clips.length ? 'none' : clips.length && clips.length === a.names.length ? clips.join(',') : undefined;
   const { commit, dirty } = gitState();
-  const out = a.out ?? RESULTS;
+  const out = a.out ?? (a.record ? RESULTS : LOCAL_RESULTS);
 
   // withPages prints the browser log and fails on a page error before any record is made (a broken shader measures nothing)
   const { res, chrome } = await withPages(a.project, { scale: a.scale ?? 1, only }, async (pages) => {

@@ -1,16 +1,19 @@
 // pve check (DESIGN 8.1 step 4): validates and lints a project in under a second, without a browser.
 //   song inputs load, video.json schema, time expressions, clip overlaps and gaps, cuts off the beat,
 //   scene files exist and compile (Bun transpile), have a default class, use no banned calls, and read only
-//   the audio features that the song has.
+//   the audio features that the song has. The banned calls and the default class come from the code tokens of the
+//   TypeScript scanner: text in comments, strings and templates is not code.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { lintVideo, OFF_BEAT_TOLERANCE_SEC, type Features } from '@pve/core';
+import { codeTokens, SyntaxKind, type CodeToken } from '@pve/core/tokens';
+import { lintVideo, markerAmbiguities, OFF_BEAT_TOLERANCE_SEC, type Features } from '@pve/core';
 import { VIDEO_FILE } from '@pve/core/projects';
 import { assetsError, MANIFEST_FILE, readManifest, verifyAssets } from './assets';
 import { CliError, fmtBarBeat, fmtTime, type Problem } from './out';
 import { readNotes } from './notes';
 import { loadProject, SCENES_DIR, type Project, type ProjectRef } from './project';
 import { KIT_FILE, kitStale } from './kit';
+import { libraryProblems } from './library';
 import { findDupes, IGNORE_MARK } from './dupes';
 
 export interface CheckReport {
@@ -19,14 +22,16 @@ export interface CheckReport {
   project?: Project;
   /** Scene files read in video/scenes/. */
   sceneFiles: number;
+  /** The asset library: assets, used ones and the ids of the unused ones. Undefined without video/library.json. */
+  assets?: { assets: number; used: number; unused: string[] };
 }
 
-const BANNED: { re: RegExp; call: string }[] = [
-  { re: /\bMath\.random\s*\(/, call: 'Math.random()' },
-  { re: /\bDate\.now\s*\(/, call: 'Date.now()' },
-  { re: /\bperformance\.now\s*\(/, call: 'performance.now()' },
-  { re: /\bnew\s+Date\s*\(\s*\)/, call: 'new Date()' },
-];
+/** Banned calls: `<object>.<member>(…)`. They make a frame depend on when it renders. `new Date()` is checked apart. */
+const BANNED_MEMBERS: Record<string, Record<string, string>> = {
+  Math: { random: 'Math.random()' },
+  Date: { now: 'Date.now()' },
+  performance: { now: 'performance.now()' },
+};
 
 /** Keys of `f.a` (AudioSample) and the features.json entry each one reads. Mix envelopes always exist. */
 const SAMPLE_KEYS: Record<string, string | null> = {
@@ -38,12 +43,49 @@ const SAMPLE_KEYS: Record<string, string | null> = {
 const METHOD_KIND: Record<string, 'envelopes' | 'onsets'> = { env: 'envelopes', envPeak: 'envelopes', hit: 'onsets', events: 'onsets' };
 
 export interface SceneScan {
-  /** Line (1-based) and call of each banned call outside comments. */
+  /** Line (1-based) and call of each banned call in the code (not in comments, strings or template text). */
   banned: { line: number; call: string }[];
   /** Line and features.json entry (`onsets.kick`) of each feature read. */
   reads: { line: number; feature: string }[];
-  /** The file has `export default class`. */
+  /** The code has the declaration `export default class` (not only the text in a string or comment). */
   defaultClass: boolean;
+}
+
+/**
+ * The banned calls in the tokens: `Math.random()`, also split over lines, with `?.`, or as `Math['random']()`, and
+ * `new Date()` or `new Date` without arguments. Each at the line of its first token.
+ */
+function bannedCalls(t: CodeToken[]): SceneScan['banned'] {
+  const out: SceneScan['banned'] = [];
+  const is = (i: number, kind: SyntaxKind) => t[i]?.kind === kind;
+  for (let i = 0; i < t.length; i++) {
+    const tok = t[i]!;
+    if (tok.kind === SyntaxKind.NewKeyword && is(i + 1, SyntaxKind.Identifier) && t[i + 1]!.text === 'Date') {
+      const next = t[i + 2]?.kind;
+      // new Date() and new Date read the clock; new Date(x) and new Date.y do not
+      if ((next === SyntaxKind.OpenParenToken && is(i + 3, SyntaxKind.CloseParenToken)) || (next !== SyntaxKind.OpenParenToken && next !== SyntaxKind.DotToken)) {
+        out.push({ line: tok.line, call: 'new Date()' });
+      }
+      continue;
+    }
+    if (tok.kind !== SyntaxKind.Identifier || !Object.hasOwn(BANNED_MEMBERS, tok.text)) continue;
+    const members = BANNED_MEMBERS[tok.text]!;
+    let k = i + 1, member: string | undefined;
+    if ((is(k, SyntaxKind.DotToken) || is(k, SyntaxKind.QuestionDotToken)) && is(k + 1, SyntaxKind.Identifier)) {
+      member = t[k + 1]!.text; k += 2;
+    } else if (is(k, SyntaxKind.OpenBracketToken) && (is(k + 1, SyntaxKind.StringLiteral) || is(k + 1, SyntaxKind.NoSubstitutionTemplateLiteral)) && is(k + 2, SyntaxKind.CloseBracketToken)) {
+      member = t[k + 1]!.text; k += 3;
+    }
+    if (member === undefined || !Object.hasOwn(members, member)) continue;
+    if (is(k, SyntaxKind.QuestionDotToken)) k++; // Math.random?.()
+    if (is(k, SyntaxKind.OpenParenToken)) out.push({ line: tok.line, call: members[member]! });
+  }
+  return out;
+}
+
+/** True when the tokens have `export default class`. */
+function hasDefaultClass(t: CodeToken[]): boolean {
+  return t.some((x, i) => x.kind === SyntaxKind.ExportKeyword && t[i + 1]?.kind === SyntaxKind.DefaultKeyword && t[i + 2]?.kind === SyntaxKind.ClassKeyword);
 }
 
 /**
@@ -89,18 +131,21 @@ export function stripComments(src: string): string {
   return out;
 }
 
-/** Finds banned calls, feature reads and the default class in the source of a scene file. */
+/**
+ * Finds banned calls, feature reads and the default class in the source of a scene file. The banned calls and the
+ * default class come from the code tokens (`codeTokens`). The feature reads come from the source without comments,
+ * because they name the feature in a string (`au.hit('kick', t)`).
+ */
 export function scanScene(src: string): SceneScan {
+  const tokens = codeTokens(src);
   const code = stripComments(src);
   const lines = code.split('\n');
-  const banned: SceneScan['banned'] = [];
   const reads: SceneScan['reads'] = [];
   const keyRe = new RegExp(`\\.a\\.(${Object.keys(SAMPLE_KEYS).join('|')})\\b`, 'g');
   const methodRe = /\.(env|envPeak|hit|events)\(\s*['"]([A-Za-z]+)['"]/g;
   const destructRe = /\{([^{}]*)\}\s*=\s*[\w.]*\.a\b/g;
   lines.forEach((text, k) => {
     const line = k + 1;
-    for (const b of BANNED) if (b.re.test(text)) banned.push({ line, call: b.call });
     for (const m of text.matchAll(keyRe)) {
       const feature = SAMPLE_KEYS[m[1]!];
       if (feature) reads.push({ line, feature });
@@ -113,7 +158,7 @@ export function scanScene(src: string): SceneScan {
       }
     }
   });
-  return { banned, reads, defaultClass: /\bexport\s+default\s+class\b/.test(code) };
+  return { banned: bannedCalls(tokens), reads, defaultClass: hasDefaultClass(tokens) };
 }
 
 /** True when features.json has the entry: an envelope, or an onset kind with at least one hit. */
@@ -145,6 +190,9 @@ export async function checkProject(ref: ProjectRef): Promise<CheckReport> {
       problems.push({ severity: 'error', ...e.problem });
     }
   }
+  // the asset library (video/library.json): files, SHA-256, ids that the code asks for
+  const lib = libraryProblems(ref);
+  problems.push(...lib.problems);
   const sceneDir = path.join(ref.dir, SCENES_DIR);
   const sceneFiles = existsSync(sceneDir) ? readdirSync(sceneDir).filter((f) => f.endsWith('.ts')).sort() : [];
 
@@ -195,7 +243,16 @@ export async function checkProject(ref: ProjectRef): Promise<CheckReport> {
   if (kitStale(ref)) {
     problems.push({ severity: 'warning', rule: 'kit-stale', file: KIT_FILE, message: 'the kit index does not match the scene modules', fix: `pve kit -p ${ref.id}` });
   }
-  const dupes = findDupes(ref);
+  const found = findDupes(ref);
+  // a new copy is an error: import the export. The copies of the baseline and the weak findings are one warning
+  for (const d of found.filter((f) => f.fresh)) {
+    problems.push({
+      severity: 'error', rule: 'engine-dupe', file: d.file, at: `line ${d.line}`,
+      message: `${d.symbol} repeats the engine export ${d.engine.export} (${d.engine.file}:${d.engine.line}, ${d.reason})`,
+      fix: `import { ${d.engine.export.split(/[. ]/)[0]} } from '${d.engine.module}' and remove the copy. If it does something else, mark it // ${IGNORE_MARK} <reason>`,
+    });
+  }
+  const dupes = found.filter((f) => !f.fresh);
   if (dupes.length) {
     const top = dupes[0]!;
     problems.push({
@@ -205,7 +262,7 @@ export async function checkProject(ref: ProjectRef): Promise<CheckReport> {
     });
   }
 
-  if (!project) return { problems, sceneFiles: sceneFiles.length };
+  if (!project) return { problems, sceneFiles: sceneFiles.length, assets: lib.summary };
 
   // scenes that the edit names
   const named: { name: string; at: string }[] = project.video.clips.flatMap((c, i) => (c.scene ? [{ name: c.scene, at: `clips[${i}].scene` }] : []));
@@ -222,7 +279,7 @@ export async function checkProject(ref: ProjectRef): Promise<CheckReport> {
 
   // the edit: overlaps, gaps, cuts off the beat
   const index = new Map(project.video.clips.map((c, i) => [c.id, i]));
-  for (const f of lintVideo(project.resolved).findings) {
+  for (const f of lintVideo(project.resolved, project.timing).findings) {
     const i = f.clipId !== undefined ? index.get(f.clipId) : undefined;
     const t = f.t !== undefined ? ` (${fmtTime(f.t)}, bar ${fmtBarBeat(project.timing, f.t)})` : '';
     problems.push({
@@ -234,10 +291,23 @@ export async function checkProject(ref: ProjectRef): Promise<CheckReport> {
       fix: LINT_FIX[f.rule],
     });
   }
-  return { problems, project, sceneFiles: sceneFiles.length };
+  // a marker reference that reads in two ways: `@hook-2` with the markers `hook-2` and `hook`
+  for (const a of markerAmbiguities(project.video)) {
+    problems.push({
+      severity: 'warning',
+      rule: 'marker-ambiguous',
+      file: VIDEO_FILE,
+      at: a.path,
+      message: `'${a.expr}' resolves as ${a.used}. It can also read as ${a.others.join(' or ')}`,
+      fix: LINT_FIX['marker-ambiguous'],
+    });
+  }
+  return { problems, project, sceneFiles: sceneFiles.length, assets: lib.summary };
 }
 
 const LINT_FIX: Record<string, string> = {
+  'marker-ambiguous': 'rename the marker without "-" (hook_2), or put a space before an offset that you mean (@hook -2)',
+  'clip-subframe': 'make the clip at least one frame long, or remove it',
   'clip-overlap': 'set the `to` of the earlier clip at or before the `at` of the next one. For a crossfade use `xfade`',
   'clip-gap': 'remove the `to` of the earlier clip, or set it to the `at` of the next one',
   'cut-off-beat': `snap the cut: add @beat~ (nearest beat) or @beat<= (beat at or before, ${OFF_BEAT_TOLERANCE_SEC * 1000} ms tolerance) to its expression. Ignore it for a cut that follows the voice on purpose`,

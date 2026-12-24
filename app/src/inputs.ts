@@ -3,7 +3,8 @@
 // VITE_PVE_DATA to the URL of its data folder, which holds projects.json (the list of videos) and, per project,
 // the snapshot of the same JSON (scripts/site-data.ts), its subtitles, its audio and its assets. Fetched once. No engine
 // imports here: boot.ts applies the project palette before the engine modules load.
-import type { Features, SongTiming } from '@pve/core';
+import type { Features, SceneVersion, SongTiming } from '@pve/core';
+import type { AssetMap } from '@pve/engine/assets';
 import type { LyricsInputLine } from '@pve/engine/lyrics';
 
 export interface ProjectInputs {
@@ -22,8 +23,12 @@ export interface ProjectInputs {
     /** Font files in video/assets/fonts/: path under fonts/ -> URL. */
     fonts: Record<string, string>;
   };
-  /** Code version of each scene file (dev server only, for SceneCtx.memo; app/scripts/versions.ts). */
-  versions?: Record<string, string>;
+  /** The asset library (video/library.json): asset id -> asset (SceneCtx.asset). */
+  library: AssetMap;
+  /** Code version of each scene file and the asset ids it names (dev server only, for SceneCtx.memo; app/scripts/versions.ts). */
+  versions?: Record<string, SceneVersion>;
+  /** Per clip or transition id: the asset ids that its params name and a hash of their content (dev server only). */
+  clipAssets?: Record<string, { assets: string[]; h: string }>;
 }
 
 /** URL of the data folder of the static site (with a trailing slash), or undefined on the dev server. */

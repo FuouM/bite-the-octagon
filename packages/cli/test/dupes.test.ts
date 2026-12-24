@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { checkProject } from '../src/check';
 import { scanFile } from '../src/decls';
-import { findDupes } from '../src/dupes';
+import { findDupes, writeBaseline } from '../src/dupes';
 import { engineIndex, engineModules } from '../src/engine-index';
 import { makeProject, SCENE } from './fixture';
 
@@ -194,10 +194,31 @@ describe('pve dupes', () => {
     expect(dupes(scenes, ignore, true).map((f) => f.symbol)).toEqual(['mix', 'mix2', 'mix3', 'mix4']);
   });
 
-  test('pve check warns about duplicates and does not fail', async () => {
-    const p = makeProject(undefined, { verse: SCENE, _kit: 'export const mix = (x: number, y: number, k: number) => x + (y - x) * k;\n' });
+  test('pve check fails on a new copy and names the import; a copy of the baseline is a warning', async () => {
+    const mix = (name: string) => `export const ${name} = (x: number, y: number, k: number) => x + (y - x) * k;\n`;
+    const p = makeProject(undefined, { verse: SCENE, _kit: mix('mix') });
     roots.push(path.dirname(p.dir));
-    const r = await checkProject({ id: 'song', dir: p.dir });
-    expect(r.problems.map((x) => [x.severity, x.rule, x.file, x.at])).toEqual([['warning', 'engine-dupe', 'video/scenes/_kit.ts', 'line 1']]);
+    const ref = { id: 'song', dir: p.dir };
+    const seen = async () => (await checkProject(ref)).problems.map((x) => [x.severity, x.rule, x.file, x.at]);
+    expect(await seen()).toEqual([['error', 'engine-dupe', 'video/scenes/_kit.ts', 'line 1']]);
+    expect((await checkProject(ref)).problems[0]!.fix).toContain("import { lerp } from '@pve/engine/util'");
+
+    // only accept adds a copy
+    expect(writeBaseline(ref)).toEqual({ total: 0, added: [], removed: [], fresh: ['scenes/_kit.ts:mix'] });
+    expect(writeBaseline(ref, { accept: true })).toEqual({ total: 1, added: ['scenes/_kit.ts:mix'], removed: [], fresh: [] });
+    expect(await seen()).toEqual([['warning', 'engine-dupe', 'video/scenes/_kit.ts', 'line 1']]);
+
+    // a second copy in the file is new, and the known one may move to another line
+    writeFileSync(path.join(p.dir, 'video/scenes/_kit.ts'), `\n${mix('mix')}${mix('blend2')}`);
+    expect(await seen()).toEqual([['error', 'engine-dupe', 'video/scenes/_kit.ts', 'line 3'], ['warning', 'engine-dupe', 'video/scenes/_kit.ts', 'line 2']]);
+
+    // the copies are gone: the baseline gets shorter
+    writeFileSync(path.join(p.dir, 'video/scenes/_kit.ts'), 'export {};\n');
+    expect(writeBaseline(ref)).toEqual({ total: 0, added: [], removed: ['scenes/_kit.ts:mix'], fresh: [] });
+  });
+
+  test('a weak finding is never new', () => {
+    const r = dupes({ 'a.ts': 'export const mixAll = (x: number, y: number, k: number, g: number) => x + (y - x) * k * g - g / 2;\nexport const mix = (x: number, y: number, k: number) => x + (y - x) * k;\n' });
+    expect(r.map((f) => [f.symbol, f.fresh])).toEqual([['mix', true], ['mixAll', false]]);
   });
 });

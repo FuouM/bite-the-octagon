@@ -181,7 +181,7 @@ void main() {
       calls.push({ call: k, slot, key: `${rt.width}x${rt.height} ${type} ${object.type} "${object.name}" ${material.type} "${material.name}" [material ${material.id}]`, from: from(), id: rt.texture.uuid, w: rt.width, h: rt.height });
     };
     try {
-      p.still(t, 1, 0.5);
+      await p.still(t, 1, 0.5);
     } finally {
       r.renderBufferDirect = base;
     }

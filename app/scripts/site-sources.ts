@@ -8,7 +8,7 @@ import path from 'node:path';
 /** Files of a project folder that `projectInputs` (inputs.ts) reads, and the folders it reads whole. */
 const FILES = ['video/video.json', 'generated/timing.ai.json', 'generated/features.json', 'user_input/lyrics.calibrated.json'];
 /** Files that only some projects have: the lyric map (Japanese units and English phrases). */
-const OPTIONAL = ['user_input/lyrics.map.json'];
+const OPTIONAL = ['user_input/lyrics.map.json', 'video/library.json'];
 const TREES = ['video/assets'];
 
 export interface SiteManifest {
@@ -20,7 +20,32 @@ export interface SiteManifest {
    * name) that CI downloads, and `sha256` ties it to this snapshot.
    */
   audio: { file: string; duration: number; sha256: string; release: string };
+  /** The web packs of the footage that the clips use (absent: none). */
+  footage?: SiteFootage[];
 }
+
+/**
+ * A web pack of a footage asset: the large one, or the small one for the output scale 0.5x. The stream is not in git:
+ * it is a release asset, as the mix is. Its index (engine IntraIndex) is `footage/<packName>.json` beside the
+ * manifest, in git.
+ */
+export interface SiteFootage {
+  /** The asset id. */
+  id: string;
+  size: 'large' | 'small';
+  file: string;
+  sha256: string;
+  release: string;
+  /** SHA-256 of the footage file, and the version of the encode (SITE_RECIPE): the stream is made again when one changes. */
+  source: string;
+  recipe: number;
+}
+
+/** The name of the files of a web pack in the site, without the extension. (An asset id has no dot.) */
+export const packName = (f: Pick<SiteFootage, 'id' | 'size'>) => (f.size === 'small' ? `${f.id}.small` : f.id);
+
+/** The files of the release that the site of a project needs. */
+export const releaseFiles = (m: SiteManifest) => [m.audio, ...(m.footage ?? [])].map(({ file, sha256, release }) => ({ file, sha256, release }));
 
 /** The folder of the snapshot of project `dir`: inputs.json, subtitles.json, thumbnail.jpg and manifest.json (and the local copy of the MP3). */
 export const siteDir = (dir: string) => path.join(dir, 'site');

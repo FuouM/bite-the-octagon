@@ -12,6 +12,8 @@ import type { BenchOptions, BenchPageResult } from '@pve/engine/bench/types';
 import type { AdaptiveSampling } from '@pve/engine/engine';
 import type { CamRecord, Mark, Metric } from '@pve/engine/marks';
 import type { Lyrics } from '@pve/engine/lyrics';
+import { PROJECTS } from '@pve/core/projects';
+import { chromeId, chromeLaunch } from './chrome';
 
 export const ROOT = path.resolve(import.meta.dir, '../../..');
 export const APP = path.join(ROOT, 'app');
@@ -42,7 +44,8 @@ export interface PveExport {
   duration: number;
   errors: string[];
   timeline: { id: string; start: number; end: number }[];
-  still(t: number, samples?: number | AdaptiveSampling, shutter?: number, fps?: number): number;
+  /** Awaits the scenes' async work (Engine.prepare), then renders. */
+  still(t: number, samples?: number | AdaptiveSampling, shutter?: number, fps?: number): Promise<number>;
   png(): Promise<string>;
   /** The named objects of the last rendered frame (scenes call `mark` from @pve/engine/marks). */
   marks(): Mark[];
@@ -53,7 +56,7 @@ export interface PveExport {
   /** The figures of the last frame in the figure pass (`?figures=only`), in draw order. */
   figures(): FigureCallInfo[];
   recordCams(on: boolean): void;
-  stream(o: { from: number; to: number; fps: number; ws: string; samples?: number | AdaptiveSampling; shutter?: number; inflight?: number; webcodecs?: boolean }): Promise<StreamFrame[]>;
+  stream(o: { from: number; to: number; fps: number; url: string; samples?: number | AdaptiveSampling; shutter?: number; inflight?: number; webcodecs?: boolean }): Promise<StreamFrame[]>;
   engine: {
     hudOff: boolean;
     render(t: number, dt?: number, toScreen?: boolean, samples?: number | AdaptiveSampling, shutter?: number): number;
@@ -89,14 +92,32 @@ export async function deadline<T>(p: Promise<T>, ms: number, what: string): Prom
   try { return await Promise.race([p, late]); } finally { clearTimeout(timer); }
 }
 
-/** ANGLE backend for this platform (Chrome's default elsewhere). */
+/** ANGLE backend for this platform (Chrome's default elsewhere). The goldens, the benchmarks and the renders use it. */
 export const ANGLE: Partial<Record<NodeJS.Platform, string>> = { win32: 'd3d11', darwin: 'metal' };
+/**
+ * The ANGLE backend of the review commands (still, look, probe, board, rig, ...) on this platform, when PVE_ANGLE is not set.
+ * D3D11 ANGLE compiles a large shader through FXC in minutes; ANGLE over OpenGL compiles it in seconds. The review commands
+ * look at pictures, they do not compare them with stored pixels, so they take the fast backend.
+ */
+export const REVIEW_ANGLE: Partial<Record<NodeJS.Platform, string>> = { win32: 'gl' };
+/** Makes this process use the review backend (REVIEW_ANGLE) when PVE_ANGLE does not name one. Call it before the first page opens. */
+export function useReviewAngle(): void {
+  const angle = REVIEW_ANGLE[process.platform];
+  if (angle && !process.env.PVE_ANGLE) process.env.PVE_ANGLE = angle;
+}
 
 async function reachable(url: string) {
   try { const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.ok; } catch { return false; }
 }
 
-/** Stop a child process and its children (on Windows `bunx` is a shim with the real process as a child). */
+/**
+ * The command that starts Vite from `app/`: the Bun that runs this command, as `bun x --bun vite`. It needs no `bunx`
+ * on PATH (a minimal Bun install can lack that link). `--bun`: the project loader in vite.config.ts reads prompt.yaml
+ * with Bun.YAML, so Vite runs in the Bun runtime, not in Node. `pve doctor` runs it with `--version`.
+ */
+export const VITE_CMD: readonly string[] = [process.execPath, 'x', '--bun', 'vite'];
+
+/** Stop a child process and its children (on Windows `bun` can be a shim with the real process as a child). */
 export function killTree(proc: { pid: number; kill: () => void }) {
   if (process.platform === 'win32') Bun.spawnSync(['taskkill', '/PID', String(proc.pid), '/T', '/F'], { stdout: 'ignore', stderr: 'ignore' });
   else proc.kill();
@@ -128,9 +149,8 @@ export async function ensureServer(url?: string): Promise<{ url: string; stop: (
   const probe = Bun.serve({ port: 0, fetch: () => new Response() });
   const port = probe.port;
   probe.stop(true);
-  // no live reload: a file saved mid-render must not reload the page. `--bun`: the project loader in
-  // vite.config.ts reads prompt.yaml with Bun.YAML, so Vite runs in the Bun runtime, not in Node.
-  const proc = Bun.spawn(['bunx', '--bun', 'vite', '--port', String(port), '--strictPort'], { cwd: APP, stdout: 'ignore', stderr: 'ignore', env: { ...process.env, PVE_NO_HMR: '1', PVE_VITE_CACHE: dir } });
+  // no live reload: a file saved mid-render must not reload the page
+  const proc = Bun.spawn([...VITE_CMD, '--port', String(port), '--strictPort'], { cwd: APP, stdout: 'ignore', stderr: 'ignore', env: { ...process.env, PVE_NO_HMR: '1', PVE_VITE_CACHE: dir } });
   const u = `http://localhost:${port}`;
   const stop = () => { killTree(proc); release(); };
   for (let i = 0; i < 300 && !(await reachable(u)); i++) await Bun.sleep(100);
@@ -204,7 +224,7 @@ export interface OpenOptions {
  * D3D11 ANGLE the same frame drifts by up to 17 levels on Canvas2D text and line edges during a session
  * and between runs. The software 2D canvas gives the same pixels on every render. WebGL stays on the GPU.
  */
-export const CHROME_ARGS = [
+export const chromeArgs = (): string[] => [
   // PVE_ANGLE (such as `gl`) renders on another ANGLE backend, to reproduce a fault that one browser setup shows
   ...(process.env.PVE_ANGLE ? [`--use-angle=${process.env.PVE_ANGLE}`] : ANGLE[process.platform] ? [`--use-angle=${ANGLE[process.platform]}`] : []),
   '--disable-accelerated-2d-canvas',
@@ -215,6 +235,8 @@ export const CHROME_ARGS = [
   '--disable-domain-blocking-for-3d-apis',
   // a headed run (perf, live) plays the song: keep it silent. The page still decodes and plays the audio
   '--mute-audio',
+  // PVE_CHROME_FLAGS: more flags, separated by spaces (pve live --flags), to test a Chrome setting
+  ...(process.env.PVE_CHROME_FLAGS ?? '').split(/\s+/).filter(Boolean),
 ];
 
 /** An open export page. `release` ends its use: it closes the Chrome of the command, or the page of the render server, or hands a warm page back. */
@@ -226,11 +248,24 @@ export interface OpenPage {
   release(): Promise<void>;
 }
 
-/** Collects the console errors and warnings, page errors and failed requests of `page` into `logs`. Returns the function that stops it. */
+/** The song time of the frame that the page renders now, for the lines of PVE_CONSOLE. Null between frames. */
+let frameTime: number | null = null;
+/** Sets the song time of the frame that the page renders now (the commands call it before each frame). */
+export function consoleTime(t: number | null): void {
+  frameTime = t;
+}
+
+/**
+ * Collects the console errors and warnings, page errors and failed requests of `page` into `logs`. Returns the function that stops it.
+ * PVE_CONSOLE=1 (the --console option) also prints every other console line of the page (log, info, debug) at once, with the time
+ * of the frame that the page renders.
+ */
 function listen(page: Page, logs: string[]): () => void {
+  const relay = !!process.env.PVE_CONSOLE;
   // A failed load (404, network error) is a console error whose location is the failed URL. The
   // favicon request is not a page request, so the console is the only place where it shows.
   const onConsole = (m: ConsoleMessage) => {
+    if (relay && m.type() !== 'error' && m.type() !== 'warning') console.error(`[page ${m.type()}${frameTime === null ? '' : ` t=${frameTime.toFixed(3)}`}] ${m.text()}`);
     if (m.type() !== 'error' && m.type() !== 'warning') return;
     logs.push(`[${m.type()}] ${m.text()}${m.text().startsWith('Failed to load resource') ? ` ${m.location().url}` : ''}`);
   };
@@ -278,11 +313,11 @@ export async function openPage(url: string, project: string, o: OpenOptions = {}
   let browser: BrowserContext;
   try {
     browser = await chromium.launchPersistentContext(profile, {
-      ...(process.env.PVE_CHROME ? { executablePath: process.env.PVE_CHROME } : { channel: 'chrome' }),
+      ...chromeLaunch(),
       headless: !o.headed,
       viewport: { width: 1920, height: 1080 },
       deviceScaleFactor: 1,
-      args: o.gpuCanvas ? CHROME_ARGS.filter((x) => x !== '--disable-accelerated-2d-canvas') : CHROME_ARGS,
+      args: o.gpuCanvas ? chromeArgs().filter((x) => x !== '--disable-accelerated-2d-canvas') : chromeArgs(),
     });
   } catch (e) {
     release();
@@ -352,9 +387,18 @@ export interface Pages {
 export const SERVE_FILE = path.join(ROOT, 'out/cache/serve.json');
 /** Its mtime is the last use of the render server: the server stops after its idle time. */
 export const SERVE_USED = path.join(ROOT, 'out/cache/serve.used');
-export interface ServeState { pid: number; url: string; cdp: string; angle: string; profile: string; since: string; idleMin: number }
+export interface ServeState {
+  pid: number; url: string; cdp: string; angle: string;
+  /** The Chrome binary of the server (`chromeId`: `chrome` or the PVE_CHROME path). A state file without it is from a server that ran the `chrome` channel. */
+  chrome?: string;
+  profile: string; since: string; idleMin: number;
+  /** The process whose end stops the server (`pve serve start --owner`). */
+  owner?: number;
+}
 /** The ANGLE backend of the Chrome that these flags launch: a server serves only the commands of its backend. */
 export const angleOf = () => process.env.PVE_ANGLE ?? ANGLE[process.platform] ?? 'default';
+/** True when the render server `s` runs the Chrome binary and the ANGLE backend that this command would launch. Throws when PVE_CHROME names no executable. */
+export const serveMatches = (s: ServeState): boolean => s.angle === angleOf() && (s.chrome ?? 'chrome') === chromeId();
 /** Idle warm pages that the server keeps (the least recently used one closes first). */
 const WARM_PAGES = 3;
 
@@ -466,14 +510,20 @@ async function openOnServer(ctx: BrowserContext, url: string, project: string, o
 }
 
 /**
- * Runs `fn` with pages of `project`. With a render server (`pve serve`, same ANGLE backend) the pages open in its Chrome
+ * Runs `fn` with pages of `project`. With a render server (`pve serve`, same ANGLE backend and Chrome binary) the pages open in its Chrome
  * on its dev server; else the command starts its own server and Chrome. Releases every page (log first) after, and
- * fails on browser errors of any page. `PVE_NO_SERVE=1`, `url`, `headed` and `gpuCanvas` never use the render server.
+ * fails on browser errors of any page. Makes the missing intra packs of the footage of the clips first. `PVE_NO_SERVE=1`, `url`, `headed` and `gpuCanvas` never use the render server.
  */
 export async function withPages<T>(project: string, o: OpenOptions & { url?: string }, fn: (pages: Pages) => Promise<T>): Promise<T> {
-  const serve = o.url || o.headed || o.gpuCanvas || process.env.PVE_NO_SERVE ? null : readServe();
+  chromeLaunch(); // a bad PVE_CHROME fails here, before Vite starts
+  // the footage of the clips needs its intra packs before a page asks for them (`only: 'none'` shows no clip)
+  if (o.only !== 'none') {
+    const { makeUsedIntra } = await import('./intra'); // (intra.ts imports the library code, which imports this file)
+    makeUsedIntra({ id: project, dir: path.join(PROJECTS, project) }, o.only?.split(','));
+  }
+  const serve = o.url || o.headed || o.gpuCanvas || process.env.PVE_NO_SERVE || process.env.PVE_CHROME_FLAGS ? null : readServe();
   let ctx: BrowserContext | null = null, cdp: Browser | null = null;
-  if (serve && serve.angle === angleOf()) {
+  if (serve && serveMatches(serve)) {
     cdp = await deadline(chromium.connectOverCDP(serve.cdp), 10_000, 'connecting to the render server');
     ctx = cdp.contexts()[0] ?? null;
     if (!ctx) throw new Error(`the render server (pid ${serve.pid}) has no browser context: stop it with pve serve stop`);

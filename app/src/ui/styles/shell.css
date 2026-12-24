@@ -305,7 +305,7 @@
   }
 
   /* ── Export mode (?export=1): only the canvas, 1920×1080 at 0,0 ── */
-  body.export :is(.daw-menubar, .daw-transport, .group-box-title, .nle-timeline-dock, .nle-err-strip, .nle-side-pane, .nle-snippet-overlay, .nle-monitor-loading, .pl-controls) {
+  body.export :is(.daw-menubar, .daw-transport, .group-box-title, .nle-timeline-dock, .nle-err-strip, .nle-side-pane, .nle-snippet-overlay, .nle-monitor-loading, .daw-player-controls) {
     display: none;
   }
   body.export,

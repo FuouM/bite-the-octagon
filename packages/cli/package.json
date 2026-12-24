@@ -5,8 +5,12 @@
   "bin": { "pve": "./src/main.ts" },
   "dependencies": {
     "@pve/aviutl": "workspace:*",
+    "@pve/characters": "workspace:*",
     "@pve/core": "workspace:*",
     "@pve/engine": "workspace:*",
-    "playwright-core": "^1.63.0"
+    "@pve/mocap": "workspace:*",
+    "lyricsync": "link:lyricsync",
+    "playwright-core": "^1.63.0",
+    "swfkit": "github:FuouM/swfkit#5b0054b3e28b0a34cb6c43f6a6b6cdb1e19a45d1"
   }
 }

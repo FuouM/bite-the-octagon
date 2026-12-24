@@ -5,8 +5,9 @@ import path from 'node:path';
 import type { Page } from 'playwright-core';
 import type { AdaptiveSampling } from '@pve/engine/engine';
 import type { BenchRecord } from '@pve/engine/bench/types';
-import { chromeVersion, deadline, FRAME_MS, gpuInfo, withPages, type FigureCallInfo, type PveWindow, type StreamFrame } from './browser';
-import { segmentName } from '@pve/core';
+import { chromeVersion, consoleTime, deadline, FRAME_MS, gpuInfo, withPages, type FigureCallInfo, type PveWindow, type StreamFrame } from './browser';
+import { newRunId, segmentName, segmentRecordName, tempOutput } from '@pve/core';
+import { clearSegments, promoteOutput } from '@pve/core/renderfiles';
 import { encodePngAsync } from './png';
 
 export type Samples = number | AdaptiveSampling;
@@ -50,9 +51,10 @@ export async function stills(page: Page, items: { t: number; file: string }[], o
     for (const { t, file } of items) {
       mkdirSync(path.dirname(file), { recursive: true });
       arrived = Promise.withResolvers<Uint8Array>();
+      consoleTime(t);
       const got = await deadline(page.evaluate(async ([t, s, sh, fps, url]) => {
         const p = (window as unknown as PveWindow).__pve!;
-        const n = p.still(t, s, sh, fps);
+        const n = await p.still(t, s, sh, fps);
         // (a Blob body: Chrome sends a typed array body about ten times slower)
         const sent = await fetch(url, { method: 'POST', body: new Blob([await p.engine.readPixelsAsync()]) });
         if (!sent.ok) throw new Error(`the pixels of the still were not taken (HTTP ${sent.status})`);
@@ -81,6 +83,10 @@ export interface SheetTile {
   label: string;
   /** First tile of a group (a clip, a cut): the label is drawn in the accent colour. */
   head?: boolean;
+  /** This tile shows only this part of the frame ([x, y, w, h] in 1920x1080 px), fitted into the tile. Overrides the crop of the sheet. */
+  crop?: [number, number, number, number];
+  /** A box to outline on the tile ([x, y, w, h] in 1920x1080 px), such as the area of a review note. */
+  box?: [number, number, number, number];
 }
 
 /** The sheet canvas lives on the page between tile calls, so each tile has its own frame deadline. */
@@ -105,10 +111,11 @@ export async function sheet(page: Page, tiles: SheetTile[], cols: number, out: s
   }, { w: cols * (cw + pad) + pad, h: rows * (ch + lab + pad) + pad });
   for (const [i, tile] of tiles.entries()) {
     const x = pad + (i % cols) * (cw + pad), y = pad + Math.floor(i / cols) * (ch + lab + pad);
+    consoleTime(tile.t);
     await deadline(page.evaluate(async ({ tile, x, y, cw, ch, lab, samples, shutter, fps, crop, figures }) => {
       const w = window as unknown as SheetWindow;
       const p = w.__pve!;
-      p.still(tile.t, samples, shutter, fps);
+      await p.still(tile.t, samples, shutter, fps);
       const c = w.__sheet!.getContext('2d')!;
       let frame: CanvasImageSource & { width: number } = document.getElementById('c') as HTMLCanvasElement;
       if (figures) {
@@ -119,11 +126,16 @@ export async function sheet(page: Page, tiles: SheetTile[], cols: number, out: s
         const px = await p.engine.readPixelsAsync();
         frame = await createImageBitmap(new ImageData(new Uint8ClampedArray(px.buffer), p.width, p.height), { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
       }
-      if (crop) {
-        const k = frame.width / 1920;
-        c.imageSmoothingEnabled = false;
-        c.drawImage(frame, crop[0] * k, crop[1] * k, crop[2] * k, crop[3] * k, x, y + lab, cw, ch);
-      } else c.drawImage(frame, x, y + lab, cw, ch);
+      // the part of the frame, fitted into the tile (whole-pixel zoom of a sheet crop fills it exactly)
+      const cr = tile.crop ?? crop ?? [0, 0, 1920, 1080];
+      const k = frame.width / 1920, s = Math.min(cw / cr[2], ch / cr[3]);
+      const dw = cr[2] * s, dh = cr[3] * s, dx = x + (cw - dw) / 2, dy = y + lab + (ch - dh) / 2;
+      c.imageSmoothingEnabled = s < 1 || !(tile.crop ?? crop);
+      c.drawImage(frame, cr[0] * k, cr[1] * k, cr[2] * k, cr[3] * k, dx, dy, dw, dh);
+      if (tile.box) {
+        c.strokeStyle = '#ff3b3b'; c.lineWidth = 2;
+        c.strokeRect(dx + (tile.box[0] - cr[0]) * s, dy + (tile.box[1] - cr[1]) * s, tile.box[2] * s, tile.box[3] * s);
+      }
       c.fillStyle = tile.head ? '#ffb347' : '#ddd'; c.font = '13px monospace'; c.fillText(tile.label, x + 2, y + 14);
     }, { tile, x, y, cw, ch, lab, samples: o.samples, shutter: o.shutter, fps: o.fps, crop, figures }), FRAME_MS, `the sheet tile at ${tile.t} s`);
   }
@@ -160,6 +172,23 @@ export interface RenderManifest {
   to: number;
   clips: Segment[];
   webcodecs?: boolean;
+  /** Each complete segment has its record (segmentRecordFile). Missing in a render of an older pve: then a segment file alone counts as complete. */
+  records?: boolean;
+}
+
+/** The inputs that made a segment: `<segment>.json` next to it, written once the segment is complete. */
+export interface SegmentRecord {
+  f0: number;
+  f1: number;
+  clip: string;
+  fps: number;
+  scale: number;
+  samples: Samples;
+  shutter: number;
+  /** How the frames were stored: ffv1, x264 or nvenc (lossless), or webcodecs (H.264 from the page). */
+  codec: SegmentCodec | 'webcodecs';
+  /** The signature of the code and data of the segment (segmentSignatures in @pve/core/versions), or null when unknown. */
+  signature: string | null;
 }
 
 export interface FrameLine extends StreamFrame {
@@ -190,12 +219,15 @@ export interface FramesOptions {
   mode: RenderMode;
   redo?: string[];
   workers: number;
-  chunk: number;
+  /** Most frames that a page renders per request. Default: chunkFrames. */
+  chunk?: number;
   memGb: number;
   headed?: boolean;
   url?: string;
   segmentCodec?: SegmentCodec;
   webcodecs?: boolean;
+  /** The signature of each segment (segmentSignatures). Without it the records hold null and resume does not compare signatures. */
+  signatures?: (segs: Segment[]) => (string | null)[];
   onProgress?: (p: {
     status: 'rendering' | 'encoding' | 'complete' | 'error';
     totalFrames: number;
@@ -225,12 +257,26 @@ export function segmentsOf(f0: number, f1: number, fps: number, clips: { id: str
   return edges.slice(0, -1).map((a, i) => ({ f0: a, f1: edges[i + 1]!, clip: clipAt(a) }));
 }
 
-/** Contiguous runs [a, b) of sorted segments. */
-function runs(segs: Segment[]): [number, number][] {
+/**
+ * The default of the most frames that a page renders per request. A page that does not go on where it stopped renders one
+ * extra frame first, so short chunks cost time: 1 frame in 9 with chunks of 8. The chunks of all workers fit into the
+ * reorder buffer (`cap` frames), or the pages would wait for each other.
+ */
+export const chunkFrames = (workers: number, cap: number): number => Math.max(8, Math.min(32, Math.floor(cap / workers)));
+
+/** The frames of the next chunk with `left` frames to give: short chunks at the end, so that the workers end together. */
+export const nextChunk = (chunk: number, left: number, workers: number): number => Math.min(chunk, Math.max(8, Math.ceil(left / (2 * workers))));
+
+/**
+ * Contiguous runs [a, b) of sorted segments: no chunk goes over the end of a run. With `webcodecs` each segment is a run of
+ * its own. A page starts each chunk with a key frame, and a segment file that starts with another frame loses all frames up
+ * to its next key frame.
+ */
+export function runs(segs: readonly Segment[], webcodecs = false): [number, number][] {
   const out: [number, number][] = [];
   for (const s of segs) {
     const last = out[out.length - 1];
-    if (last && last[1] === s.f0) last[1] = s.f1;
+    if (!webcodecs && last && last[1] === s.f0) last[1] = s.f1;
     else out.push([s.f0, s.f1]);
   }
   return out;
@@ -238,6 +284,20 @@ function runs(segs: Segment[]): [number, number][] {
 
 /** The segment file. It gets this name only when its ffmpeg exited without error (it writes `<file>.part` before). */
 export const segmentFile = (framesDir: string, s: Segment) => path.join(framesDir, segmentName(s.f0, s.f1));
+
+/** The record file of a segment: `000000-000060.json`. */
+export const segmentRecordFile = (framesDir: string, s: Segment) => path.join(framesDir, segmentRecordName(s.f0, s.f1));
+
+/** The record of a segment, or null when it has none (or an unreadable one). */
+export function readSegmentRecord(framesDir: string, s: Segment): SegmentRecord | null {
+  try {
+    return JSON.parse(readFileSync(segmentRecordFile(framesDir, s), 'utf8')) as SegmentRecord;
+  } catch {
+    return null;
+  }
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function readManifest(dir: string): RenderManifest {
   const file = path.join(dir, 'render.json');
@@ -257,7 +317,7 @@ export interface RenderResult {
 
 /**
  * The render stage: one lossless segment per clip into the segment folder. `workers` headless Chromes take
- * chunks of `chunk` frames in order. The server puts their frames back in order and writes them to the
+ * chunks of at most `chunk` frames in order. The server puts their frames back in order and writes them to the
  * ffmpeg of their segment. A frame is acknowledged once it is written or waits in a reorder buffer of at
  * most `memGb`. Past that, the page waits (each page keeps at most a few frames unacknowledged).
  * Writes frames.jsonl (one line per frame of the range) and render.json.
@@ -269,48 +329,85 @@ export async function renderFrames(o: FramesOptions): Promise<RenderResult> {
   const currentManifest: RenderManifest = {
     project: o.project, name: o.name, fps: o.fps, scale: o.scale, samples: o.samples, shutter: o.shutter,
     from: f0 / o.fps, to: f1 / o.fps, clips: segmentsOf(f0, f1, o.fps, o.clips),
-    webcodecs: o.webcodecs,
+    webcodecs: o.webcodecs, records: true,
+  };
+  const earlier = o.mode !== 'new' && existsSync(path.join(o.dir, 'render.json')) ? readManifest(o.dir) : null;
+  // a job of an older pve keeps its rule: a segment file alone is complete
+  if (earlier && !earlier.records) delete currentManifest.records;
+  const codec: SegmentRecord['codec'] = o.webcodecs ? 'webcodecs' : (o.segmentCodec ?? 'ffv1');
+  const key = (s: Segment) => `${s.f0}-${s.f1}`;
+  const signed = o.signatures ? o.signatures(currentManifest.clips) : null;
+  const signatures = new Map(currentManifest.clips.map((s, i) => [key(s), signed ? signed[i] ?? null : null]));
+  const recordOf = (s: Segment): SegmentRecord => ({
+    f0: s.f0, f1: s.f1, clip: s.clip, fps: o.fps, scale: o.scale, samples: o.samples, shutter: o.shutter, codec, signature: signatures.get(key(s)) ?? null,
+  });
+  /**
+   * A segment on disk is kept only when the inputs that made it are the inputs of this job: its record, else (a job of an
+   * older pve) the earlier manifest. Encode settings (quality, encoder) are no input of a segment.
+   */
+  const reusable = (s: Segment): boolean => {
+    if (!existsSync(segmentFile(o.framesDir, s))) return false;
+    const rec = readSegmentRecord(o.framesDir, s);
+    const want = recordOf(s);
+    if (rec) return same({ ...rec, signature: null }, { ...want, signature: null }) && (!signed || (want.signature !== null && rec.signature === want.signature));
+    if (!earlier || earlier.records) return !earlier;
+    return earlier.fps === o.fps && earlier.scale === o.scale && same(earlier.samples, o.samples) && earlier.shutter === o.shutter && !!earlier.webcodecs === !!o.webcodecs;
   };
   let manifest: RenderManifest;
   let todo: Segment[];
+  // the segments of the folder are not for this job: remove them once the pages run (never the MP4 or other files)
+  let clear = false;
   if (o.mode === 'new' || !existsSync(path.join(o.dir, 'render.json'))) {
-    if (o.mode === 'new') {
-      rmSync(o.dir, { recursive: true, force: true });
-      rmSync(o.framesDir, { recursive: true, force: true });
-    }
+    clear = o.mode === 'new';
     manifest = currentManifest;
     todo = o.mode === 'clips'
       ? manifest.clips.filter((s) => o.redo!.includes(s.clip))
       : o.mode === 'resume'
-      ? manifest.clips.filter((s) => !existsSync(segmentFile(o.framesDir, s)))
+      ? manifest.clips.filter((s) => !reusable(s))
       : manifest.clips;
   } else {
-    const oldManifest = readManifest(o.dir);
-    const sameFormat = oldManifest.fps === o.fps && oldManifest.scale === o.scale;
-    if (!sameFormat) {
-      rmSync(o.framesDir, { recursive: true, force: true });
-    }
+    const oldManifest = earlier!;
+    clear = !(oldManifest.fps === o.fps && oldManifest.scale === o.scale);
     manifest = currentManifest;
     if (o.mode === 'clips') {
       todo = manifest.clips.filter((s) => o.redo!.includes(s.clip));
       if (!todo.length) throw new Error(`--clips: no segment of ${o.redo!.join(', ')} in ${o.dir} (clips: ${[...new Set(manifest.clips.map((s) => s.clip))].join(', ')})`);
     } else {
-      todo = manifest.clips.filter((s) => !existsSync(segmentFile(o.framesDir, s)));
+      todo = clear ? manifest.clips : manifest.clips.filter((s) => !reusable(s));
     }
   }
-  mkdirSync(o.dir, { recursive: true });
-  mkdirSync(o.framesDir, { recursive: true });
-  writeFileSync(path.join(o.dir, 'render.json'), JSON.stringify(manifest, null, 2) + '\n');
+  // The manifest and the folders change only when the job starts: once the pages are open, or now when there is nothing to
+  // render. A failed start (no browser, no page) leaves the earlier job as it was.
+  const start = () => {
+    mkdirSync(o.dir, { recursive: true });
+    mkdirSync(o.framesDir, { recursive: true });
+    if (clear) clearSegments(o.framesDir);
+    writeFileSync(path.join(o.dir, 'render.json'), JSON.stringify(manifest, null, 2) + '\n');
+  };
+  if (!todo.length) start();
+  // a record says that a segment is complete: written after its ffmpeg succeeded, taken back when the page check fails
+  const recorded: string[] = [];
+  const hooks = {
+    start,
+    done(s: Segment) {
+      const file = segmentRecordFile(o.framesDir, s);
+      writeFileSync(file, JSON.stringify(recordOf(s)) + '\n');
+      recorded.push(file);
+    },
+    revoke() {
+      for (const f of recorded) rmSync(f, { force: true });
+    },
+  };
 
   const stats: FrameLine[] = [];
   const t0 = performance.now();
-  const page = todo.length ? await streamFrames(o, todo, stats) : null;
+  const page = todo.length ? await streamFrames(o, todo, stats, hooks) : null;
   const wallS = (performance.now() - t0) / 1000;
 
   // frames.jsonl: the lines of the frames not rendered now stay
   stats.sort((a, b) => a.n - b.n);
   const now = new Set(stats.map((f) => f.n));
-  const kept: FrameLine[] = o.mode !== 'new' && existsSync(framesFile)
+  const kept: FrameLine[] = !clear && existsSync(framesFile)
     ? readFileSync(framesFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as FrameLine).filter((f) => !now.has(f.n))
     : [];
   const all = [...kept, ...stats].sort((a, b) => a.n - b.n);
@@ -319,10 +416,16 @@ export async function renderFrames(o: FramesOptions): Promise<RenderResult> {
   return { manifest, frames: stats, wallS, page };
 }
 
-/** Streams the frames of the segments `segs` from the pages into their segment files. Returns the page facts. */
-async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[]): Promise<NonNullable<RenderResult['page']>> {
+/**
+ * Streams the frames of the segments `segs` from the pages into their segment files. Returns the page facts. `hooks.start`
+ * runs once the pages are open, before the first frame. `hooks.done` runs when a segment is complete, `hooks.revoke` when
+ * the page check fails after the render.
+ */
+async function streamFrames(
+  o: FramesOptions, segs: Segment[], stats: FrameLine[], hooks: { start(): void; done(s: Segment): void; revoke(): void },
+): Promise<NonNullable<RenderResult['page']>> {
   const OW = 1920 * o.scale, OH = 1080 * o.scale;
-  const rs = runs(segs);
+  const rs = runs(segs, o.webcodecs);
   const order = segs.flatMap((s) => Array.from({ length: s.f1 - s.f0 }, (_, i) => s.f0 + i));
   const total = order.length;
   const segOf = (n: number) => segs.find((s) => n >= s.f0 && n < s.f1)!;
@@ -353,18 +456,24 @@ async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[
 
   const frameBytes = OW * OH * 3;
   const cap = Math.max(4, Math.floor((o.memGb * 1e9) / frameBytes));
-  const workers = Math.max(1, Math.min(o.workers, Math.ceil(total / o.chunk)));
+  const workers = Math.max(1, Math.min(o.workers, Math.ceil(total / (o.chunk ?? 8))));
+  const chunk = o.chunk ?? chunkFrames(workers, cap);
   const waiting = new Map<number, Uint8Array>();
   const owed = new Map<number, number>(); // frames over the cap, not yet acknowledged -> their worker
   const queue: number[][] = Array.from({ length: workers }, () => []); // frame numbers each worker will send, in order
+  // raw frames come as one POST each, and the answer is the acknowledgement; WebCodecs chunks come over a WebSocket
+  const answers = new Map<number, (taken: boolean) => void>();
   const sockets: (Bun.ServerWebSocket<{ k: number }> | undefined)[] = [];
   const ackCount = new Array<number>(workers).fill(0);
-  const ack = (k: number) => { ackCount[k]!++; sockets[k]?.send(String(ackCount[k])); };
+  const ack = (k: number, n: number) => {
+    if (o.webcodecs) { ackCount[k]!++; sockets[k]?.send(String(ackCount[k])); }
+    else { answers.get(n)?.(true); answers.delete(n); }
+  };
   let idx = 0, ending = false;
   const onSignal = () => { writer?.ff.kill(9); process.exit(130); };
   process.once('SIGINT', onSignal);
 
-  // any failure stops the render: closing the sockets makes every page's stream() throw
+  // any failure stops the render: a closed socket or a refused frame makes every page's stream() throw
   let failure: Error | null = null;
   const failedP = Promise.withResolvers<never>();
   failedP.promise.catch(() => {});
@@ -373,6 +482,8 @@ async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[
     if (failure) return;
     failure = e instanceof Error ? e : new Error(String(e));
     for (const ws of sockets) ws?.close();
+    for (const answer of answers.values()) answer(false);
+    answers.clear();
     failedP.reject(failure);
   };
 
@@ -402,17 +513,20 @@ async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[
           ff.stdin.end();
           closing.push(ff.exited.then((code) => {
             if (code !== 0) throw new Error(`ffmpeg (segment writer) exited with code ${code}`);
+            // (the record of an earlier segment goes first: a segment is never next to a record of other inputs)
+            rmSync(segmentRecordFile(o.framesDir, seg), { force: true });
             renameSync(part, segmentFile(o.framesDir, seg));
+            hooks.done(seg);
           }));
         }
         const k = owed.get(n);
-        if (k !== undefined) { owed.delete(n); ack(k); }
+        if (k !== undefined) { owed.delete(n); ack(k, n); }
         idx++;
         // the oldest owed frames, while there is room
         for (const [m, kk] of owed) {
           if (waiting.size > cap) break;
           owed.delete(m);
-          ack(kk);
+          ack(kk, m);
         }
         if (o.onProgress && (idx % 15 === 0 || idx === total)) {
           const el = (performance.now() - t0) / 1000;
@@ -445,9 +559,39 @@ async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[
       }
     } catch (e) { fail(e); } finally { draining = false; }
   };
+  /** Takes frame `n` of worker `k`: its acknowledgement goes out now, or when the reorder buffer has room again. */
+  const receive = (k: number, n: number, data: Uint8Array) => {
+    if (!o.webcodecs && data.length !== frameBytes) throw new Error(`worker ${k} sent ${data.length} bytes for frame ${n}`);
+    waiting.set(n, data);
+    if (waiting.size <= cap || n === order[idx]) ack(k, n);
+    else owed.set(n, k);
+    void drain();
+  };
+  const reply = (status: number) => new Response(null, { status, headers: { 'Access-Control-Allow-Origin': '*' } });
   const server = Bun.serve<{ k: number }>({
     port: 0,
-    fetch(req, srv) { return srv.upgrade(req, { data: { k: +(new URL(req.url).searchParams.get('w') ?? 0) } }) ? undefined : new Response('ws only', { status: 400 }); },
+    // (a frame over the cap waits for its answer as long as the writer needs)
+    idleTimeout: 0,
+    maxRequestBodySize: Math.max(64 * 1024 * 1024, frameBytes + 1024),
+    async fetch(req, srv) {
+      const q = new URL(req.url).searchParams, k = +(q.get('w') ?? 0);
+      if (o.webcodecs) return srv.upgrade(req, { data: { k } }) ? undefined : reply(400);
+      if (req.method !== 'POST' || failure) return reply(failure ? 503 : 400);
+      try {
+        const n = +(q.get('n') ?? NaN), at = queue[k]?.indexOf(n) ?? -1;
+        if (at < 0) throw new Error(`worker ${k} sent frame ${n}, which it was not given`);
+        queue[k]!.splice(at, 1);
+        const data = new Uint8Array(await req.arrayBuffer());
+        if (failure) return reply(503);
+        const { promise, resolve } = Promise.withResolvers<boolean>();
+        answers.set(n, resolve);
+        receive(k, n, data);
+        return reply((await promise) ? 200 : 503);
+      } catch (e) {
+        fail(e);
+        return reply(503);
+      }
+    },
     websocket: {
       maxPayloadLength: Math.max(64 * 1024 * 1024, frameBytes + 1024),
       open(ws) { sockets[ws.data.k] = ws; if (failure) ws.close(); },
@@ -457,23 +601,20 @@ async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[
           const k = ws.data.k, n = queue[k]!.shift();
           if (typeof msg === 'string') throw new Error(`worker ${k} sent text`);
           if (n === undefined) throw new Error(`worker ${k} sent a frame it was not given`);
-          if (!o.webcodecs && msg.length !== frameBytes) throw new Error(`worker ${k} sent ${msg.length} bytes for frame ${n}`);
-          waiting.set(n, msg);
-          if (waiting.size <= cap || n === order[idx]) ack(k);
-          else owed.set(n, k);
-          void drain();
+          receive(k, n, msg);
         } catch (e) { fail(e); }
       },
     },
   });
 
   // chunks in order from a shared cursor, never across a gap between runs
-  let ri = 0, cursor = rs[0]![0];
+  let ri = 0, cursor = rs[0]![0], left = total;
   const take = (): [number, number] | null => {
     while (ri < rs.length && cursor >= rs[ri]![1]) { ri++; if (ri < rs.length) cursor = rs[ri]![0]; }
     if (ri >= rs.length) return null;
     const a = cursor;
-    cursor = Math.min(rs[ri]![1], a + o.chunk);
+    cursor = Math.min(rs[ri]![1], a + (o.chunk ?? nextChunk(chunk, left, workers)));
+    left -= cursor - a;
     return [a, cursor];
   };
   let ok = false;
@@ -483,11 +624,12 @@ async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[
       for (const p of opened) if (p.status === 'rejected') throw p.reason;
       const open = opened.flatMap((p) => (p.status === 'fulfilled' ? [p.value] : []));
       const facts = { ...(await gpuInfo(open[0]!.page)), chrome: chromeVersion(open[0]!.browser) };
+      hooks.start();
       const rendering = Promise.all(open.map(async ({ page }, k) => {
         for (let r = take(); r && !failure; r = take()) {
           for (let n = r[0]; n < r[1]; n++) queue[k]!.push(n);
           const fr = await deadline(page.evaluate((a) => (window as unknown as PveWindow).__pve!.stream(a), {
-            from: r[0] / o.fps, to: r[1] / o.fps, fps: o.fps, ws: `ws://localhost:${server.port}/?w=${k}`, samples: o.samples, shutter: o.shutter, inflight: o.webcodecs ? 8 : 4, webcodecs: o.webcodecs,
+            from: r[0] / o.fps, to: r[1] / o.fps, fps: o.fps, url: `http://localhost:${server.port}/?w=${k}`, samples: o.samples, shutter: o.shutter, inflight: o.webcodecs ? 8 : 4, webcodecs: o.webcodecs,
           }), FRAME_MS * (r[1] - r[0]), `frames ${r[0]}..${r[1] - 1}`);
           for (const f of fr) stats.push({ ...f, t: f.n / o.fps, clip: segOf(f.n).clip });
         }
@@ -499,8 +641,9 @@ async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[
       await pages.closeAll();
       ending = true;
       await Promise.all(closing);
-      // a broken shader or a scene that throws makes wrong frames: the render fails (fix it, then --clips)
-      await pages.check();
+      // a broken shader or a scene that throws makes wrong frames: the render fails (fix it, then --clips), and the
+      // segments of this run are not complete
+      await pages.check().catch((e) => { hooks.revoke(); throw e; });
       ok = true;
       process.stdout.write('\n');
       return facts;
@@ -513,53 +656,122 @@ async function streamFrames(o: FramesOptions, segs: Segment[], stats: FrameLine[
   }
 }
 
-export type Encoder = 'nvenc' | 'x264';
+export type Encoder = 'nvenc' | 'x264' | 'av1' | 'vp9';
+export type VideoFormat = 'mp4' | 'webm';
+
+/** The file format, the ffmpeg encoder and the defaults of `--quality` and `--preset` of each `--encoder` value. */
+export const ENCODERS: Record<Encoder, { format: VideoFormat; ffmpeg: string; quality: string; preset: string }> = {
+  nvenc: { format: 'mp4', ffmpeg: 'h264_nvenc', quality: '16', preset: 'p7' },
+  x264: { format: 'mp4', ffmpeg: 'libx264', quality: '16', preset: 'slow' },
+  av1: { format: 'webm', ffmpeg: 'libsvtav1', quality: '24', preset: '10' },
+  vp9: { format: 'webm', ffmpeg: 'libvpx-vp9', quality: '30', preset: '5' },
+};
+
+export const isEncoder = (s: string): s is Encoder => Object.hasOwn(ENCODERS, s);
+
+/** The encoder of `--format` without `--encoder`. */
+export const FORMAT_ENCODER: Record<VideoFormat, Encoder> = { mp4: 'nvenc', webm: 'av1' };
 
 export interface EncodeOptions {
   /** The song's mix (audio track), or null for no audio. */
   mix: string | null;
-  /** `nvenc`: H.264 on the GPU (default). `x264`: H.264 on the CPU, about 3 times slower at the same quality. */
+  /**
+   * It also sets the file format (ENCODERS). MP4: `nvenc` is H.264 on the GPU (default), `x264` is H.264 on the CPU, about
+   * 3 times slower at the same quality. WebM, on the CPU: `av1` (SVT-AV1) and `vp9` (libvpx).
+   */
   encoder: Encoder;
-  /** Constant quality: NVENC `-cq`, x264 `-crf`. 16 by default. */
-  quality: string;
+  /** Constant quality: NVENC `-cq`, the others `-crf`. The scales of the encoders differ. Default: ENCODERS. */
+  quality?: string;
+  /** x264 preset name, SVT-AV1 `-preset` (0 to 13), libvpx `-cpu-used` (0 to 5). NVENC always uses p7. Default: ENCODERS. */
+  preset?: string;
   /** x264 only. */
-  preset: string;
-  x264: string;
-  /** Default <dir>/<project>-<name>.mp4. */
+  x264?: string;
+  /** Default <dir>/<project>-<name>.mp4, or .webm. */
   out?: string;
+  /** Runs on the encoded temporary file before its check (such as a new frame 0). It changes the file in place. */
+  finish?: (file: string) => void;
+}
+
+/** The video encoder arguments of the encode stage. */
+export function videoArgs(e: Pick<EncodeOptions, 'encoder' | 'quality' | 'preset' | 'x264'>): string[] {
+  const { ffmpeg, ...def } = ENCODERS[e.encoder];
+  const quality = e.quality ?? def.quality, preset = e.preset ?? def.preset;
+  switch (e.encoder) {
+    case 'nvenc':
+      return ['-c:v', ffmpeg, '-preset', def.preset, '-tune', 'hq', '-rc', 'vbr', '-cq', quality, '-b:v', '0', '-spatial-aq', '1', '-temporal-aq', '1', '-bf', '3', '-profile:v', 'high'];
+    case 'x264':
+      return ['-c:v', ffmpeg, '-preset', preset, '-crf', quality, '-tune', 'grain', '-x264-params', e.x264 ?? 'aq-mode=3'];
+    case 'av1':
+      return ['-c:v', ffmpeg, '-preset', preset, '-crf', quality, '-g', '240'];
+    case 'vp9':
+      return ['-c:v', ffmpeg, '-deadline', 'good', '-cpu-used', preset, '-crf', quality, '-b:v', '0', '-row-mt', '1', '-tile-columns', '2', '-g', '240'];
+  }
+}
+
+/** The result of `probeEncoder`: ok, or the first lines that ffmpeg wrote to stderr. */
+export interface EncoderProbe { encoder: Encoder; ok: boolean; detail: string }
+
+/**
+ * Encodes 3 black frames (256x144) with the arguments of the encode stage to the null muxer. An encoder that ffmpeg
+ * lists can still fail here: NVENC without an NVIDIA GPU or driver ("Cannot load libcuda.so.1"). About 0.1 to 0.5 s.
+ * `ffmpeg` is the command that starts ffmpeg (a test gives another one).
+ */
+export function probeEncoder(e: Pick<EncodeOptions, 'encoder'> & Partial<Pick<EncodeOptions, 'quality' | 'preset' | 'x264'>>, ffmpeg: readonly string[] = ['ffmpeg']): EncoderProbe {
+  const args = [
+    ...ffmpeg, '-hide_banner', '-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=256x144:r=30', '-frames:v', '3', '-pix_fmt', 'yuv420p',
+    ...videoArgs({ encoder: e.encoder, quality: e.quality, preset: e.preset, x264: e.x264 }), '-f', 'null', '-',
+  ];
+  try {
+    const r = Bun.spawnSync(args, { stdout: 'ignore', stderr: 'pipe', timeout: 30_000 });
+    if (r.exitCode === 0) return { encoder: e.encoder, ok: true, detail: `${ENCODERS[e.encoder].ffmpeg} encodes` };
+    const lines = r.stderr.toString().split('\n').map((l) => l.replace(/^\[[^\]]*\]\s*/, '').replace(/\.+$/, '').trim()).filter(Boolean);
+    return { encoder: e.encoder, ok: false, detail: `${ENCODERS[e.encoder].ffmpeg} does not encode: ${lines.slice(0, 2).join(' | ') || `ffmpeg exit code ${r.exitCode}`}` };
+  } catch (err) {
+    return { encoder: e.encoder, ok: false, detail: `ffmpeg does not start: ${err instanceof Error ? err.message : String(err)}` };
+  }
 }
 
 /**
- * The encode stage: the segments of the render in `dir`, joined, to H.264 (BT.709, yuv420p) with the AAC
- * audio of the range. Throws when a segment is not complete. Returns the MP4 path and the wall time.
+ * The encode stage: the segments of the render in `dir`, joined, to H.264 with AAC audio in MP4, or to AV1 or VP9 with
+ * Opus audio in WebM (BT.709, yuv420p, the audio of the range). Throws when a segment is not complete. Returns the path of
+ * the file and the wall time. ffmpeg writes a temporary sibling of the file. The file is replaced only when ffmpeg, `finish`
+ * and the check of the file (promoteOutput) succeed: a failed encode leaves the earlier file as it was.
  * Measured on pdoom_original frames: NVENC `-preset p7 -tune hq -cq 16` gives the PSNR of x264
  * `-preset slow -crf 16 -tune grain` within 1.6 dB per clip (higher on 3 of 6), with a smaller file.
  */
 export function encodeVideo(dir: string, framesDir: string, e: EncodeOptions): { out: string; seconds: number } {
   const m = readManifest(dir);
-  const missing = m.clips.filter((s) => !existsSync(segmentFile(framesDir, s)));
+  // (a job with records: a segment without its record is not complete)
+  const missing = m.clips.filter((s) => !existsSync(segmentFile(framesDir, s)) || (m.records && !existsSync(segmentRecordFile(framesDir, s))));
   if (missing.length) throw new Error(`${missing.length} of ${m.clips.length} segments are not complete in ${framesDir} (first: ${path.basename(segmentFile(framesDir, missing[0]!))}): render again with --resume`);
-  const out = e.out ?? path.join(dir, `${m.project}-${m.name}.mp4`);
+  const { format } = ENCODERS[e.encoder];
+  if (m.webcodecs && format === 'webm') throw new Error('the segments of this render are H.264 of the page (--webcodecs), which WebM cannot hold: render again without --webcodecs');
+  const out = e.out ?? path.join(dir, `${m.project}-${m.name}.${format}`);
+  const tmp = tempOutput(out, newRunId());
   const list = path.join(framesDir, 'segments.txt');
   writeFileSync(list, m.clips.map((s) => `file '${path.basename(segmentFile(framesDir, s))}'`).join('\n') + '\n');
   const args = ['ffmpeg', '-y', '-loglevel', 'error', '-stats', '-f', 'concat', '-safe', '0', '-i', list];
-  if (e.mix) args.push('-ss', String(m.from), '-t', String(m.to - m.from), '-i', e.mix, '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '320k', '-af', 'apad', '-shortest');
+  if (e.mix) args.push('-ss', String(m.from), '-t', String(m.to - m.from), '-i', e.mix, '-map', '0:v', '-map', '1:a', ...(format === 'webm' ? ['-c:a', 'libopus', '-b:a', '192k'] : ['-c:a', 'aac', '-b:a', '320k']), '-af', 'apad', '-shortest');
   if (m.webcodecs) {
-    args.push('-c:v', 'copy', '-movflags', '+faststart', out);
+    args.push('-c:v', 'copy', '-movflags', '+faststart', tmp);
   } else {
-    const video = e.encoder === 'nvenc'
-      ? ['-c:v', 'h264_nvenc', '-preset', 'p7', '-tune', 'hq', '-rc', 'vbr', '-cq', e.quality, '-b:v', '0', '-spatial-aq', '1', '-temporal-aq', '1', '-bf', '3', '-profile:v', 'high']
-      : ['-c:v', 'libx264', '-preset', e.preset, '-crf', e.quality, '-tune', 'grain', '-x264-params', e.x264];
+    const video = videoArgs(e);
     args.push(
       '-frames:v', String(Math.round(m.to * m.fps) - Math.round(m.from * m.fps)), '-pix_fmt', 'yuv420p', ...video,
       '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
-      '-movflags', '+faststart', out,
+      ...(format === 'mp4' ? ['-movflags', '+faststart'] : []), tmp,
     );
   }
   mkdirSync(path.dirname(out), { recursive: true });
   const t0 = performance.now();
   const r = Bun.spawnSync(args, { stdout: 'inherit', stderr: 'inherit' });
-  if (r.exitCode !== 0) throw new Error(`ffmpeg encode exited with code ${r.exitCode}`);
+  try {
+    if (r.exitCode !== 0) throw new Error(`ffmpeg encode exited with code ${r.exitCode} (${path.basename(out)} stays as it was)`);
+    e.finish?.(tmp);
+    promoteOutput(tmp, out);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
   return { out, seconds: (performance.now() - t0) / 1000 };
 }
 

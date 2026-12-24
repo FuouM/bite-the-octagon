@@ -1,6 +1,7 @@
 import { defineConfig, normalizePath, type ModuleNode, type Plugin } from 'vite';
 import { soulwindow } from 'soulwindow/vite';
 import { $ } from 'bun';
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { PROJECTS, REPO, projectDir } from '@pve/core/projects';
 import { json, routeProject } from './scripts/api';
@@ -8,8 +9,14 @@ import { notesApi } from './scripts/api-notes';
 import { perfApi } from './scripts/api-perf';
 import { chatApi } from './scripts/api-chat';
 import { renderApi } from './scripts/api-render';
+import { assetJobsApi } from './scripts/api-assetjobs';
+import { assetCacheApi } from './scripts/api-assetcache';
+import { assetsApi, libraryChange, pageUrls, rememberLibrary } from './scripts/api-assets';
+import { swfApi } from './scripts/api-swf';
+import { announcePicture, paeApi } from './scripts/api-pae';
+import { characterPreview } from './scripts/api-character';
 import { projectInputs } from './scripts/inputs';
-import { inputsHash, sceneVersions } from './scripts/versions';
+import { clipParamAssets, closure, inputsHash, sceneVersions, showsPaeCuts } from './scripts/versions';
 import { SW_OPTIONS } from './src/ui/soulwindow-options';
 
 /** Query git status for modified/untracked scene files in a project (async: a sync spawn stalls the dev server for every file write). */
@@ -56,7 +63,7 @@ function scenesImporting(mods: ModuleNode[], sceneDir: string): string[] {
  * video/video.json, the song timing, the features, the lyric lines and the URL of the mix.
  * `/projects/<id>/...` serves the files of a project folder. A change to a project's JSON or YAML reloads the page.
  * `/api/project/<id>/status` answers the git state of the scenes. scripts/api-notes.ts, scripts/api-chat.ts and
- * scripts/api-render.ts answer the notes, chat and render routes.
+ * scripts/api-render.ts answer the notes, chat and render routes, scripts/api-pae.ts the playhead of the audio editor.
  */
 function projects(): Plugin {
   /** Project id -> hash of the inputs the page read last (the base of the scene versions, see scripts/versions.ts). */
@@ -65,7 +72,17 @@ function projects(): Plugin {
     name: 'pve-projects',
     configureServer(server) {
       const renderRoute = renderApi(server);
+      /** Tells the pages of `id` what a change of its library (or of an asset's cache) means: scripts/api-assets.ts libraryChange. */
+      const announceLibrary = (id: string) => {
+        const ch = libraryChange(id, path.join(PROJECTS, id));
+        if (ch) server.ws.send(ch.reload ? { type: 'full-reload' } : { type: 'custom', event: 'pve:library', data: { projectId: id, rev: ch.rev, added: ch.added } });
+      };
+      // a job can make an intra pack (a new `intra` of a footage asset) without a change to library.json
+      const assetJobsRoute = assetJobsApi(server, { onEnd: (id) => announceLibrary(id) });
+      const assetsRoute = assetsApi({ onImported: (id, asset) => void assetJobsRoute.start(id, 'cache', { ids: [asset] }) });
       server.watcher.add(PROJECTS);
+      // (only the server that a person opened: a render of the CLI has no HMR)
+      if (!process.env.PVE_NO_HMR) announcePicture(server);
       // git status per project at most once per burst of writes (an agent writes several files in a row)
       const statusTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const sendStatus = (projectId: string) => {
@@ -75,9 +92,36 @@ function projects(): Plugin {
           server.ws.send({ type: 'custom', event: 'pve:scene-status', data: await getProjectStatus(projectId) });
         }, 300));
       };
+      // new picture cuts from the audio editor: only the scenes that show them load again
+      const cutsChanged = (f: string) => {
+        const m = /^([^/]+)\/pae\/cuts\.json$/.exec(normalizePath(path.relative(PROJECTS, f)));
+        const projectId = m?.[1], ih = projectId === undefined ? undefined : inputHashes.get(projectId);
+        if (projectId === undefined || ih === undefined) return;
+        const dir = path.join(PROJECTS, projectId), sceneDir = path.join(dir, 'video/scenes');
+        const shows = (file: string) => {
+          try {
+            return showsPaeCuts(closure(path.join(sceneDir, file)));
+          } catch {
+            return false; // a scene that is being written: its save reloads it
+          }
+        };
+        const scenes = existsSync(sceneDir) ? readdirSync(sceneDir).filter((n) => n.endsWith('.ts') && shows(n)).map((n) => n.slice(0, -3)) : [];
+        if (scenes.length) server.ws.send({ type: 'custom', event: 'pve:scene-reload', data: { projectId, scenes, versions: sceneVersions(dir, ih, scenes), timestamp: Date.now() } });
+      };
+      server.watcher.on('add', cutsChanged);
+      server.watcher.on('change', cutsChanged);
       server.watcher.on('change', (f) => {
         const rel = normalizePath(path.relative(PROJECTS, f));
         if (rel.startsWith('..') || rel.includes('/out/') || rel.includes('/bench/')) return;
+        // the library: new page only when an asset that scenes know changed (scripts/api-assets.ts libraryChange)
+        const lib = /^([^/]+)\/video\/library\.json$/.exec(rel);
+        if (lib) {
+          announceLibrary(lib[1]!);
+          sendStatus(lib[1]!);
+          return;
+        }
+        // pae/ is the session of the audio editor (its cuts: see cutsChanged), a save there must not reload the page
+        if (/^[^/]+\/pae\//.test(rel)) return;
         if (/\.(json|ya?ml)$/.test(rel) && !rel.includes('/lyricsync/')) server.ws.send({ type: 'full-reload' });
         sendStatus(rel.split('/')[0]!);
       });
@@ -106,7 +150,12 @@ function projects(): Plugin {
         if (await notesApi(req, res, url)) return;
         if (await chatApi(req, res, url)) return;
         if (await perfApi(req, res, url)) return;
+        if (await swfApi(req, res, url)) return;
+        if (await paeApi(req, res, url)) return;
         if (await renderRoute(req, res, url)) return;
+        if (await assetJobsRoute(req, res, url)) return;
+        if (await assetCacheApi(req, res, url)) return;
+        if (await assetsRoute(req, res, url)) return;
         const m = /^\/api\/project(?:\/([^/?#]*))?(?:[?#].*)?$/.exec(url);
         if (!m) return next();
         try {
@@ -116,10 +165,16 @@ function projects(): Plugin {
           const body = await projectInputs(id, dir, {
             mix: (song) => `/projects/${id}/${normalizePath(path.relative(dir, song.prompt.mixPath)).split('/').map(encodeURIComponent).join('/')}`,
             font: (rel) => `/projects/${id}/video/assets/fonts/${rel}`,
+            ...pageUrls(id),
           });
-          const ih = inputsHash(body);
+          // (without the library: a scene's version hashes the assets that its code names, see sceneVersions)
+          const { library: _library, ...versioned } = body;
+          const ih = inputsHash(versioned);
+          // (the assets that clip params name: each clip's memo key and ctx.asset take them)
+          const clipAssets = clipParamAssets(dir, body.video as Parameters<typeof clipParamAssets>[1]);
           inputHashes.set(id, ih);
-          json(res, { ...body, versions: sceneVersions(dir, ih) });
+          rememberLibrary(id, body.library);
+          json(res, { ...body, versions: sceneVersions(dir, ih), clipAssets });
         } catch (e) {
           res.statusCode = 404;
           res.setHeader('content-type', 'text/plain');
@@ -152,7 +207,12 @@ export default defineConfig({
   publicDir: 'public',
   // PVE_VITE_CACHE: the private dependency cache of a headless command's server (packages/cli/src/browser.ts ensureServer)
   cacheDir: process.env.PVE_VITE_CACHE,
-  plugins: [projects(), soulwindow(SW_OPTIONS)],
+  plugins: [characterPreview(), projects(), soulwindow(SW_OPTIONS)],
+  // swfkit has three as a peer: one three for the page, not its own copy.
+  resolve: { dedupe: ['three'] },
+  // swfkit ships its TypeScript sources: the page compiles them as its own files, the pre-bundle of dependencies
+  // reads only JavaScript
+  optimizeDeps: { exclude: ['swfkit'] },
   // PVE_NO_HMR=1: no live reload (export renders must not reload mid-run when a file changes)
   server: {
     port: 5173,

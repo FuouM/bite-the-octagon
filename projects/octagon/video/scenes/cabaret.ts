@@ -1,13 +1,33 @@
-import {addRaster,room,showsAt} from '@pve/engine/rasters'
-import {framePool,loadClips,nextDraw,primeClips,surface,useClips,type Atlas} from '@pve/engine/clips'
 import type * as THREE from 'three'
-import { Scene, perRenderer, type Frame } from '@pve/engine/scene'
-import { Layer2D } from '@pve/engine/gl'
+import { footageFrames, openFootage } from '@pve/engine/footage'
+import { Scene, perRenderer, type Frame, type SceneCtx } from '@pve/engine/scene'
+import { Layer2D, SCALE } from '@pve/engine/gl'
 import { draw } from './_score'
+import { framePool, nextDraw, surface, type FramePool } from './_frames'
+import { Takes, type Shot, type Source } from './_takes'
+import { panels } from './_panels'
+import { version } from './_version'
 
-type Cell = {frame?:()=>HTMLCanvasElement,rect?:[number,number,number,number],x:number,y:number,w:number,h:number,sx:number,sy:number,sw:number,sh:number,src:string,sign?:number[],mouth?:string,index?:number}
+type Picture = ImageBitmap | HTMLCanvasElement
+type Cell = {frame?:()=>Picture,rect?:[number,number,number,number],x:number,y:number,w:number,h:number,sx:number,sy:number,sw:number,sh:number,src:string,sign?:number[],mouth?:string,index?:number}
 type Score = {phrases:{text:string,start:number,end:number,chars:number[],sounds:string[],onsets:number[]}[],words:[number,string][],lead:number[],snare:number[],gong:number[],kick:number[],bass:number[],hat:number[]}
-export type Library = {puppet?:(i:number)=>HTMLCanvasElement,db:Record<string,Cell[]>, ims:Record<string,CanvasImageSource>, frames:Record<string,[CanvasImageSource|(()=>HTMLCanvasElement),number,number,number,number]>, q:Score}
+/** `frames`: the stills that are frames of a take, and the held backgrounds, by file name. */
+export type Library = {puppet?:(i:number)=>HTMLCanvasElement,db:Record<string,Cell[]>, ims:Record<string,CanvasImageSource>, frames:Record<string,()=>Picture>, q:Score}
+/** A take of takes.json: the frames of its footage are cells of a bank (`cells`), or the stills of a sequence. */
+type Take = {frames:number,cells?:number[],sequence?:string[],rect?:[number,number,number,number]}
+
+// The footage of each take (video/assets/takes/). takes.json says which cell or still each of its frames is.
+const TAKES = {
+  in:'take-in', 'j-sly':'take-j-sly', 'j-gasp':'take-j-gasp', 'jmid-gasp':'take-jmid-gasp', 'j-look':'take-j-look',
+  'jmid-look':'take-jmid-look', vox:'take-vox', 'j-point':'take-j-point', 'j-sweep':'take-j-sweep', left:'take-left',
+  right:'take-right', m182:'take-m182', 'j-throw':'take-j-throw', 'j-stop':'take-j-stop', 'jmid-stop':'take-jmid-stop',
+  lead:'take-lead', m209:'take-m209', red:'take-red', pink:'take-pink', m247:'take-m247', duoA:'take-duo-a',
+  duoB:'take-duo-b', blue:'take-blue', throw:'take-throw', st:'take-st', hat:'take-hat', 'j-finale':'take-j-finale',
+  'jmid-finale':'take-jmid-finale', 'j-heart':'take-j-heart', poses:'take-poses',
+} as const
+type TakeKey = keyof typeof TAKES
+const FONTS = {Song:'song',Lead:'lead',Fat:'fat',Cond:'cond',Brush:'brush',Fell:'fell'} as const
+const BANKS = ['j','jmid','lead','left','right','duoA','duoB','hat','blue','red','pink','vox','throw']
 // A second, continuous stretch follows the lower-face patch. Keep the eye
 // anchor stationary and let the jaw carry the collar and shoulders with it.
 function articulate(source:HTMLCanvasElement, output:CanvasRenderingContext2D, i:number, eye:number){
@@ -77,170 +97,189 @@ function applyLids(ctx:CanvasRenderingContext2D,pose:number,x:number,y:number,w:
   ctx.putImageData(base,x,y)
 }
 
+/** Runs `job` on each item, `n` at a time. */
+async function each<T>(items:Iterable<T>,n:number,job:(item:T)=>Promise<void>){
+  const left=[...items]
+  await Promise.all(Array.from({length:n},async()=>{while(left.length)await job(left.pop()!)}))
+}
+const open=async(url:string)=>{
+  const res=await fetch(url)
+  if(!res.ok)throw Error('Could not open '+url+': HTTP '+res.status)
+  return res
+}
+// Decoded when it loads, so that its first draw does not wait.
+const picture=async(url:string)=>createImageBitmap(await (await open(url)).blob())
+/** At the output scale 0.5x a picture shows at half its size: the page then holds a quarter of its pixels. */
+async function halved(im:ImageBitmap){
+  const small=await createImageBitmap(im,{resizeWidth:Math.ceil(im.width/2),resizeHeight:Math.ceil(im.height/2),resizeQuality:'high'})
+  im.close()
+  return small
+}
+
+/** The frames of footage asset `id` as a source of pictures (see Takes). */
+function take(ctx:SceneCtx,id:string,count:number):Source{
+  const {width=0,height=0}=ctx.assetInfo(id).media??{}
+  return {
+    count,group:15,pixels:width*height*(SCALE<1?.25:1),
+    async load(frames){
+      const film=await footageFrames(ctx,id,{frames})
+      // (a take wider than 960 px has a small web pack for 0.5x. The page makes the other takes smaller.)
+      const shrink=SCALE<1&&film.width>=width
+      const out=new Map<number,ImageBitmap>()
+      for(const i of frames)out.set(i,shrink?await halved(film.image(i)):film.image(i))
+      return out
+    },
+    // The decoder of the file and the frames that it keeps for playback go: the pictures are with the store.
+    rest(){
+      const pack=ctx.assetInfo(id).intra
+      if(pack)void openFootage(pack,id).then(f=>f.close(),()=>{})
+    },
+  }
+}
+
+/** Pictures that the page may hold: all of them on a computer, the ones that show next on a phone at full size. */
+const BUDGET=(typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches?384:1408)*2**20
+
 const cache=perRenderer(async ctx=>{
- const path=ctx.assets, get=(file:string)=>fetch(path+file+'.json').then(r=>r.json())
- const compact=useClips()
- const lib:Library={ims:{},frames:{},db:{},q:await get('cues')}
- const fonts=Promise.all(['Song','Lead','Fat','Cond','Brush','Fell'].map(async k=>{
-    const face=await new FontFace('Oct'+k,'url("'+path+k+(k==='Song'?'.otf':'.ttf')+'")').load()
+ const json=async(url:string)=>(await open(url)).json()
+ const lib:Library={ims:{},frames:{},db:{},q:await json(ctx.asset('cues'))}
+ const fonts=Promise.all(Object.entries(FONTS).map(async([k,id])=>{
+    const face=await new FontFace('Oct'+k,'url("'+ctx.asset(id)+'")').load()
     document.fonts.add(face)
  }))
- const files=new Set<string>(['stop.png','peek.png'])
- const banks=Promise.all(['j','jmid','lead','left','right','duoA','duoB','hat','blue','red','pink','vox','throw'].map(async k=>{
-    const data:Cell[]=await get(k)
-    lib.db[k]=data
-    if(!compact)for(const row of data)files.add(row.src)
- }))
- const clips=async()=>{
-   await banks
- if(compact){
-   let poses:Atlas|undefined, expressions:Atlas|undefined
-   let release=()=>{}
-   await loadClips((key,clip,a)=>{
-     if(key==='poses'||key==='vox'){
-       const replaced=key==='poses'?poses:expressions
-       if(replaced && replaced.canvas!==a.canvas)replaced.canvas.width=0
-       if(key==='poses')poses=a
-       else expressions=a
-       if(!poses||!expressions)return
-       release()
-       const body=poses,patches=expressions
-       // Flatten just the current pose and expression so shadows, opacity
-       // and filters apply once, including when two singers overlap.
-       // The whole figure stays on the GPU. Only a blink reads pixels, so it gets a face-sized canvas of its own.
-       const sx=body.w/720,sy=body.h/400,w=144*sx,h=160*sy
-       const ctx=surface(body.w,body.h,false),face=surface(Math.ceil(w),Math.ceil(h)) // The preview has fractions.
-       const puppet=framePool(body.w,body.h,(output,i)=>{
-         const pose=Math.floor((i%60)/6), cell=lib.db.vox![i]!, portrait=body.getFrame!(pose,true)
-         const x=Math.round((cell.x-72)*sx), y=Math.round((cell.y-28)*sy)
-         const patch=(to:CanvasRenderingContext2D,n:number,x:number,y:number)=>to.drawImage(patches.getFrame!(n,true),x,y,w,h)
-         ctx.clearRect(0,0,body.w,body.h)
-         ctx.drawImage(portrait,0,0)
-         if(i<60)patch(ctx,i,x,y)
-         else{
-           const {width,height}=face.canvas
-           face.clearRect(0,0,width,height)
-           face.drawImage(portrait,-x,-y)
-           patch(face,i-60,0,0)
-           applyLids(face,pose,0,0,w,h,()=>patch(face,60+pose,0,0))
-           ctx.clearRect(x,y,width,height)
-           ctx.drawImage(face.canvas,x,y)
-         }
-         articulate(ctx.canvas,output,i,cell.y)
-       },false)
-       lib.puppet=puppet
-       release=()=>{puppet.free();ctx.canvas.width=0;face.canvas.width=0}
-       return
+ const stills=Promise.all([
+   picture(ctx.asset('stop')).then(im=>{lib.ims['stop.png']=im}),
+   picture(ctx.asset('peek')).then(im=>{lib.ims['peek.png']=im}),
+ ])
+ const banks=Promise.all(BANKS.map(async k=>{lib.db[k]=await json(ctx.asset('cells',k+'.json'))}))
+ const table:Record<TakeKey,Take>=await json(ctx.asset('takes'))
+ await banks
+ const keys=Object.keys(TAKES) as TakeKey[]
+ const sources:Record<string,Source>={
+   // the 27 held backgrounds
+   bg:{count:27,group:1,pixels:1920*828*(SCALE<1?.25:1),async load(frames){
+     const out=new Map<number,ImageBitmap>()
+     for(const i of frames){
+       const im=await picture(ctx.asset('bg','bg'+i+'.jpg'))
+       out.set(i,SCALE<1?await halved(im):im)
      }
-     const old=lib.ims[key]
-     if(old instanceof HTMLCanvasElement && old!==a.canvas)old.width=0
-     lib.ims[key]=a.canvas
-     for(let i=0;i<clip.frames;i++){
-       const x=i%a.cols*a.w,y=Math.floor(i/a.cols)*a.h
-       if(clip.sequence)lib.frames[clip.sequence[i]!]=a.getFrame
-         ? [()=>a.getFrame!(i),0,0,a.w,a.h]
-         : [a.canvas,x,y,a.w,a.h]
-       else {
-         const cell=lib.db[key.split('-')[0]!]![clip.cells![i]!.cell]!
-         if(a.getFrame){
-           cell.frame=()=>a.getFrame!(i)
-           if(clip.rect)cell.rect=clip.rect
-         }else Object.assign(cell,{src:key,sx:x,sy:y,sw:a.w,sh:a.h})
-       }
-     }
+     return out
+   }},
+ }
+ for(const key of keys){
+   if(!table[key])throw Error('takes.json has no take '+key)
+   sources[key]=take(ctx,TAKES[key],table[key].frames)
+ }
+ const takes=new Takes(sources,BUDGET,ctx.audio.duration)
+ // The score runs a second time on a canvas that only takes notes, with a library whose pictures are their names:
+ // that tells which pictures a moment shows, before they are loaded.
+ const shadow:Library={...lib,db:{},frames:{}}
+ for(const k in lib.db)shadow.db[k]=lib.db[k]!.map(cell=>({...cell}))
+ const name=(s:Shot)=>()=>s as unknown as Picture
+ for(let i=0;i<27;i++){
+   lib.frames['bg'+i+'.jpg']=()=>takes.picture('bg',i)
+   shadow.frames['bg'+i+'.jpg']=name('bg:'+i)
+ }
+ for(const key of keys){
+   const t=table[key]
+   if(key==='poses'||key==='vox')continue
+   if(t.sequence)t.sequence.forEach((file,i)=>{
+     lib.frames[file]=()=>takes.picture(key,i)
+     shadow.frames[file]=name(key+':'+i)
+   })
+   else t.cells!.forEach((n,i)=>{
+     const bank=key.split('-')[0]!,cell=lib.db[bank]![n]!
+     cell.frame=()=>takes.picture(key,i)
+     shadow.db[bank]![n]!.frame=name(key+':'+i)
+     if(t.rect)cell.rect=shadow.db[bank]![n]!.rect=t.rect
    })
  }
+ // The singer: a pose with an expression on it. Flatten just the current pose and expression so shadows, opacity
+ // and filters apply once, including when two singers overlap. Only a blink reads pixels, so it gets a
+ // face-sized canvas of its own. The small web pack has smaller pictures: sizes come from the pose.
+ let pool:FramePool|undefined
+ lib.puppet=i=>(pool??=(()=>{
+   const body=takes.picture('poses',Math.floor((i%60)/6))
+   const sx=body.width/720,sy=body.height/400,w=144*sx,h=160*sy
+   const whole=surface(body.width,body.height,false),face=surface(Math.ceil(w),Math.ceil(h))
+   return framePool(body.width,body.height,(output,i)=>{
+     const pose=Math.floor((i%60)/6), cell=lib.db.vox![i]!, portrait=takes.picture('poses',pose)
+     const x=Math.round((cell.x-72)*sx), y=Math.round((cell.y-28)*sy)
+     const patch=(to:CanvasRenderingContext2D,n:number,x:number,y:number)=>to.drawImage(takes.picture('vox',n),x,y,w,h)
+     whole.clearRect(0,0,body.width,body.height)
+     whole.drawImage(portrait,0,0)
+     if(i<60)patch(whole,i,x,y)
+     else{
+       const {width,height}=face.canvas
+       face.clearRect(0,0,width,height)
+       face.drawImage(portrait,-x,-y)
+       patch(face,i-60,0,0)
+       applyLids(face,pose,0,0,w,h,()=>patch(face,60+pose,0,0))
+       whole.clearRect(x,y,width,height)
+       whole.drawImage(face.canvas,x,y)
+     }
+     articulate(whole.canvas,output,i,cell.y)
+   },false)
+ })())(i)
+ let noted=new Set<Shot>()
+ shadow.puppet=i=>{
+   // (the frames that the singer above reads for `i`)
+   const pose=Math.floor((i%60)/6)
+   noted.add('poses:'+pose).add('vox:'+(i<60?i:i-60))
+   if(i>=60&&pose<8)noted.add('vox:'+(60+pose))
+   return 'singer' as unknown as HTMLCanvasElement
  }
- const stills=async()=>{
-   if(!compact)await banks
- for(const [s,first,last] of [['in',0,45],['bg',0,26],['m',182,207],['m',209,227],['m',247,271],['st',0,43]] as const)
-    if(!compact) for(let i=first;i<=last;i++) files.add(s+i+'.jpg')
- const src=[...files]
- await Promise.all(Array.from({length:compact?2:10},async ()=>{
-    while(src.length){
-      const file=src.pop()!, im=new Image()
-      await new Promise<void>((res,rej)=>{im.onload=()=>res(); im.onerror=()=>rej(new Error('Could not open '+file));im.src=path+file})
-      lib.ims[file]=im
-    }
- }))
- }
- const backdrops=async()=>{
-   if(!compact)return
-   const image=new Image()
-   image.src='./clips/live/backdrops.jpg'
-   await image.decode()
-   for(let i=0;i<27;i++){
-     const name='bg'+i+'.jpg',put=(cell:Library['frames'][string])=>()=>{lib.frames[name]=cell}
-     const small=put([image,i%5*640,Math.floor(i/5)*276,640,276])
-     small()
-     addRaster({name,at:0,now:0,light:true,sizes:[{upTo:.5,load:async()=>small},{upTo:Infinity,load:async()=>{
-       const plate=new Image()
-       plate.src=path+name
-       await plate.decode()
-       return put([plate,0,0,plate.naturalWidth,plate.naturalHeight])
-     }}]})
+ const paper=new Proxy<Record<string|symbol,unknown>>({
+   drawImage(src:unknown){if(typeof src==='string'&&src.includes(':'))noted.add(src)},
+   measureText:()=>({width:100,actualBoundingBoxAscent:10,actualBoundingBoxDescent:10}),
+ },{get:(o,k)=>o[k]??(()=>({addColorStop(){}})),set:()=>true}) as unknown as CanvasRenderingContext2D
+ let warned=false
+ /** Adds to `into` the pictures that clip `id` (from `start` to `end`) shows at song time `t`. */
+ const notes=(into:Set<Shot>,t:number,id:string,start:number,end:number)=>{
+   noted=into
+   try{
+     draw(paper,shadow,{t,p:(t-start)/(end-start),lt:t-start} as Frame,id)
+   }catch(e){
+     // (the draw of the frame fails in the same place, and the engine shows its error)
+     if(!warned)console.warn('No picture times for '+id+' at '+t,e)
+     warned=true
    }
  }
- await Promise.all([clips(),stills(),fonts,backdrops()])
- return {lib,layer:new Layer2D(1920,1080,undefined,{gpu:true})}
+ // The takes hold the exposures of the B arrangement. Another arrangement (choose.ts, _version.ts) also shows
+ // cells that have no take: those come from the original sheets.
+ if(panels!=='B'||version!=='B'){
+   const files=new Set<string>()
+   for(const rows of Object.values(lib.db))for(const row of rows)if(!row.frame)files.add(row.src)
+   await each(files,8,async file=>{lib.ims[file]=await picture(ctx.asset('sheets',file))})
+ }
+ await Promise.all([stills,fonts])
+ return {lib,takes,notes,layer:new Layer2D(1920,1080,undefined,{gpu:true})}
 })
-/**
- * Tells the loader when this scene shows which picture: the score runs once on a canvas that only takes notes, with a
- * library whose pictures are their names (as webm/check-cues.ts does). The loader then knows whose turn it is from any
- * point of the song. Without it the order is that of the first uses.
- */
-async function tellTimes(lib:Library,id:string,start:number,end:number){
-  let began=0
-  try{
-    const db:Library['db']={},frames:Record<string,unknown>={}
-    for(const k in lib.db)db[k]=lib.db[k]!.map(cell=>({...cell,frame:undefined}))
-    for(const [key,[clip]] of await primeClips()){
-      if(key==='poses')continue
-      if(key==='vox')for(const cell of db.vox!)cell.src=key
-      else if(clip!.sequence)for(const file of clip!.sequence)frames[file]=[key,0,0,0,0]
-      else for(const row of clip!.cells!)db[key.split('-')[0]!]![row.cell]!.src=key
-    }
-    began=performance.now()
-    const drawn=new Set<string>()
-    const notes={
-      drawImage(src:unknown){if(typeof src==='string')drawn.add(src)},
-      measureText:()=>({width:100,actualBoundingBoxAscent:10,actualBoundingBoxDescent:10}),
-    }
-    const canvas=new Proxy(notes as Record<string|symbol,unknown>,{get:(o,k)=>o[k]??(()=>({addColorStop(){}}))})
-    const names=new Proxy({},{get:(_,k)=>k})
-    const shadow={...lib,db,frames,ims:names,puppet:()=>'vox'}
-    const step=1/10
-    for(let t=start;t<end;t+=step){
-      drawn.clear()
-      draw(canvas as never,shadow as never,{t,p:(t-start)/(end-start),lt:t-start} as Frame,id)
-      if(drawn.has('vox'))drawn.add('poses') // the singer is a pose with an expression on it
-      for(const name of drawn)showsAt(name,t,t+step)
-    }
-  }catch(e){console.warn('No picture times for '+id,e)}
-  const data=document.documentElement.dataset
-  data.pictureTimesMs=String(Math.round(Number(data.pictureTimesMs??0)+performance.now()-began))
-}
-/**
- * One scene after the other, with pauses, and only while there is room: this must not hold up the start of playback or
- * slow a picture that already struggles. Until then the order is that of the cues.
- */
-let telling=new Promise<void>(resolve=>setTimeout(resolve,300))
-const roomy=async()=>{while(!room())await new Promise(resolve=>setTimeout(resolve,500))}
+
 export default class Cabaret extends Scene{
   bank!:Awaited<ReturnType<typeof cache>>
   override async init(){
     this.bank=await cache(this.ctx)
-    const {lib}=this.bank,{id,start,end}=this.ctx
-    if(useClips())telling=telling.then(roomy).then(()=>tellTimes(lib,id,start,end)).then(()=>new Promise(resolve=>setTimeout(resolve,40)))
-  }
-  override drawLayer(f:Frame){
-    const width = this.ctx.renderer.domElement.width
-    if(this.bank.layer.canvas.width!==width){
-      this.bank.layer.dispose()
-      this.bank.layer.canvas.width=0
-      this.bank.layer=new Layer2D(1920,1080,width/1920,{gpu:true})
+    const {takes,notes}=this.bank,{id,start,end}=this.ctx
+    // what this clip shows when: the pictures load in that order
+    for(let t=start;t<end;t+=1/30){
+      const shots=new Set<Shot>()
+      notes(shots,t,id,start,end)
+      takes.plan(t,shots)
     }
-    const {layer,lib}=this.bank
+    // the pictures of a frame load before the frame: a still and an export wait for them, playback shows the frame a little late
+    this.ctx.beforeFrame((from,to)=>{
+      const shots=new Set<Shot>()
+      for(let t=from,n=0;n<16;t+=1/240,n++){
+        notes(shots,Math.min(t,to),id,start,end)
+        if(t>=to)break
+      }
+      return takes.need(this,shots)
+    })
+  }
+  override render(f:Frame,out:THREE.WebGLRenderTarget){
+    const {layer,lib,takes}=this.bank
+    takes.drawing(f.t)
     nextDraw()
     layer.clear('#100f14')
     let post
@@ -251,10 +290,6 @@ export default class Cabaret extends Scene{
       layer.canvas.width=layer.canvas.width
       throw error
     }
-    return {layer,post}
-  }
-  override render(f:Frame,out:THREE.WebGLRenderTarget){
-    const {layer,post}=this.drawLayer(f)
     this.ctx.comp.draw(this.ctx.renderer,layer.upload(),out,{mode:'replace'})
     return post
   }

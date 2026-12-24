@@ -18,9 +18,7 @@ export interface HudState {
 }
 
 export class Hud {
-  // A project without overlay or crop marks needs only the empty texture.
-  private surface?: Layer2D;
-  get layer() { return this.surface ??= new Layer2D(); }
+  layer = new Layer2D();
   private emptyTex = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat);
   constructor(public overlay: Overlay | null = null) {
     this.emptyTex.minFilter = THREE.NearestFilter;
@@ -58,6 +56,6 @@ export class Hud {
 
   dispose() {
     this.emptyTex.dispose();
-    this.surface?.dispose();
+    this.layer.dispose();
   }
 }

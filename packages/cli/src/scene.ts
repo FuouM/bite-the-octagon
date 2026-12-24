@@ -17,6 +17,7 @@ export function sceneTemplate(name: string): string {
   const cls = className(name);
   return `// ${name}: <what this scene shows, and on which lyric or beat each event happens>.
 // A pure function of f.t: no Math.random, Date.now or performance.now (use hash and noise1 from util).
+// Before you write a helper here, run: pve api "<job>".
 import type * as THREE from 'three';
 import { FSPass, H, Layer2D, W } from '@pve/engine/gl';
 import { LIN, rgba } from '@pve/engine/palette';

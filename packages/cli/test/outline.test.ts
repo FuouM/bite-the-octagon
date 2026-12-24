@@ -45,3 +45,13 @@ test('find lists every kind that matches, with #n when the query matches more th
   expect(find(project, 'world').map((h) => [h.kind, h.expr])).toEqual([['line', 'lyric:world#0'], ['line', 'lyric:world#1'], ['word', 'word:world'], ['syl', 'syl:world']]);
   expect(find(project, 'zzz')).toEqual([]);
 });
+
+test('find gives a marker with a hyphen in its name as @name, and that expression resolves to the marker', async () => {
+  const q = makeProject({ ...VIDEO, markers: { ...VIDEO.markers, 'hook-2': { at: 'beat:3' } } });
+  try {
+    const hits = find(await openProject(q.dir), 'hook');
+    expect(hits.map((h) => [h.kind, h.expr, h.t])).toEqual([['marker', '@hook-2', 2]]);
+  } finally {
+    q.cleanup();
+  }
+});

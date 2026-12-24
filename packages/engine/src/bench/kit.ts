@@ -30,7 +30,9 @@ export async function benchFrames(engine: Engine): Promise<BenchFrames> {
   const r = engine.renderer, dt = 1 / 60;
   const t = (e.start + e.end) / 2, t2 = t + (e.end - e.start) / 4;
   const input = makeRT(), input2 = makeRT();
+  await engine.prepare(t2, dt);
   engine.comp.draw(r, engine.composite(t2, dt, true).outTex, input2, { mode: 'replace', premult: false });
+  await engine.prepare(t, dt);
   engine.comp.draw(r, engine.composite(t, dt, true).outTex, input, { mode: 'replace', premult: false });
   engine.render(t, dt, false, 1, 0.5);
   return { t, input, input2 };

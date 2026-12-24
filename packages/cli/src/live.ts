@@ -12,6 +12,7 @@
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { reportText, type ProfileReport } from '../../../app/src/ui/perf-probe';
 import { angleOf, ensureServer, READY_MS } from './browser';
+import { chromeLaunch } from './chrome';
 
 export interface LiveOptions {
   project: string;
@@ -179,12 +180,13 @@ async function countOps(page: Page, ms: number): Promise<LiveOps> {
 }
 
 export async function runLive(o: LiveOptions): Promise<LiveRun[]> {
+  const launch = chromeLaunch(); // a bad PVE_CHROME fails here, before Vite starts
   const { url, stop } = await ensureServer(o.url);
   const browser = await chromium.launch({
-    ...(process.env.PVE_CHROME ? { executablePath: process.env.PVE_CHROME } : { channel: 'chrome' }),
+    ...launch,
     headless: o.headless,
     // the GPU 2D canvas of a normal Chrome (no --disable-accelerated-2d-canvas), sound without a click
-    args: [`--use-angle=${o.angle}`, '--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--window-size=1920,1080', '--mute-audio'],
+    args: [`--use-angle=${o.angle}`, '--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist', '--window-size=1920,1080', '--mute-audio', ...(process.env.PVE_CHROME_FLAGS ?? '').split(/\s+/).filter(Boolean)],
   });
   const runs: LiveRun[] = [];
   try {

@@ -99,8 +99,8 @@ export function draw(c:C,L:Library,f:Frame,id:string){
  function ring(x:number,y:number,r:number,color:string,w:number,a=0,k=0){oct(x,y,r,a,8,k);edge(color,w)}
  function disk(x:number,y:number,r:number,color:string,k=1,a=0){oct(x,y,r,a,8,k);paint(color)}
  function plate(file:string,x:number,y:number,w:number,h:number){
-   const cell=L.frames[file]
-   if(cell)c.drawImage(typeof cell[0]==='function'?cell[0]():cell[0],cell[1],cell[2],cell[3],cell[4],x,y,w,h)
+   const frame=L.frames[file]
+   if(frame)c.drawImage(frame(),x,y,w,h)
    else c.drawImage(ims[file],x,y,w,h)
  }
  function bg(n:number,z=1,dx=0,dy=0,r=0,prefix='bg'){

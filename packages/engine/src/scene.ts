@@ -2,6 +2,7 @@
 // into the render target it is given. Everything must be a deterministic function of
 // time (plus internal state advanced only through render() calls, see `stateful`).
 import type * as THREE from 'three';
+import type { AssetInfo, AssetUrl } from './assets';
 import type { AudioData, AudioSample } from './audio';
 import type { Lyrics } from './lyrics';
 import type { Compositor } from './gl';
@@ -17,11 +18,27 @@ export interface SceneCtx {
   /** Timeline entry id and its free-form params (lets one scene module serve several entries). */
   id: string;
   params: Record<string, any>;
+  /** Frames per second of the video: output frame n shows song time n / fps. */
+  fps: number;
+  /** URL of the project folder, with a trailing slash. Undefined on the static site, which has only published files. */
+  projectUrl?: string;
   /** Entry window (song seconds). */
   start: number;
   end: number;
-  /** URL of the project's video/assets/ folder, with a trailing slash. */
-  assets: string;
+  /**
+   * URL of asset `id` of the project library (video/library.json, `pve assets list`), or of `file` inside the set `id`.
+   * Write the whole id as a string in the scene's code (a table of ids is fine): `pve assets usage` and the studio's
+   * memo find the assets of a scene by those strings, and the studio refuses an id that they did not find.
+   */
+  asset: AssetUrl;
+  /** The library entry of asset `id`: kind, path, the files of a set, media info. Throws for an unknown id. */
+  assetInfo(id: string): AssetInfo;
+  /**
+   * Registers an asynchronous step of each frame (a decode of footage, see footage.ts). Engine.prepare calls `hook` with
+   * the span of song times [from, to] of the frame (its sub-frames included) when the span overlaps this clip, and every
+   * caller awaits it before Engine.render. The hook returns null when its inputs of the span are ready.
+   */
+  beforeFrame(hook: FrameHook): void;
   /**
    * For a `moving` entry of Scene.tileMasked, before drawing into it in a sub-frame: its texel at uv is read
    * on screen at uv * map.xy + map.zw this sub-frame (a zoom or pan), so its tile mask is mapped there; null
@@ -63,6 +80,9 @@ export function perRenderer<T>(make: (ctx: SceneCtx) => Promise<T>): (ctx: Scene
   };
 }
 
+/** A step before a frame (SceneCtx.beforeFrame): null when ready, else a promise that resolves when ready. */
+export type FrameHook = (from: number, to: number) => Promise<void> | null;
+
 export interface Frame {
   /** Song time (s). In sub-frame rendering (motion blur), this is the sub-frame's time. */
   t: number;
@@ -101,8 +121,6 @@ export interface Frame {
 export type PostOverrides = Partial<PostParams>;
 
 export abstract class Scene {
-  /** Optional opaque, full-frame source for live playback without intermediate targets. */
-  drawLayer?(f: Frame): { layer: import('./gl').Layer2D; post: PostOverrides };
   /** If true, the engine fast-forwards (calls render with preroll=true) after seeks. */
   stateful = false;
   /** Max seconds of history the engine re-simulates when seeking into a stateful scene. */
@@ -125,6 +143,13 @@ export abstract class Scene {
 
   /** Reset internal state (called on seeks for stateful scenes). */
   reset(): void {}
+
+  /**
+   * Optional async work that the frames at local times lt0..lt1 need before render(): decoded video frames. Stills and
+   * exports await it (Engine.prepare); live playback does not wait, so render() then shows the newest data that is
+   * ready.
+   */
+  prepare?(lt0: number, lt1: number): Promise<void>;
 
   /** Render into `out` (HalfFloat, linear HDR). Must fully overwrite/clear it. Return post-processing overrides. */
   abstract render(f: Frame, out: THREE.WebGLRenderTarget): PostOverrides | void;
