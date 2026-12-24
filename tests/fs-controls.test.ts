@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'bun:test';
-import { formatTime } from 'soulwindow/runtime';
 import { NleFullscreenControls } from '../app/src/ui/fs-controls';
 import { Volume } from '../app/src/ui/volume';
 
@@ -160,13 +159,6 @@ testGlobal.document = {
 testGlobal.localStorage = mockStorage;
 
 describe('NleFullscreenControls', () => {
-  it('formats time in mm:ss format', () => {
-    expect(formatTime(0)).toBe('0:00');
-    expect(formatTime(5)).toBe('0:05');
-    expect(formatTime(65)).toBe('1:05');
-    expect(formatTime(3600)).toBe('60:00');
-  });
-
   it('mounts into DOM and wires up buttons and controls', () => {
     const containerMock = new MockElement('div');
     const container = containerMock as unknown as HTMLElement;
@@ -196,6 +188,12 @@ describe('NleFullscreenControls', () => {
 
     expect(fsControls.el).toBeDefined();
     const rootEl = fsControls.el as unknown as MockElement;
+
+    // The length of the song is minutes and seconds, also from an hour on
+    for (const [duration, text] of [[0, '0:00'], [5, '0:05'], [65, '1:05'], [3600, '60:00']] as const) {
+      fsControls.setSections([], duration);
+      expect(rootEl.querySelector('#fs-time-total')!.textContent).toBe(text);
+    }
 
     // Sections: each start after the first is a mark on the seek bar
     fsControls.setSections([
