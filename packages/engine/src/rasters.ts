@@ -22,7 +22,7 @@ export const stream={revision:0};
  */
 export const retryAfter=[4000,15000,60000];
 
-type Kept=Raster&{failed?:number; tries?:number; retryAt?:number};
+type Kept=Raster&{failed?:number; tries?:number; retryAt?:number; error?:string};
 const rasters:Kept[]=[];
 let output=SCALE, started=false, working=false, crashed=false, large=false;
 let retry:ReturnType<typeof setTimeout>|undefined;
@@ -86,6 +86,7 @@ async function fit(){
     }catch(e){
       const wait=retryAfter[r.tries??0];
       r.failed=size;
+      r.error=String(e).slice(0,90);
       r.tries=(r.tries??0)+1;
       r.retryAt=wait===undefined?Infinity:performance.now()+wait;
       console.warn('Keeping the present size of '+r.name+(wait===undefined?'':', next try in '+wait/1000+' s'),e);
@@ -101,6 +102,10 @@ async function fit(){
   mark(large=rasters.some(r=>r.now>0));
   data.rasters='done';
   data.rastersLarge=String(rasters.filter(r=>r.now===r.sizes.length-1).length);
+  // For ?debug=pictures of the player.
+  data.rastersTotal=String(rasters.length);
+  data.rastersGuard=crashed?'held':'';
+  data.rastersFailed=rasters.filter(r=>r.failed!==undefined).map(r=>r.name+' ('+r.error+')').join(', ');
   working=false;
 }
 

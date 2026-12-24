@@ -182,13 +182,30 @@ async function main() {
   void audio.ready.then(() => loader?.audio(1, true));
   if (new URLSearchParams(location.search).get('debug') === 'audio') {
     const box = document.body.appendChild(document.createElement('pre')), lines: string[] = [];
-    box.style.cssText = 'position:fixed;left:0;right:0;bottom:0;margin:0;padding:6px;z-index:99;background:#000c;color:#fff;font:11px/1.4 monospace;white-space:pre-wrap;pointer-events:none';
+    box.style.cssText = 'position:fixed;left:0;right:0;bottom:0;margin:0;padding:6px;z-index:9999;background:#000c;color:#fff;font:11px/1.4 monospace;white-space:pre-wrap;pointer-events:none';
     // Keep the start. After that, show only the latest time update.
     audio.trace((line) => {
       if (line.includes('timeupdate') && lines.at(-1)?.includes('timeupdate')) lines.pop();
       if (lines.length < 24) lines.push(line);
       box.textContent = lines.join('\n');
     });
+  }
+
+  // ?debug=pictures: what this device shows, for phones without a console. A screen can have fewer pixels than the output.
+  if (new URLSearchParams(location.search).get('debug') === 'pictures') {
+    const box = document.body.appendChild(document.createElement('pre'));
+    box.style.cssText = 'position:fixed;left:0;right:0;top:0;margin:0;padding:6px;z-index:9999;background:#000c;color:#fff;font:11px/1.4 monospace;white-space:pre-wrap;pointer-events:none';
+    window.setInterval(() => {
+      const d = document.documentElement.dataset, r = canvas.getBoundingClientRect();
+      const wide = Math.round(Math.min(r.width, r.height * 16 / 9) * devicePixelRatio);
+      box.textContent = [
+        `output ${canvas.width}x${canvas.height}`,
+        `on screen ${wide}x${Math.round(wide * 9 / 16)} screen pixels: ${wide < canvas.width ? `the screen shows ${Math.round(100 * wide / canvas.width)}% of the output's detail` : 'every pixel of the output shows'}`,
+        `pictures ${d.rastersLarge ?? '?'} of ${d.rastersTotal ?? '?'} at their largest size (${d.rasters ?? 'not started'}), ${d.rastersWaiting ?? 0} waiting for another try${d.rastersGuard ? ', kept small: the page ended early with the large ones' : ''}`,
+        `failed: ${d.rastersFailed || 'none'}`,
+        `decoder: ${typeof VideoDecoder === 'undefined' ? 'video element only, clips cannot change size' : 'WebCodecs'}`,
+      ].join('\n');
+    }, 500);
   }
 
   // the options of the project (a remembered choice takes effect before the first scene loads) and the look of its subtitles
@@ -405,22 +422,45 @@ async function main() {
     });
   }
 
-  // fullscreen takes the frame (picture and transport). Safari on iPhone has no element fullscreen.
+  // fullscreen takes the frame (picture and transport). Safari on iPhone has no element fullscreen: there the frame
+  // fills the window instead (.pl-fill in styles/controls.css). Beside the menu and the transport a phone's picture
+  // gets about as many screen pixels as 0.5x has, so this is where 1x shows, with the phone turned sideways.
   const canFull = typeof frame.requestFullscreen === 'function';
-  btnFull.hidden = !canFull;
-  $('menu-fullscreen').hidden = !canFull;
+  const bar = $('controls');
+  let filled = false, barTimer = 0;
+  const showFull = () => {
+    const on = filled || !!document.fullscreenElement;
+    btnFull.innerHTML = on ? ICON.fsOff : ICON.fsOn;
+    btnFull.setAttribute('aria-label', on ? 'Exit fullscreen' : 'Fullscreen');
+  };
+  /** Nothing hovers on a touch screen: in the filled window the transport shows while the song is paused, and for a moment after a touch. */
+  const wakeBar = () => {
+    if (!filled) return;
+    bar.classList.add('is-shown');
+    clearTimeout(barTimer);
+    barTimer = window.setTimeout(() => {
+      if (audio.playing) bar.classList.remove('is-shown');
+    }, 3000);
+  };
+  const setFill = (on: boolean) => {
+    filled = on;
+    frame.classList.toggle('pl-fill', on);
+    document.documentElement.classList.toggle('pl-filled', on);
+    clearTimeout(barTimer);
+    bar.classList.remove('is-shown');
+    wakeBar();
+    showFull();
+  };
   const toggleFull = () => {
-    if (!canFull) return;
+    if (!canFull) return setFill(!filled);
     if (document.fullscreenElement) void document.exitFullscreen();
     else void frame.requestFullscreen();
   };
   btnFull.addEventListener('click', toggleFull);
   $('menu-fullscreen').addEventListener('click', toggleFull);
-  document.addEventListener('fullscreenchange', () => {
-    btnFull.innerHTML = document.fullscreenElement ? ICON.fsOff : ICON.fsOn;
-    btnFull.setAttribute('aria-label', document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen');
-  });
-  btnFull.innerHTML = ICON.fsOn;
+  document.addEventListener('fullscreenchange', showFull);
+  frame.addEventListener('pointerdown', wakeBar);
+  showFull();
 
   // a click on the picture plays or pauses, a double click toggles fullscreen
   let clickTimer = 0;
@@ -719,6 +759,7 @@ async function main() {
       btnPlay.innerHTML = shownPlaying ? ICON.pause : ICON.play;
       btnPlay.classList.toggle('daw-on', shownPlaying);
       btnPlay.setAttribute('aria-label', shownPlaying ? 'Pause' : 'Play');
+      wakeBar();
     }
     const label = fmt(t);
     if (timeNow.textContent !== label) timeNow.textContent = label;

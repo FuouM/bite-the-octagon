@@ -58,8 +58,63 @@
   .pl-frame:fullscreen {
     background: black;
   }
-  .pl-frame:fullscreen .pl-view {
+  :is(.pl-frame:fullscreen, .pl-frame.pl-fill) .pl-view {
     flex: 1 1 100%;
+  }
+  /* ---- site player, where the browser has no element fullscreen (Safari on iPhone): the frame fills the window.
+     Nothing hovers on a touch screen, so player.ts shows the transport (.is-shown), and a hidden one takes no taps. */
+  .pl-frame.pl-fill {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-sheet);
+    background: black;
+    touch-action: manipulation;
+  }
+  html.pl-filled {
+    overflow: hidden;
+  }
+  .pl-frame.pl-fill .pl-controls {
+    display: block;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-sheet);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.08s ease-in-out;
+  }
+  .pl-frame.pl-fill .pl-controls:is(.is-shown, .is-active) {
+    opacity: 0.96;
+    pointer-events: auto;
+  }
+  .pl-frame.pl-fill .pl-stat {
+    display: block;
+  }
+  @media (orientation: portrait) {
+    .pl-frame.pl-fill .pl-view::after {
+      content: 'Turn the phone sideways for a larger picture';
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 12px;
+      text-align: center;
+      font: var(--font-sm) var(--sw-font-mono);
+      color: white;
+      text-shadow: 0 0 4px black;
+      pointer-events: none;
+      opacity: 0;
+      animation: pl-fill-hint 5s;
+    }
+  }
+  @keyframes pl-fill-hint {
+    0%,
+    70% {
+      opacity: 0.9;
+    }
+    100% {
+      opacity: 0;
+    }
   }
 
   /* ---- studio: the monitor frame. The overlay exists only in fullscreen (the studio has its own transport) */
