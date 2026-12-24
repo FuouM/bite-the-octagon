@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import type { AssetIntra } from './assets';
 import { FSPass, makeRT } from './gl';
+import { SCALE } from './scale';
 import type { SceneCtx } from './scene';
 
 /** intra.json: the index of an intra pack (written by `pve assets intra`). */
@@ -393,8 +394,9 @@ export class Footage {
 
 const opened = new Map<string, Promise<Footage>>();
 
-/** The footage of an intra pack, shared by every layer of the page that shows it. */
-export function openFootage(intra: AssetIntra, name: string): Promise<Footage> {
+/** The footage of an intra pack, shared by every layer of the page that shows it. At the output scale 0.5x, its small pack. */
+export function openFootage(pack: AssetIntra, name: string): Promise<Footage> {
+  const intra = (SCALE < 1 && pack.small) || pack;
   let p = opened.get(intra.stream);
   if (!p) {
     p = (async () => {
@@ -683,13 +685,113 @@ export class FootageLayer {
  * layer reads. For the studio: `pve assets intra <id>`. Write the id as a string literal.
  */
 export async function footageLayer(ctx: SceneCtx, id: string, o: FootageOptions = {}): Promise<FootageLayer> {
+  const footage = await assetFootage(ctx, id);
+  const layer = new FootageLayer(ctx.renderer, footage, { ...o, offset: o.offset ?? ctx.start, end: ctx.end });
+  ctx.beforeFrame((from, to) => layer.prepare(from, to));
+  return layer;
+}
+
+async function assetFootage(ctx: Pick<SceneCtx, 'asset' | 'assetInfo'>, id: string): Promise<Footage> {
   // (ctx.asset refuses an id that the code of the scene does not name: the memo of the studio must see it)
   ctx.asset(id);
   const info = ctx.assetInfo(id);
   if (info.kind !== 'footage') throw new Error(`asset '${id}' is ${info.kind}, not footage`);
   if (!info.intra) throw new Error(`asset '${id}' has no current intra pack: run pve assets intra ${id} (for the web player: bun run site:data)`);
-  const footage = await openFootage(info.intra, `'${id}'`);
-  const layer = new FootageLayer(ctx.renderer, footage, { ...o, offset: o.offset ?? ctx.start, end: ctx.end });
-  ctx.beforeFrame((from, to) => layer.prepare(from, to));
-  return layer;
+  return openFootage(info.intra, `'${id}'`);
+}
+
+/**
+ * The planes of a decoded frame (Footage.planes) `w` x `h` px -> sRGB pixels with straight alpha: the picture that
+ * FootageLayer draws, for a Canvas2D. With `alpha`, the alpha picture is below the colour.
+ */
+export function planesToRgba(b: Uint8Array, w: number, h: number, alpha: boolean, px = new Uint8ClampedArray(w * h * 4)): Uint8ClampedArray<ArrayBuffer> {
+  const ch = alpha ? 2 * h : h, cw = w >> 1, rows = h >> 1, U = w * ch, V = U + cw * (ch >> 1);
+  for (let y = 0, p = 0; y < h; y++) {
+    // chroma sits on the left luma column and between two luma rows: this row takes 3/4 of the near one and 1/4 of the other
+    const near = (y >> 1) * cw, far = Math.min(rows - 1, Math.max(0, (y >> 1) + (y & 1 ? 1 : -1))) * cw;
+    for (let x = 0; x < w; x++, p += 4) {
+      const a = alpha ? Math.min(1, Math.max(0, (b[(y + h) * w + x]! - 1) / 253)) : 1;
+      if (a === 0) { px[p] = px[p + 1] = px[p + 2] = px[p + 3] = 0; continue; }
+      const c0 = x >> 1, c1 = x & 1 ? Math.min(cw - 1, c0 + 1) : c0;
+      const u = (3 * (b[U + near + c0]! + b[U + near + c1]!) + b[U + far + c0]! + b[U + far + c1]!) / 8 - 128;
+      const v = (3 * (b[V + near + c0]! + b[V + near + c1]!) + b[V + far + c0]! + b[V + far + c1]!) / 8 - 128;
+      const l = (b[y * w + x]! - 16) * (255 / 219);
+      px[p] = l + v * (1.5748 * 255 / 224);
+      px[p + 1] = l - u * (0.187324 * 255 / 224) - v * (0.468124 * 255 / 224);
+      px[p + 2] = l + u * (1.8556 * 255 / 224);
+      px[p + 3] = a * 255;
+    }
+  }
+  return px as Uint8ClampedArray<ArrayBuffer>;
+}
+
+/** Bytes of pictures that one FootageFrames may hold. */
+const FRAMES_BYTES = 768 * 2 ** 20;
+
+/** Single frames of a footage asset, all decoded: any of them, in any order and many at once. */
+export interface FootageFrames {
+  /** The size of each picture. It is smaller than the file on the web player at 0.5x: place a picture by these numbers. */
+  readonly width: number;
+  readonly height: number;
+  /** The frame numbers that are loaded, in order. */
+  readonly frames: readonly number[];
+  /** The picture of footage frame `i`, for `drawImage`. Throws for a frame that is not loaded. */
+  image(i: number): ImageBitmap;
+  dispose(): void;
+}
+
+/**
+ * Loads single frames of footage asset `id` (`frames`: their numbers, default all) for a picture that a scene puts
+ * together itself: a puppet of poses, mouths and blinks, or takes that show by cue. Call it in Scene.init. After that
+ * `image(i)` gives any frame at once, so one frame of the video can use many of them. Each picture stays in memory
+ * (8 MB at 1080p): for a take that plays, use `footageLayer`. Write the id as a string literal.
+ */
+export async function footageFrames(ctx: Pick<SceneCtx, 'asset' | 'assetInfo'>, id: string, o: { frames?: readonly number[] } = {}): Promise<FootageFrames> {
+  const footage = await assetFootage(ctx, id), { width, height, alpha, count } = footage;
+  const list = [...new Set(o.frames ?? Array.from({ length: count }, (_, i) => i))].sort((a, b) => a - b);
+  const bad = list.find((i) => !Number.isInteger(i) || i < 0 || i >= count);
+  if (bad !== undefined) throw new Error(`footage '${id}': it has no frame ${bad} (0 to ${count - 1})`);
+  const mb = Math.round((list.length * width * height * 4) / 2 ** 20);
+  if (mb * 2 ** 20 > FRAMES_BYTES) throw new Error(`footage '${id}': ${list.length} frames of ${width}x${height} take ${mb} MB: name the ones you need (frames), cut the file, or use footageLayer`);
+  const images = new Map<number, ImageBitmap>(), holder = {};
+  try {
+    for (let a = 0; a < list.length;) {
+      // the frames of one group (from a key frame up to the next) in one decode
+      const group = Math.floor(list[a]! / footage.index.gop);
+      let b = a + 1;
+      while (b < list.length && Math.floor(list[b]! / footage.index.gop) === group) b++;
+      const part = list.slice(a, b);
+      await footage.need(part, holder);
+      const made = await Promise.all(part.map((i) => createImageBitmap(picture(footage.planes(i), width, height, alpha))));
+      part.forEach((i, k) => images.set(i, made[k]!));
+      a = b;
+    }
+  } finally {
+    footage.release(holder);
+  }
+  return {
+    width, height, frames: list,
+    image(i) {
+      const b = images.get(i);
+      if (!b) throw new Error(`footage '${id}': frame ${i} is not loaded (footageFrames has ${list.length} frames)`);
+      return b;
+    },
+    dispose() {
+      for (const b of images.values()) b.close();
+      images.clear();
+    },
+  };
+}
+
+function picture(b: Uint8Array | ImageBitmap, w: number, h: number, alpha: boolean): ImageData {
+  if (b instanceof Uint8Array) return new ImageData(planesToRgba(b, w, h, alpha), w, h);
+  // (see RGB_FRAG)
+  const c = new OffscreenCanvas(w, b.height).getContext('2d', { willReadFrequently: true })!;
+  c.drawImage(b, 0, 0);
+  const out = c.getImageData(0, 0, w, h);
+  if (alpha) {
+    const low = c.getImageData(0, h, w, h).data;
+    for (let p = 0; p < low.length; p += 4) out.data[p + 3] = low[p + 1] === 0 ? 0 : low[p + 1] === 255 ? 255 : (low[p + 1]! * 219 + 15 * 255) / 253;
+  }
+  return out;
 }

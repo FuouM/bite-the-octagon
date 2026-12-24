@@ -160,12 +160,19 @@ A new video needs its MP3 in the release before the CI can build the site. A pro
 
 ## Footage
 
-A scene that shows footage with `footageLayer` needs no change for the site. `site:data` makes a web pack for each footage asset that a clip uses. It is the intra pack of the studio in a smaller size: at most 1280 px wide, H.264 with crf 23. Three test clips gave 10 to 48 MB for a minute. The files are:
+A scene that shows footage with `footageLayer` or `footageFrames` needs no change for the site. `site:data` makes web packs for each footage asset that a clip uses. A web pack is the intra pack of the studio with a stronger compression. The sizes are:
+
+| Pack | Width | Quality | Used at |
+|---|---|---|---|
+| large | At most 1920 px | crf 16 for footage of 10 seconds or less (the quality of the studio), crf 20 for longer footage | The output scales from 1x |
+| small | 960 px | crf 23 | The output scale 0.5x |
+
+Footage that is 960 px wide or less has no small pack. The page loads one of the two. For a minute of footage, three test clips gave 26 to 122 MB (large) and 14 to 26 MB (small). The files are:
 
 | File | Purpose |
 |---|---|
-| `projects/<id>/site/footage/<asset>.json` | The index of the pack. Commit it. |
-| `projects/<id>/site/<id>.<asset>.h264` | The stream. Git ignores it. It is an asset of the release `site-audio`, as the MP3 is, and the CI downloads it. |
+| `projects/<id>/site/footage/<asset>.json` | The index of the large pack. Commit it. The small pack has `<asset>.small.json`. |
+| `projects/<id>/site/<id>.<asset>.h264` | The stream (`<id>.<asset>.small.h264` for the small pack). Git ignores it. It is an asset of the release `site-audio`, as the MP3 is, and the CI downloads it. |
 
 `pve publish -p <id> --upload` uploads the streams with the MP3. Without it:
 
@@ -177,7 +184,7 @@ gh release upload site-audio projects/<id>/site/<id>.*.h264 --clobber
 - The page downloads only the parts that it plays, in blocks of 256 kB (HTTP range requests, which GitHub Pages answers). A server without range requests sends the whole file.
 - On a slow computer or network the picture shows fewer frames and can be a little behind the sound. The sound does not stop.
 - The page needs WebCodecs in the browser. Without it, a scene with footage does not load, and the page says so. The page prefers the software decoder. A browser without one can use its hardware decoder, whose pixels can differ a little.
-- `site:data` keeps a pack while its footage file is the same. GitHub Pages limits a site to 1 GB.
+- `site:data` keeps a pack while its footage file and the settings of the encode are the same. GitHub Pages limits a site to 1 GB.
 
 ## Build and preview on your machine
 

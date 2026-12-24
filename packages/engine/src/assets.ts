@@ -26,8 +26,10 @@ export interface AssetIntra {
   index: string;
   /** intra.h264: the H.264 stream (key frames every IntraIndex.gop frames); the server answers range requests. */
   stream: string;
-  /** The smaller pack of the static site: it streams over the internet, and any decoder of the browser may play it. */
+  /** A pack of the static site: it streams over the internet, and any decoder of the browser may play it. */
   web?: boolean;
+  /** A smaller pack for the output scale 0.5x (static site only). */
+  small?: AssetIntra;
 }
 
 /** An asset as the page sees it. */

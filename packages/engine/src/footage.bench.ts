@@ -3,6 +3,7 @@
 // copy of its planes, their upload and the YUV to linear RGB pass (the wall time holds the decode). `upload`: a frame that
 // is decoded: the upload and the pass only (what a frame costs when the footage holds a frame over several video frames
 // or the decode ran ahead). `alpha`: as `decode`, for footage with transparency (the coded picture is twice as tall).
+// `picture`: a decoded frame with transparency to the pixels of a Canvas2D picture (footageFrames, once per frame at load).
 // `jump`: a frame at the end of a group with nothing decoded: the decode of the whole group (a seek at its slowest).
 import type * as THREE from 'three';
 import type { Footage, FootageLayer, IntraIndex } from './footage';
@@ -101,6 +102,21 @@ const decodeBench = (id: string, alpha: boolean) =>
 export const bench: EffectBench[] = [
   decodeBench('footage.decode1080', false),
   decodeBench('footage.alpha1080', true),
+  defineBench<{ make: () => unknown }>({
+    id: 'footage.picture1080',
+    kind: 'helper',
+    async setup() {
+      const { planesToRgba } = await import('./footage');
+      // (half of it clear, as a keyed clip)
+      const planes = new Uint8Array(W * H * 3).fill(120), px = new Uint8ClampedArray(W * H * 4);
+      planes.fill(0, W * H, W * H * 1.5);
+      return { make: () => planesToRgba(planes, W, H, true, px) };
+    },
+    run(_, s) {
+      s.make();
+    },
+    dispose() {},
+  }),
   defineBench<FootageBenchState>({
     id: 'footage.jump1080',
     kind: 'helper',

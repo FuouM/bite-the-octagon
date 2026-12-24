@@ -681,6 +681,18 @@ export default class Footage extends Scene {
 - `layer.texture(t)` is a linear RGB texture of the footage size. The layer holds one frame at a time: a second call for another frame draws over the first texture. Make two layers to show two frames at once.
 - The page decodes a frame with WebCodecs (the software decoder). Playback decodes each frame once. A jump decodes from the key frame before the frame, at most 15 frames, and keeps those on the way, so a scrub or a play backwards finds them decoded. In playback each layer knows its next frames, because the frame is a pure function of the song time. The layers decode them up to `ahead` seconds of song before they show (default 1), in the order of use, so a cut, a loop or a play backwards does not wait. `Engine.liveTime` starts the first frame of a clip a second before the clip. H.264 decoding is exact, and a shader converts the planes to RGB. A decode is asynchronous, so the engine decodes before the frame: every caller of `Engine.render` first awaits `Engine.prepare(t)` (the CLI, the exports and the benchmarks do). A live loop (the studio, the player) calls `Engine.liveTime(t)` and renders the song time that it returns: `t`, or null while the frame is not ready, or a time just before `t` when the computer is too slow for every frame. A scene registers its own asynchronous step with `ctx.beforeFrame(hook)`.
 - Transparency: ProRes 4444, QuickTime Animation, and VP8 or VP9 WebM with alpha keep it. The pack holds the alpha as a second picture below the colour, so its frames are twice as tall. `layer.alpha` is true, and the texture has premultiplied colour: draw it with `{ mode: 'normal', premult: false }`.
+- Single frames: `footageFrames(ctx, id, { frames })` loads frames of a file as pictures for `drawImage`. Use it for a picture that the scene puts together itself, such as a puppet with one file of poses and one file of mouths. `image(i)` gives any loaded frame at once, in any order, and one video frame can use many of them. The alpha is in the pictures. Each picture stays in memory (8 MB at 1080p, at most 768 MB for one call), so load only the frames that the scene uses (`frames`, default all). Place a picture by `width` and `height`, because the small web pack has smaller pictures.
+
+```ts
+async init() {
+  this.poses = await footageFrames(this.ctx, 'poses');
+  this.mouths = await footageFrames(this.ctx, 'mouths', { frames: [0, 4, 7] });
+}
+// in render, with the 2D context of a Layer2D:
+c.drawImage(this.poses.image(pose), x, y, w, h);
+c.drawImage(this.mouths.image(mouth), mx, my, mw, mh);
+```
+
 - Colour: HD footage that names no YCbCr matrix is read as BT.709, SD footage as BT.601. HDR footage (PQ, HLG) becomes SDR, with diffuse white at 203 nits and a tone curve for the highlights. Its whites come out a little darker than in an SDR file. This needs an ffmpeg with the `zscale` filter.
 - The post pass changes the colours of footage as it does for each scene. To keep the colours of the file, return `{ ...NO_FILM_POST, tone: 0 }` (`@pve/engine/post`) from `render`.
 - Variable frame rate: when the base rate of the file is only the tick of its clock (such as 1000 fps in a screen recording), the pack gets the lowest usual rate that is not below the average rate.

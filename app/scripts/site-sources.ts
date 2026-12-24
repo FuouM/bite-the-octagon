@@ -25,19 +25,24 @@ export interface SiteManifest {
 }
 
 /**
- * The web pack of a footage asset. The stream is not in git: it is a release asset, as the mix is. Its index
- * (engine IntraIndex) is `footage/<id>.json` beside the manifest, in git.
+ * A web pack of a footage asset: the large one, or the small one for the output scale 0.5x. The stream is not in git:
+ * it is a release asset, as the mix is. Its index (engine IntraIndex) is `footage/<packName>.json` beside the
+ * manifest, in git.
  */
 export interface SiteFootage {
   /** The asset id. */
   id: string;
+  size: 'large' | 'small';
   file: string;
   sha256: string;
   release: string;
-  /** SHA-256 of the footage file, and the version of the encode (SITE_PACK.recipe): the stream is made again when one changes. */
+  /** SHA-256 of the footage file, and the version of the encode (SITE_RECIPE): the stream is made again when one changes. */
   source: string;
   recipe: number;
 }
+
+/** The name of the files of a web pack in the site, without the extension. (An asset id has no dot.) */
+export const packName = (f: Pick<SiteFootage, 'id' | 'size'>) => (f.size === 'small' ? `${f.id}.small` : f.id);
 
 /** The files of the release that the site of a project needs. */
 export const releaseFiles = (m: SiteManifest) => [m.audio, ...(m.footage ?? [])].map(({ file, sha256, release }) => ({ file, sha256, release }));
