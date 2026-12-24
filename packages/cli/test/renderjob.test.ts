@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { probeVideo } from '../src/first-frame';
-import { chunkFrames, encodeVideo, nextChunk, probeEncoder, renderFrames, type RenderManifest } from '../src/render';
+import { chunkFrames, encodeVideo, nextChunk, probeEncoder, renderFrames, runs, type RenderManifest } from '../src/render';
 import { jobSettings, type JobRequest } from '../src/renderjob';
 
 const root = mkdtempSync(path.join(tmpdir(), 'pve-renderjob-'));
@@ -67,6 +67,12 @@ describe('jobSettings (R6)', () => {
 });
 
 describe('the chunks of the workers', () => {
+  test('go over a cut of the edit, but not in a WebCodecs render: each segment file starts with a key frame', () => {
+    const segs = [{ f0: 0, f1: 60, clip: 'a' }, { f0: 60, f1: 98, clip: 'b' }, { f0: 120, f1: 130, clip: 'c' }];
+    expect(runs(segs)).toEqual([[0, 98], [120, 130]]);
+    expect(runs(segs, true)).toEqual([[0, 60], [60, 98], [120, 130]]);
+  });
+
   test('are as long as the reorder buffer allows, from 8 to 32 frames', () => {
     expect(chunkFrames(2, 160)).toBe(32);
     expect(chunkFrames(4, 40)).toBe(10); // 4K with 1 GB
