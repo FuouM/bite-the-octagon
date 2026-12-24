@@ -11,11 +11,13 @@ This repository is a fork of [Probable Video Editor](https://github.com/FuouM/pr
 | `.gitignore` | The song, the site MP3 and the web packs of the footage are in git. The repository has no CI and no release assets, so a clone can build the site. |
 | `bunfig.toml` | `bun test` leaves out the Lyric-Sync copy and the one pve test that reads the videos of pve. |
 | `app/src/ui/apple-audio.ts` | The sound on an iPhone or an iPad (see "iPhone sound"). `app/site/player.ts` picks it there. |
-| `app/site/edition.ts` | A phone opens at 960 x 540. `app/site/boot.ts` imports it first. |
+| `app/site/edition.ts` | A phone opens at 960 x 540, and the menu bar leads to this repository and to `watch.html`. `app/site/boot.ts` imports it first. |
 | `app/public/` | `watch.html` and `bite-the-octagon.webm`, the recording of the player. |
 | Root files | `studio.ts`, `choose.ts`, the `.cmd` launchers, `Notices/`, `webm/`. |
 
 Every other file is the file of pve. Keep it that way: a change to the engine or the player goes to pve first.
+
+The automatic quality of the player (RES: Auto) came from the pve branch `claude/project-thread-cy5ftc` (pull request 47) before pve merged it. When pve merges it, `git merge upstream/main` takes its final form.
 
 ## Take the changes of pve
 
@@ -58,7 +60,11 @@ The video has one scene file, `scenes/cabaret.ts`. The score (`_score.ts`) draws
 3. In the background, the pictures that show next load in the order of the song, from the place where the song is.
 4. The page keeps at most 1408 MB of pictures, which is all of them. A phone keeps 384 MB: the pictures that show soonest stay.
 
-At the output scale 0.5x a picture shows at half its size. A take wider than 960 px has a small web pack of pve. The scene makes the other takes and the backgrounds smaller as they load, so the page holds a quarter of their pixels.
+## Resolution
+
+On a computer RES is on Auto, the automatic quality of pve (see `docs/SITE.md`). It makes the render targets of the engine smaller while the song plays on a slow computer. The cost of this video is its canvas, so `cabaret.ts` draws on a canvas of the size that the player draws now (`liveFactorOf`), and keeps one canvas for each size. A visitor who wants every pixel picks 1x in RES.
+
+A phone opens at 0.5x (960 x 540) and stays there, as before. At the output scale 0.5x a picture shows at half its size. A take wider than 960 px has a small web pack of pve. The scene makes the other takes and the backgrounds smaller as they load, so the page holds a quarter of their pixels.
 
 `tests/octagon-takes.test.ts` runs the score the same way and fails when it draws a picture that no take holds.
 

@@ -3,7 +3,7 @@
 // quantizes it with an ordered dither (so gradients show the dither pattern), can bend it into a CRT, and scales it x3
 // with nearest sampling to the 1920x1080 frame.
 import * as THREE from 'three';
-import { FSPass, SCALE, W, H } from './gl';
+import { FSPass, SCALE, liveFactorOf, W, H } from './gl';
 import { SHOULDER_GLSL } from './post';
 import { LH, LW, col, type Col } from './lit';
 import { TextLayer } from './textlayer';
@@ -341,7 +341,9 @@ export class LitView {
   present(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget, o: Output = {}, text: TextLayer | null = null, x = 0, y = 0, w = W, h = H) {
     this.setOut(renderer, o, text);
     const ph = target.height;
-    const r = { x: x * SCALE, y: ph - (y + h) * SCALE, w: w * SCALE, h: h * SCALE };
+    // (the target can be smaller than the output: the live resolution of a player)
+    const s = SCALE * liveFactorOf(target);
+    const r = { x: x * s, y: ph - (y + h) * s, w: w * s, h: h * s };
     this.out.u.uScreen!.value = 0;
     (this.out.u.uRect!.value as THREE.Vector4).set(r.x, r.y, r.w, r.h);
     this.out.render(renderer, target, false, r);

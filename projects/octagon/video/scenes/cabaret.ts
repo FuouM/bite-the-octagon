@@ -1,7 +1,7 @@
 import type * as THREE from 'three'
 import { footageFrames, openFootage } from '@pve/engine/footage'
 import { Scene, perRenderer, type Frame, type SceneCtx } from '@pve/engine/scene'
-import { Layer2D, SCALE } from '@pve/engine/gl'
+import { Layer2D, SCALE, liveFactorOf } from '@pve/engine/gl'
 import { draw } from './_score'
 import { framePool, nextDraw, surface, type FramePool } from './_frames'
 import { Takes, type Shot, type Source } from './_takes'
@@ -253,7 +253,7 @@ const cache=perRenderer(async ctx=>{
    await each(files,8,async file=>{lib.ims[file]=await picture(ctx.asset('sheets',file))})
  }
  await Promise.all([stills,fonts])
- return {lib,takes,notes,layer:new Layer2D(1920,1080,undefined,{gpu:true})}
+ return {lib,takes,notes,layers:new Map<number,Layer2D>()}
 })
 
 export default class Cabaret extends Scene{
@@ -278,7 +278,12 @@ export default class Cabaret extends Scene{
     })
   }
   override render(f:Frame,out:THREE.WebGLRenderTarget){
-    const {layer,lib,takes}=this.bank
+    const {layers,lib,takes}=this.bank
+    // The cost of this scene is its canvas. So the canvas follows the size that the player draws now (its automatic
+    // quality makes the targets of the engine smaller while the song plays). One canvas for each size stays.
+    const scale=SCALE*liveFactorOf(out)
+    let layer=layers.get(scale)
+    if(!layer)layers.set(scale,layer=new Layer2D(1920,1080,scale,{gpu:true}))
     takes.drawing(f.t)
     nextDraw()
     layer.clear('#100f14')
