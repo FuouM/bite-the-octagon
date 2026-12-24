@@ -100,7 +100,7 @@ export function draw(c:C,L:Library,f:Frame,id:string){
  function disk(x:number,y:number,r:number,color:string,k=1,a=0){oct(x,y,r,a,8,k);paint(color)}
  function plate(file:string,x:number,y:number,w:number,h:number){
    const frame=L.frames[file]
-   if(frame)c.drawImage(frame(),x,y,w,h)
+   if(frame)c.drawImage(frame().image,x,y,w,h)
    else c.drawImage(ims[file],x,y,w,h)
  }
  function bg(n:number,z=1,dx=0,dy=0,r=0,prefix='bg'){
@@ -273,11 +273,11 @@ export function draw(c:C,L:Library,f:Frame,id:string){
  function cut(name:string,i:number,x:number,y:number,h:number,r=0,flip=1){
    const list=db[name],v=name==='j'?jackFrame(i):list[max(0,min(list.length-1,round(i)))],m=h/v.h
    point(x,y,r,flip*m,m)
-   if(name==='vox' && L.puppet)c.drawImage(L.puppet(round(i)),-v.x,-v.y,v.w,v.h)
-   else if(v.frame){
+   const still=name==='vox' && L.puppet?L.puppet(round(i),h<=540):v.frame?.()
+   if(still){
      // Trimmed takes keep their original eye anchors and sign coordinates.
-     const [left,top,width,height]=v.rect??[0,0,v.w,v.h]
-     c.drawImage(v.frame(),left-v.x,top-v.y,width,height)
+     const [left,top,width,height]=v.rect??[0,0,v.w,v.h],[ax,ay,aw,ah]=still.at
+     c.drawImage(still.image,left+ax*width-v.x,top+ay*height-v.y,aw*width,ah*height)
    }else c.drawImage(ims[v.src],v.sx,v.sy,v.sw,v.sh,-v.x,-v.y,v.w,v.h)
    done()
  }
@@ -977,8 +977,6 @@ export function draw(c:C,L:Library,f:Frame,id:string){
      kana(14,0,224,370,306,W,-.14,-400,0,'Fat',13,V)
      kana(14,1,495,639,299,G,-.14,-400,0,'Fat',13,V)
      kana(14,2,1599,540,437,W,.1,400,0,'Fat',13,V)
-     // The octet needs all eight portraits on its first frame. Build one per draw until then.
-     for(let i=0;i<min(8,(t-29.3)*20);i++)L.puppet?.(vox(octet[i],29.9))
    }else{
      const flip=u(31.39,31.95)
      const ctr=960+141*sin(a*.77)*run
