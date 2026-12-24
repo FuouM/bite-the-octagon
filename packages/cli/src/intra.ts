@@ -166,9 +166,12 @@ export function intraGraph(s: SourcePicture, fps: [number, number], width = MAX_
     : `scale=${size}${from}:out_color_matrix=bt709:out_range=tv,format=yuv420p`;
   const rate = `[0:v:0]fps=${fps[0]}/${fps[1]}`;
   if (!s.alpha) return `${rate},${colour}[v]`;
+  // a smaller picture takes the colour of each pixel by its alpha: the colour under the clear pixels (black in a keyed clip)
+  // would make a dark line around the cutout
+  const shrink = s.width > width ? `,scale=iw:ih${from},format=gbrap,premultiply=inplace=1,scale=${size},unpremultiply=inplace=1,format=gbrap` : '';
   // the alpha goes into the luma as it is (0 to 255, no range conversion), below the picture
   const label = 'setparams=range=tv:colorspace=bt709';
-  return `${rate},split[p][q];[p]${colour},${label}[c];[q]alphaextract,scale=${size}:in_range=full:out_range=full,format=yuv420p,${label}[a];[c][a]vstack[v]`;
+  return `${rate}${shrink},split[p][q];[p]${shrink ? colour.replace(from, '') : colour},${label}[c];[q]alphaextract,scale=${size}:in_range=full:out_range=full,format=yuv420p,${label}[a];[c][a]vstack[v]`;
 }
 
 export interface IntraResult {
@@ -245,13 +248,22 @@ function encodePack(a: Asset, src: string, tmp: string, o: { width: number; crf:
   };
 }
 
-/** The pack of the web player (app/scripts/site-data.ts): smaller than the pack of the studio, because the visitor downloads it. */
-export const SITE_PACK = { recipe: 1, width: 1280, crf: 23 };
+/** Version of the web packs. A change to their encode makes a new version. */
+export const SITE_RECIPE = 2;
+/** The sizes of a web pack: `large` for the output scales from 1x, `small` for 0.5x (960x540). */
+export type SiteSize = 'large' | 'small';
+const SITE_WIDTH: Record<SiteSize, number> = { large: MAX_WIDTH, small: 960 };
+/** Footage up to this many seconds keeps the quality of the studio on the web: poses and short takes are a small download. */
+const SHORT = 10;
 
-/** Writes the web pack of footage asset `a` to the file `stream` and gives its index. */
-export function makeSitePack(ref: ProjectRef, a: Asset, stream: string): IntraIndex {
+/** The web packs that footage asset `a` gets: no small one when the footage is small itself. */
+export const siteSizes = (a: Asset): SiteSize[] => ((a.media?.width ?? Infinity) > SITE_WIDTH.small ? ['large', 'small'] : ['large']);
+
+/** Writes a web pack of footage asset `a` (app/scripts/site-data.ts) to the file `stream` and gives its index. */
+export function makeSitePack(ref: ProjectRef, a: Asset, stream: string, size: SiteSize): IntraIndex {
   const tmp = `${stream}.${process.pid}.part`;
-  const index = encodePack(a, sourceFile(ref, a), tmp, SITE_PACK);
+  const crf = size === 'small' ? 23 : (a.media?.duration ?? Infinity) <= SHORT ? 16 : 20;
+  const index = encodePack(a, sourceFile(ref, a), tmp, { width: SITE_WIDTH[size], crf });
   renameSync(tmp, stream);
   return index;
 }

@@ -15,9 +15,9 @@ import { pathToFileURL } from 'node:url';
 import type { SubtitleStyle } from '@pve/engine/options';
 import { projectInputs } from './inputs';
 import { projectDir } from '@pve/core/projects';
-import { siteDir, sourceHashes, type SiteFootage, type SiteManifest } from './site-sources';
+import { packName, siteDir, sourceHashes, type SiteFootage, type SiteManifest } from './site-sources';
 import { buildSubtitles } from './subtitles';
-import { makeSitePack, SITE_PACK } from '../../packages/cli/src/intra';
+import { makeSitePack, SITE_RECIPE, siteSizes } from '../../packages/cli/src/intra';
 import { assetUsage, loadLibrary } from '../../packages/cli/src/library';
 
 /** Tag of the release that holds the audio and the footage of the site. */
@@ -60,20 +60,24 @@ const manifestFile = path.join(out, 'manifest.json');
 
 // the web packs: a pack stays when its footage and the encode are the same, so that its release asset stays valid
 const before = existsSync(manifestFile) ? ((JSON.parse(readFileSync(manifestFile, 'utf8')) as SiteManifest).footage ?? []) : [];
-const indexFile = (asset: string) => path.join(out, 'footage', `${asset}.json`);
-const packs: SiteFootage[] = footage.map((a) => {
-  const file = `${id}.${a.id}.h264`, stream = path.join(out, file);
-  const old = before.find((f) => f.id === a.id);
-  if (!old || old.source !== a.sha256 || old.recipe !== SITE_PACK.recipe || !existsSync(indexFile(a.id)) || !existsSync(stream) || sha(stream) !== old.sha256) {
-    mkdirSync(path.dirname(indexFile(a.id)), { recursive: true });
-    writeFileSync(indexFile(a.id), JSON.stringify(makeSitePack({ id, dir }, a, stream)) + '\n');
+const indexFile = (f: Pick<SiteFootage, 'id' | 'size'>) => path.join(out, 'footage', `${packName(f)}.json`);
+const packs: SiteFootage[] = footage.flatMap((a) => siteSizes(a).map((size) => {
+  const pack = { id: a.id, size }, file = `${id}.${packName(pack)}.h264`, stream = path.join(out, file);
+  const old = before.find((f) => f.id === a.id && f.size === size);
+  if (!old || old.source !== a.sha256 || old.recipe !== SITE_RECIPE || !existsSync(indexFile(pack)) || !existsSync(stream) || sha(stream) !== old.sha256) {
+    mkdirSync(path.dirname(indexFile(pack)), { recursive: true });
+    writeFileSync(indexFile(pack), JSON.stringify(makeSitePack({ id, dir }, a, stream, size)) + '\n');
   }
-  return { id: a.id, file, sha256: sha(stream), release: AUDIO_RELEASE, source: a.sha256, recipe: SITE_PACK.recipe };
-});
-for (const f of before) if (!packs.some((p) => p.id === f.id)) rmSync(indexFile(f.id), { force: true });
-for (const p of packs) {
-  const entry = inputs.library[p.id];
-  if (entry) entry.intra = { index: `data/${id}/footage/${p.id}.json?v=${p.sha256.slice(0, 12)}`, stream: `data/${id}/footage/${p.id}.h264?v=${p.sha256.slice(0, 12)}`, web: true };
+  return { ...pack, file, sha256: sha(stream), release: AUDIO_RELEASE, source: a.sha256, recipe: SITE_RECIPE };
+}));
+for (const f of before) if (!packs.some((p) => packName(p) === packName(f))) rmSync(indexFile(f), { force: true });
+const packUrls = (p: SiteFootage) => {
+  const url = `data/${id}/footage/${packName(p)}`, v = `?v=${p.sha256.slice(0, 12)}`;
+  return { index: `${url}.json${v}`, stream: `${url}.h264${v}`, web: true };
+};
+for (const p of packs.filter((x) => x.size === 'large')) {
+  const entry = inputs.library[p.id], small = packs.find((x) => x.id === p.id && x.size === 'small');
+  if (entry) entry.intra = { ...packUrls(p), ...(small ? { small: packUrls(small) } : {}) };
 }
 let audioEntry: SiteManifest['audio'];
 if (keepAudio) {
@@ -121,4 +125,4 @@ writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
 
 const kb = (f: string) => (statSync(path.join(out, f)).size / 1024).toFixed(0);
 console.log(`projects/${id}/site: inputs.json ${kb('inputs.json')} kB, subtitles.json ${kb('subtitles.json')} kB, ${audioFile} ${(statSync(audio).size / 1048576).toFixed(2)} MB${keepAudio ? ' (kept)' : ''}, ${Object.keys(manifest.sources).length} sources hashed`);
-for (const p of packs) console.log(`footage ${p.id}: site/${p.file} ${(statSync(path.join(out, p.file)).size / 1048576).toFixed(1)} MB (upload it to the release ${p.release})`);
+for (const p of packs) console.log(`footage ${p.id} (${p.size}): site/${p.file} ${(statSync(path.join(out, p.file)).size / 1048576).toFixed(1)} MB (upload it to the release ${p.release})`);

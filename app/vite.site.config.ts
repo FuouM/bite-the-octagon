@@ -18,7 +18,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { REPO, listProjects, projectDir } from '@pve/core/projects';
 import { publicAssetFiles } from '@pve/core/versions';
-import { releaseFiles, siteDir, staleSources, type SiteManifest } from './scripts/site-sources';
+import { packName, releaseFiles, siteDir, staleSources, type SiteManifest } from './scripts/site-sources';
 import { PLAYER_OPTIONS } from './src/ui/soulwindow-options';
 
 const FIRST = 'breaked_neuro';
@@ -61,7 +61,7 @@ function siteData(ids: string[]): Plugin {
         if (stale.length) this.error(`projects/${id}/site/ is older than: ${stale.join(', ')}\nRun bun app/scripts/site-data.ts ${id} and commit projects/${id}/site/.`);
         for (const f of ['inputs.json', 'subtitles.json']) if (!existsSync(path.join(snap, f))) this.error(`projects/${id}/site/${f} is missing: run bun app/scripts/site-data.ts ${id}`);
 
-        for (const f of manifest.footage ?? []) if (!existsSync(path.join(snap, 'footage', `${f.id}.json`))) this.error(`projects/${id}/site/footage/${f.id}.json is missing: run bun app/scripts/site-data.ts ${id}`);
+        for (const f of manifest.footage ?? []) if (!existsSync(path.join(snap, 'footage', `${packName(f)}.json`))) this.error(`projects/${id}/site/footage/${packName(f)}.json is missing: run bun app/scripts/site-data.ts ${id}`);
         for (const f of releaseFiles(manifest)) {
           try {
             releaseFile(snap, f);
@@ -84,8 +84,8 @@ function siteData(ids: string[]): Plugin {
         emit('subtitles.json', readFileSync(path.join(snap, 'subtitles.json')));
         emit('audio.mp3', releaseFile(snap, manifest.audio));
         for (const f of manifest.footage ?? []) {
-          emit(`footage/${f.id}.json`, readFileSync(path.join(snap, 'footage', `${f.id}.json`)));
-          emit(`footage/${f.id}.h264`, releaseFile(snap, f));
+          emit(`footage/${packName(f)}.json`, readFileSync(path.join(snap, 'footage', `${packName(f)}.json`)));
+          emit(`footage/${packName(f)}.h264`, releaseFile(snap, f));
         }
         const cover = existsSync(path.join(snap, 'thumbnail.jpg'));
         if (cover) emit('thumbnail.jpg', readFileSync(path.join(snap, 'thumbnail.jpg')));

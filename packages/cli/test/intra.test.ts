@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { IntraIndex } from '@pve/engine/footage';
 import { assetCacheDir } from '../src/assetcache';
-import { accessUnits, intraCurrent, makeIntra, makeSitePack, makeUsedIntra, packRate } from '../src/intra';
+import { accessUnits, intraCurrent, makeIntra, makeSitePack, makeUsedIntra, packRate, siteSizes } from '../src/intra';
 import { addAssets } from '../src/library';
 import { makeProject } from './fixture';
 
@@ -28,9 +28,12 @@ const footageProject = (rate: string, seconds: number, size: string) => project(
 function firstFrame({ ref, a }: ReturnType<typeof project>) {
   makeIntra(ref, a);
   const folder = assetCacheDir(ref, a.sha256);
-  const { width: w, height: h, alpha } = JSON.parse(readFileSync(path.join(folder, 'intra.json'), 'utf8')) as IntraIndex;
+  return frameOf(JSON.parse(readFileSync(path.join(folder, 'intra.json'), 'utf8')) as IntraIndex, path.join(folder, 'intra.h264'));
+}
+
+function frameOf({ width: w, height: h, alpha }: IntraIndex, stream: string) {
   const coded = alpha ? 2 * h : h;
-  const b = Bun.spawnSync(['ffmpeg', '-v', 'error', '-i', path.join(folder, 'intra.h264'), '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-']).stdout;
+  const b = Bun.spawnSync(['ffmpeg', '-v', 'error', '-i', stream, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-']).stdout;
   expect(b.length).toBe((w * coded * 3) / 2);
   return {
     alpha: alpha === true,
@@ -126,14 +129,32 @@ test('intra pack: opaque footage has no alpha picture', () => {
   expect(firstFrame(footageProject('25', 0.1, '64x48')).alpha).toBe(false);
 });
 
-test('makeSitePack: a smaller pack for the web player, which leaves the pack of the studio alone', () => {
+test('makeSitePack: a large and a small pack for the web player, which leave the pack of the studio alone', () => {
   const { ref, a } = footageProject('25', 0.8, '1600x900');
   const stream = path.join(ref.dir, 'song.clip.h264');
-  const index = makeSitePack(ref, a, stream);
-  expect([index.width, index.height, index.gop, index.frames.length]).toEqual([1280, 720, 15, 20]);
-  const last = index.frames.at(-1)!;
-  expect(readFileSync(stream).length).toBe(last[0] + last[1]);
+  expect(siteSizes(a)).toEqual(['large', 'small']);
+  for (const [size, w, h] of [['large', 1600, 900], ['small', 960, 540]] as const) {
+    const index = makeSitePack(ref, a, stream, size);
+    expect([index.width, index.height, index.gop, index.frames.length]).toEqual([w, h, 15, 20]);
+    const last = index.frames.at(-1)!;
+    expect(readFileSync(stream).length).toBe(last[0] + last[1]);
+  }
   expect(intraCurrent(ref.dir, a.sha256)).toBe(false);
+});
+
+test('makeSitePack: small footage gets one pack', () => {
+  expect(siteSizes(footageProject('25', 0.1, '640x360').a)).toEqual(['large']);
+});
+
+test('makeSitePack: a smaller cutout keeps its colour up to the edge', () => {
+  // stripes of 13 clear black and 13 solid grey pixels, as a keyed clip has them: a plain scale would mix the black in
+  const { ref, a } = project("color=c=gray:s=1920x96:r=25:d=0.08,format=rgba,geq=r='if(lt(mod(X,26),13),0,220)':g='if(lt(mod(X,26),13),0,220)':b='if(lt(mod(X,26),13),0,220)':a='if(lt(mod(X,26),13),0,255)'", ['-c:v', 'qtrle', '-pix_fmt', 'argb'], 'mov');
+  const stream = path.join(ref.dir, 'song.clip.h264');
+  const f = frameOf(makeSitePack(ref, a, stream, 'small'), stream);
+  const edges = [];
+  for (let x = 13; x < 940; x++) if (f.a(x, 24) > 90 && f.a(x, 24) < 200) edges.push(f.rgb(x, 24)[0]!);
+  expect(edges.length).toBeGreaterThan(20);
+  expect(edges.reduce((n, v) => n + v, 0) / edges.length).toBeGreaterThan(195);
 });
 
 test('packRate: a usual rate and a constant rate stay exact, the clock tick of a variable rate does not', () => {

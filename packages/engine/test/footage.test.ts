@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { decodePlan, Footage, framesIn, nextBatch, repeatFrame, splitChroma, webSource, type IntraIndex } from '../src/footage';
+import { decodePlan, Footage, framesIn, nextBatch, planesToRgba, repeatFrame, splitChroma, webSource, type IntraIndex } from '../src/footage';
 
 test('repeatFrame: hold, loop and pingpong on both sides of the part', () => {
   const run = (r: 'hold' | 'loop' | 'pingpong') => [-3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7].map((n) => repeatFrame(n, 4, r));
@@ -136,4 +136,18 @@ test('splitChroma: NV12 chroma to the U plane and the V plane', () => {
   const out = new Uint8Array(6);
   splitChroma(Uint8Array.of(1, 9, 2, 8, 3, 7), out);
   expect([...out]).toEqual([1, 2, 3, 9, 8, 7]);
+});
+
+test('planesToRgba: BT.709 planes to sRGB, with the alpha picture below the colour', () => {
+  // 4x2 px, two chroma columns: red (Y 63, Cb 102, Cr 240) and white. The alpha: solid, clear, half, solid
+  const luma = [63, 63, 235, 235, 63, 63, 235, 235], alpha = [255, 0, 128, 255, 255, 0, 128, 255];
+  const px = planesToRgba(Uint8Array.of(...luma, ...alpha, 102, 128, 128, 128, 240, 128, 128, 128), 4, 2, true);
+  const at = (x: number, y: number) => [...px.slice((y * 4 + x) * 4, (y * 4 + x) * 4 + 4)];
+  for (const y of [0, 1]) {
+    for (const [i, v] of [255, 0, 0, 255].entries()) expect(Math.abs(at(0, y)[i]! - v)).toBeLessThanOrEqual(2);
+    expect(at(1, y)).toEqual([0, 0, 0, 0]);
+    expect(at(2, y)).toEqual([255, 255, 255, 128]);
+    expect(at(3, y)).toEqual([255, 255, 255, 255]);
+  }
+  expect([...planesToRgba(Uint8Array.of(16, 16, 235, 235, 128, 128), 2, 2, false)]).toEqual([0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255]);
 });
