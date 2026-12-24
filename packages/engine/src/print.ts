@@ -98,7 +98,7 @@ void main() {
   vec2 wob = printWander(px, uSeed, uBleed) * step(0.001, uBleed);
   // the edge of a dot is one device px wide
   float soft = min(0.8 / (uCell * PX_SCALE), 0.25);
-  vec3 col = uPaper * (1.0 - uWear * (0.03 - 0.03 * fbm(px * 0.013 + 4.0, 2) + 0.03 * hash12(floor(px))));
+  vec3 col = uPaper * (1.0 - uWear * (0.03 - 0.03 * printMottle(px) + 0.03 * hash12(floor(px))));
   float a[N];
   for (int i = 0; i < N; i++) {
     separate(texture(src, (px + wob - uPlace[i].xy) / size).rgb / uWhite, a);

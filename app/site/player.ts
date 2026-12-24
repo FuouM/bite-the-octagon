@@ -1,7 +1,7 @@
 // The real-time player of the static site: the engine draws each frame in the visitor's browser, the
 // audio clock (Web Audio) sets the song time. Controls: play/pause, seek bar with section ticks, section
 // jumps, volume, loop, speed, video, subtitles (language, word highlight), the options of the project
-// (projects/<id>/video/player.ts), resolution (0.5x, 1x, 2x), fullscreen, the Theme menu and keyboard shortcuts. The look
+// (projects/<id>/video/player.ts), light effects, resolution (0.5x, 1x, 2x), fullscreen, the Theme menu and keyboard shortcuts. The look
 // is SoulWindow (./player.css); so are the transport and its seek bar (.daw-player, timeSeek).
 // Resolution is the engine's output SCALE, which it reads once from the page URL: a change reloads the page
 // at the same song time. A video is a project: the palette is baked into the engine modules, so a change of video
@@ -9,7 +9,7 @@
 import { Assets, type AssetUrl } from '@pve/engine/assets';
 import { Engine, type AdaptiveSampling } from '@pve/engine/engine';
 import type { PlayerOption, SubtitleStyle } from '@pve/engine/options';
-import { PW, PH, SCALE } from '@pve/engine/gl';
+import { PW, PH, SCALE, useLightEffects } from '@pve/engine/gl';
 import { DATA, fetchInputs, projectId, siteProjects, type SiteProject } from '../src/inputs';
 import { loadProject, project } from '../src/project';
 import { lineAt, type SubLine, type SubTrack, type Subtitles } from '../src/subtitles';
@@ -133,6 +133,9 @@ async function main() {
   // the song downloads while the scenes load
   const inputs = await fetchInputs();
   const startAt = Math.max(0, parseFloat(new URLSearchParams(location.search).get('t') ?? '') || 0);
+  // the heavy effects as the film has them, or in their light form (the shaders take it when they are made: a change loads the page again)
+  const light = store.get('effects') === 'light';
+  if (light) useLightEffects();
   let engine: Engine;
   try {
     engine = new Engine(canvas, loadProject, { readable: false });
@@ -329,12 +332,22 @@ async function main() {
   // resolution: the page reloads at the same song time
   const res = $<HTMLSelectElement>('res');
   res.innerHTML = RESOLUTIONS.map((s) => `<option value="${s}"${s === SCALE ? ' selected' : ''}>${s}\u00d7  ${1920 * s}\u00d7${1080 * s}</option>`).join('');
-  res.addEventListener('change', () => {
+  const reloadAt = (scale: string) => {
     const u = new URL(location.href);
     u.searchParams.set('project', id);
-    u.searchParams.set('scale', res.value);
+    u.searchParams.set('scale', scale);
     u.searchParams.set('t', t.toFixed(2));
-    location.assign(u);
+    if (u.href === location.href) location.reload();
+    else location.assign(u);
+  };
+  res.addEventListener('change', () => reloadAt(res.value));
+
+  // effects: remembered, and the page reloads at the same song time
+  const effects = $<HTMLSelectElement>('effects');
+  effects.value = light ? 'light' : 'full';
+  effects.addEventListener('change', () => {
+    store.set('effects', effects.value);
+    reloadAt(String(SCALE));
   });
 
   // ---------------------------------------------------------------- subtitles

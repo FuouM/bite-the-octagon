@@ -24,6 +24,7 @@ The pve rules are in `app/src/ui/styles/` (studio entry `nle.css`) and `app/site
 | Project options (`EN FONT` for god_ish) | See "Project options". |
 | SPEED (`<` and `>`) | 0.5x to 2x. The song plays faster or slower with its pitch. |
 | BLUR | Off, 4 or 12 sub-frames of motion blur. See "Motion blur". |
+| EFFECTS | Full (the default) or Light. See "Light effects". |
 | RES | 0.5x (960 x 540), 1x (1920 x 1080) or 2x (3840 x 2160). |
 | Fullscreen (F, double click on the picture) | Shows the picture and the transport bar full screen. |
 
@@ -33,7 +34,7 @@ In fullscreen the bar is hidden. It shows while the pointer is over the bottom e
 
 The page has a phone layout, `data-layout="mobile"` of SoulWindow. Auto (the default) takes it on a narrow or touch screen. The Theme menu can set Desktop or Mobile. The studio has no phone layout, so `PLAYER_OPTIONS` in `app/src/ui/soulwindow-options.ts` turns it on for the player only.
 
-The page is one column that scrolls: the picture at the width of the screen, the seek bar, the transport, then the other videos. Before Play, the cover is in the place of the picture. The language list, SPEED, BLUR, RES and the project options are in a sheet that the Settings button opens. The buttons of the phone set the volume, so the page shows only Mute.
+The page is one column that scrolls: the picture at the width of the screen, the seek bar, the transport, then the other videos. Before Play, the cover is in the place of the picture. The language list, SPEED, BLUR, EFFECTS, RES and the project options are in a sheet that the Settings button opens. The buttons of the phone set the volume, so the page shows only Mute.
 
 `attachPlayer()` of SoulWindow does the rest, and swfkit's player uses the same code:
 
@@ -109,6 +110,15 @@ Upload each file in YouTube Studio as its own track. Check the track in the play
 A project can offer choices to the viewer. It exports `options` from `projects/<id>/video/player.ts` (type `PlayerOption`, `packages/engine/src/options.ts`). The player shows one list for each option and remembers the choice. `apply` changes the state that the scenes read and names the scenes to load again. The engine loads them again with `Engine.reload`: the old scene draws until the new scene is ready.
 
 `god_ish` has one option, `EN FONT`: the face of the small English text (the glosses and the credit roles, `GLOSS` in `_page.ts`). The calls (Gott ist tot, My God, Do you know?) and the title stay Fraktur, because they are big enough to read. The faces are UnifrakturMaguntia (the film), Pirata One and IM Fell English, all under the SIL Open Font License (`video/assets/type/OFL-*.txt`).
+
+## Light effects
+
+EFFECTS is on Full: each frame is the same as in the rendered video. Light is for slow GPUs. The two heaviest effects of the sample projects take a faster form, and the rest of the picture stays as it is at full size:
+
+- **Print look** (`packages/engine/src/print-fields.ts`; `igaku` and `breaked_neuro`): the soft noise of the print is drawn at half size, and again only when it changes (12 times a second). Drawing, type and screens stay at full size.
+- **JPEG effect** (`packages/engine/src/jpeg-light.ts`; `god_ish`, and a few beats of `igaku`): one re-save of the frame in place of up to three, with the colour in planes of a quarter of the pixels. The blocks keep their size and place.
+
+The player remembers the choice. The shaders take it when they are made (`useLightEffects` in `gl.ts`), so a change loads the page again at the same song time, as RES does. Renders and stills never use it.
 
 ## Resolution
 
