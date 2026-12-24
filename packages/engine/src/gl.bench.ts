@@ -66,6 +66,37 @@ export const bench: EffectBench[] = [
       s.rt.dispose();
     },
   }),
+  // an opaque gpu layer that is the whole scene: straight into the target of the scene
+  defineBench({
+    id: 'layer2d.drawto.gpu',
+    kind: 'helper',
+    async setup({ engine }) {
+      const [{ Layer2D, makeRT, W, H }, { F, font }] = await Promise.all([import('./gl'), import('./type')]);
+      const r = mulberry32(7);
+      return {
+        layer: new Layer2D(W, H, undefined, { gpu: true }),
+        rt: makeRT(),
+        line: longestLine(engine),
+        font: font(F.archivo(100, 700), 72),
+        y: H / 2,
+        boxes: Array.from({ length: 40 }, () => [r() * W, r() * H, 20 + r() * 300, 20 + r() * 200] as const),
+      };
+    },
+    run(_, s) {
+      const L = s.layer, c = L.ctx;
+      L.clear('#100f14');
+      c.fillStyle = 'rgba(232, 226, 212, 0.5)';
+      for (const [x, y, w, h] of s.boxes) c.fillRect(x, y, w, h);
+      c.font = s.font;
+      c.fillStyle = '#e8e2d4';
+      c.fillText(s.line, 80, s.y);
+      L.drawTo(s.rt);
+    },
+    dispose(_, s) {
+      s.layer.dispose();
+      s.rt.dispose();
+    },
+  }),
   defineBench({
     id: 'gl.missing',
     kind: 'helper',
