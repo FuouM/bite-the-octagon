@@ -5,7 +5,7 @@ let original: [string, PropertyDescriptor | undefined][], store: Map<string, str
 const dataset = {} as Record<string, string>;
 function device({ phone = false, search = '' } = {}) {
   store = new Map();
-  page = Object.assign(new EventTarget(), { hidden: false, documentElement: { dataset, hasAttribute: () => true } });
+  page = Object.assign(new EventTarget(), { hidden: false, documentElement: { dataset, hasAttribute: () => false } });
   Object.assign(globalThis, {
     document: page, location: { search }, matchMedia: () => ({ matches: phone }),
     sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
@@ -62,7 +62,7 @@ test('nothing is replaced before playback is ready, and a late picture still is'
   expect(log).toEqual(['a large', 'b large']);
 });
 
-test('changing back while a picture loads ends at the last choice', async () => {
+test('a size that arrives after the visitor chose again never shows', async () => {
   device({ phone: true });
   const { addRaster, fitRasters, startRasters } = await load(), log: string[] = [];
   fitRasters(.5);
@@ -72,13 +72,16 @@ test('changing back while a picture loads ends at the last choice', async () => 
   fitRasters(1);
   fitRasters(.5);
   await settle();
-  expect(log).toEqual(['a large', 'a small']);
+  expect(log).toEqual([]);
+  fitRasters(1);                        // and the choice after that still counts
+  await settle();
+  expect(log).toEqual(['a large', 'b large']);
 });
 
 test('other devices follow the output both ways too', async () => {
   device();
-  const { addRaster, fitRasters, startRasters, startSmall } = await load(), log: string[] = [];
-  expect(startSmall()).toBe(false);     // the page opened at 1x: it loaded the large sizes
+  const { addRaster, fitRasters, startRasters, wantsLarge } = await load(), log: string[] = [];
+  expect(wantsLarge()).toBe(true);      // the page opened at 1x: its clips load in the large sizes at once
   addRaster(picture('a', log, { now: 1 }));
   startRasters();
   await settle();
@@ -94,9 +97,9 @@ test('other devices follow the output both ways too', async () => {
 test('clips=full keeps the large size at 0.5x, on a phone and elsewhere', async () => {
   for (const phone of [false, true]) {
     device({ phone, search: '?clips=full' });
-    const { addRaster, fitRasters, startRasters, startSmall } = await load(), log: string[] = [];
-    expect(startSmall()).toBe(phone);   // a phone still starts small and trades up
+    const { addRaster, fitRasters, startRasters, wantsLarge } = await load(), log: string[] = [];
     fitRasters(.5);
+    expect(wantsLarge()).toBe(true);
     addRaster(picture('a', log));
     startRasters();
     await settle();
@@ -168,7 +171,7 @@ test('a size that did not load is tried again after a pause, without holding up 
     addRaster(picture('steady', log, { at: 5 }));
     startRasters();
     await settle();
-    expect(log.splice(0)).toEqual(['warned', 'steady large']);
+    expect(log.splice(0).sort()).toEqual(['steady large', 'warned']);
     expect(dataset.rastersWaiting).toBe('1');
     await Bun.sleep(45);                // the first pause: it fails once more
     await settle();
@@ -211,4 +214,82 @@ test('after the last pause a size waits for the network or for the visitor', asy
     await settle();
     expect(log).toEqual(['a large']);
   } finally { console.warn = warn; }
+});
+
+test('a clip that is not on the page yet loads in the size of the output, but not after a page that ended early', async () => {
+  device({ phone: true });
+  const first = await load();
+  first.fitRasters(.5);
+  expect(first.wantsLarge()).toBe(false);
+  first.fitRasters(1);
+  expect(first.wantsLarge()).toBe(true);
+  first.largeLoads(1);                  // its first size is a large one: the page is marked while it loads
+  expect(store.size).toBe(1);
+  first.startRasters();
+  await settle();
+  expect(store.size).toBe(1);
+  first.largeLoads(-1);
+
+  const next = await load(), warn = console.warn;
+  console.warn = () => {};
+  try { expect(next.wantsLarge()).toBe(false); } finally { console.warn = warn; }
+  next.fitRasters(1);                   // until the visitor chooses
+  expect(next.wantsLarge()).toBe(true);
+});
+
+test('the turn goes to what the song shows next from where it is, going round to the start', async () => {
+  device();
+  const { addRaster, fitRasters, showsAt, startRasters, stream } = await load(), log: string[] = [];
+  for (const [name, at] of [['opening', 0], ['singer', 3], ['middle', 20], ['finale', 32]] as const) addRaster(picture(name, log, { at, now: 1 }));
+  // The singer comes back all through the song. The others have one stretch each.
+  showsAt('opening', 0, 3);
+  for (const from of [3, 12, 22, 34]) showsAt('singer', from, from + 6);
+  showsAt('middle', 20, 24);
+  showsAt('finale', 32, 41);
+  startRasters();
+  await settle();
+  stream.time = 19;                     // the song is here when the visitor chooses: the middle is about to show
+  fitRasters(.5);
+  await settle();
+  expect(log.splice(0)).toEqual(['middle small', 'singer small', 'finale small', 'opening small']);
+  stream.time = 0;
+  fitRasters(1);
+  await settle();
+  expect(log.splice(0)).toEqual(['opening large', 'singer large', 'middle large', 'finale large']);
+  stream.time = 33;                     // near the end: what is on screen, the longest first. Then the next round
+  fitRasters(.5);
+  await settle();
+  expect(log).toEqual(['finale small', 'singer small', 'opening small', 'middle small']);
+});
+
+test('several clips load at once when there are turns for them, their files fetched ahead, and stills do not wait', async () => {
+  device();
+  const { addRaster, fitRasters, setLanes, startRasters } = await load(), log: string[] = [];
+  let loading = 0, most = 0;
+  const waits: (() => void)[] = [];
+  const slow = (name: string, at: number, light = false) => {
+    const p = picture(name, log, { at, now: 1 });
+    p.sizes[0] = { upTo: .5, fetch: () => { log.push('fetch ' + name); }, load: async () => {
+      if (!light) {
+        most = Math.max(most, ++loading);
+        await new Promise<void>(r => waits.push(r));
+        loading--;
+      }
+      return () => { log.push(name + ' small'); };
+    } } as typeof p.sizes[0];
+    return { ...p, light };
+  };
+  for (const [i, name] of ['a', 'b', 'c', 'd', 'e'].entries()) addRaster(slow(name, i + 2));
+  addRaster(slow('still', 30, true));
+  startRasters();
+  setLanes(2);
+  fitRasters(.5);
+  await Bun.sleep(2);
+  // two decode, the still went past them, and the files of the next two are on their way
+  expect(log.splice(0)).toEqual(['fetch c', 'fetch d', 'still small']);
+  expect(most).toBe(2);
+  while (waits.length) { waits.shift()!(); await Bun.sleep(2); }
+  await settle();
+  expect(log.filter(l => !l.startsWith('fetch'))).toEqual(['a small', 'b small', 'c small', 'd small', 'e small']);
+  expect(most).toBe(2);
 });
