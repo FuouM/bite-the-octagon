@@ -3,23 +3,49 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { IntraIndex } from '@pve/engine/footage';
 import { assetCacheDir } from '../src/assetcache';
-import { accessUnits, intraCurrent, makeIntra } from '../src/intra';
+import { accessUnits, intraCurrent, makeIntra, makeUsedIntra, packRate } from '../src/intra';
 import { addAssets } from '../src/library';
 import { makeProject } from './fixture';
 
 let cleanup: (() => void) | undefined;
 afterEach(() => cleanup?.());
 
-/** A project with footage asset `clip`: `seconds` of testsrc2 at `rate`, `size` px. */
-function footageProject(rate: string, seconds: number, size: string) {
-  const p = makeProject();
+/** A project with footage asset `clip`: the ffmpeg source `graph`, encoded with `args` to a file of type `ext`. */
+function project(graph: string, args: string[], ext = 'mp4', p = makeProject()) {
   cleanup = p.cleanup;
-  const src = path.join(p.dir, 'clip.mp4');
-  const ff = Bun.spawnSync(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=${rate}:duration=${seconds}`, '-pix_fmt', 'yuv420p', src]);
-  expect(ff.exitCode).toBe(0);
+  const src = path.join(p.dir, `clip.${ext}`);
+  const ff = Bun.spawnSync(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', graph, ...args, src]);
+  expect(ff.stderr.toString()).toBe('');
   const ref = { id: 'song', dir: p.dir };
   const [a] = addAssets(ref, [src], { id: 'clip', tags: [] }).added;
   return { ref, a: a! };
+}
+
+/** `seconds` of testsrc2 at `rate`, `size` px. */
+const footageProject = (rate: string, seconds: number, size: string) => project(`testsrc2=size=${size}:rate=${rate}:duration=${seconds}`, ['-pix_fmt', 'yuv420p']);
+
+/** The first frame of the pack of `a` as the page reads it: BT.709 limited range to RGB, and the alpha picture. */
+function firstFrame({ ref, a }: ReturnType<typeof project>) {
+  makeIntra(ref, a);
+  const folder = assetCacheDir(ref, a.sha256);
+  const { width: w, height: h, alpha } = JSON.parse(readFileSync(path.join(folder, 'intra.json'), 'utf8')) as IntraIndex;
+  const coded = alpha ? 2 * h : h;
+  const b = Bun.spawnSync(['ffmpeg', '-v', 'error', '-i', path.join(folder, 'intra.h264'), '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-']).stdout;
+  expect(b.length).toBe((w * coded * 3) / 2);
+  return {
+    alpha: alpha === true,
+    rgb(x: number, y: number) {
+      const c = (y >> 1) * (w >> 1) + (x >> 1);
+      const Y = (b[y * w + x]! - 16) / 219, Cb = (b[w * coded + c]! - 128) / 224, Cr = (b[w * coded * 1.25 + c]! - 128) / 224;
+      return [Y + 1.5748 * Cr, Y - 0.187324 * Cb - 0.468124 * Cr, Y + 1.8556 * Cb].map((v) => Math.round(255 * v));
+    },
+    a: (x: number, y: number) => b[(y + h) * w + x]!,
+  };
+}
+
+/** Every channel of `got` is within `tol` levels of `want`. */
+function near(got: number[], want: number[], tol: number) {
+  expect(got.map((v, i) => Math.abs(v - want[i]!) <= tol), `${got} is not ${want} +-${tol}`).toEqual(want.map(() => true));
 }
 
 test('intra pack: one IDR access unit with SPS and PPS per frame, at the exact rate, odd size made even', () => {
@@ -32,7 +58,7 @@ test('intra pack: one IDR access unit with SPS and PPS per frame, at the exact r
   expect([index.width % 2, index.height % 2]).toEqual([0, 0]);
   expect(index.codec).toMatch(/^avc1\.64[0-9a-f]{4}$/);
   const bytes = new Uint8Array(readFileSync(path.join(folder, 'intra.h264')));
-  const units = accessUnits(bytes);
+  const units = accessUnits([bytes]);
   expect(units.length).toBe(30);
   expect(index.frames.map(([o, n]) => [o, n])).toEqual(units.map((u) => [u.offset, u.length]));
   for (const u of units) expect([7, 8, 5].every((t) => u.nals.includes(t))).toBe(true);
@@ -50,5 +76,69 @@ test('intra pack: a pack of another recipe version is not current and is made ag
   expect(intraCurrent(ref.dir, a.sha256)).toBe(false);
   expect(makeIntra(ref, a).made).toBe(true);
   // the versions of the other files of the folder stay
-  expect(JSON.parse(readFileSync(recipe, 'utf8'))).toEqual({ 'intra.h264': 1, 'intra.json': 1, 'poster.webp': 3 });
+  expect(JSON.parse(readFileSync(recipe, 'utf8'))).toEqual({ 'intra.h264': 2, 'intra.json': 2, 'poster.webp': 3 });
+});
+
+test('intra pack: access units are the same from any chunk size', () => {
+  const { ref, a } = footageProject('25', 0.2, '64x48');
+  makeIntra(ref, a);
+  const bytes = new Uint8Array(readFileSync(path.join(assetCacheDir(ref, a.sha256), 'intra.h264')));
+  const whole = accessUnits([bytes]);
+  expect(whole.length).toBe(5);
+  expect(whole.reduce((n, u) => n + u.length, 0)).toBe(bytes.length);
+  for (const size of [1, 2, 3, 5, 997]) {
+    const chunks = Array.from({ length: Math.ceil(bytes.length / size) }, (_, i) => bytes.subarray(i * size, (i + 1) * size));
+    expect(accessUnits(chunks)).toEqual(whole);
+  }
+});
+
+const RED = 'color=c=0xC83232:s=1280x720:r=30:d=0.1,format=gbrp';
+const YUV709 = 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p';
+
+test('intra pack: HD footage that names no colour matrix is BT.709', () => {
+  const p = project(`${RED},${YUV709},setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown`, ['-crf', '1']);
+  near(firstFrame(p).rgb(640, 360), [200, 50, 50], 2);
+});
+
+const ffmpegHas = (list: string, name: string) => Bun.spawnSync(['ffmpeg', '-hide_banner', list]).stdout.toString().includes(` ${name} `);
+
+test.skipIf(!ffmpegHas('-filters', 'zscale') || !ffmpegHas('-encoders', 'libx265'))('intra pack: HDR footage keeps its hue and stays near its SDR level', () => {
+  const p = project(`${RED},zscale=tin=bt709:pin=bt709:min=gbr:rin=pc:t=arib-std-b67:p=bt2020:m=bt2020nc:r=tv:npl=203,format=yuv420p10le`,
+    ['-c:v', 'libx265', '-x265-params', 'log-level=none:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc', '-crf', '4']);
+  near(firstFrame(p).rgb(640, 360), [200, 50, 50], 12);
+});
+
+// red: solid on the left, half on the right, clear below
+const CUTOUT = "color=c=red:s=320x180:r=30:d=0.1,format=rgba,geq=r=255:g=40:b=40:a='if(lt(X,160),255,128)*lt(Y,90)'";
+
+test.each([
+  ['ProRes 4444', 'mov', ['-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le']],
+  ['VP9 with alpha', 'webm', ['-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-crf', '10', '-b:v', '0']],
+])('intra pack: %s keeps its alpha below the picture', (_, ext, args) => {
+  const f = firstFrame(project(CUTOUT, args, ext));
+  expect(f.alpha).toBe(true);
+  near([f.a(80, 45), f.a(240, 45), f.a(80, 135)], [255, 128, 0], 3);
+  near(f.rgb(80, 45), [255, 40, 40], 8);
+});
+
+test('intra pack: opaque footage has no alpha picture', () => {
+  expect(firstFrame(footageProject('25', 0.1, '64x48')).alpha).toBe(false);
+});
+
+test('packRate: a usual rate and a constant rate stay exact, the clock tick of a variable rate does not', () => {
+  expect(packRate([30000, 1001], true, [2990, 100])).toEqual([30000, 1001]);
+  expect(packRate([1000, 1], false)).toEqual([1000, 1]);
+  expect(packRate([15, 1], false)).toEqual([15, 1]);
+  expect(packRate([1000, 1], true, [30000, 1003])).toEqual([30000, 1001]);
+  expect(packRate([1000, 1], true, [58, 1])).toEqual([60000, 1001]);
+  expect(packRate([90000, 1], true)).toEqual([60, 1]);
+});
+
+test('makeUsedIntra: makes the packs of the clips asked for, and no pack of unused footage', () => {
+  const scene = "export default class Verse { id = 'clip'; }\n";
+  const { ref, a } = project('testsrc2=size=64x48:rate=25:duration=0.2', ['-pix_fmt', 'yuv420p'], 'mp4', makeProject(undefined, { verse: scene }));
+  makeUsedIntra(ref, ['intro']);
+  expect(intraCurrent(ref.dir, a.sha256)).toBe(false);
+  makeUsedIntra(ref, ['verse']);
+  expect(intraCurrent(ref.dir, a.sha256)).toBe(true);
 });

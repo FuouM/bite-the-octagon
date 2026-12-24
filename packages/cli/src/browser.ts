@@ -12,6 +12,7 @@ import type { BenchOptions, BenchPageResult } from '@pve/engine/bench/types';
 import type { AdaptiveSampling } from '@pve/engine/engine';
 import type { CamRecord, Mark, Metric } from '@pve/engine/marks';
 import type { Lyrics } from '@pve/engine/lyrics';
+import { PROJECTS } from '@pve/core/projects';
 import { chromeId, chromeLaunch } from './chrome';
 
 export const ROOT = path.resolve(import.meta.dir, '../../..');
@@ -511,10 +512,15 @@ async function openOnServer(ctx: BrowserContext, url: string, project: string, o
 /**
  * Runs `fn` with pages of `project`. With a render server (`pve serve`, same ANGLE backend and Chrome binary) the pages open in its Chrome
  * on its dev server; else the command starts its own server and Chrome. Releases every page (log first) after, and
- * fails on browser errors of any page. `PVE_NO_SERVE=1`, `url`, `headed` and `gpuCanvas` never use the render server.
+ * fails on browser errors of any page. Makes the missing intra packs of the footage of the clips first. `PVE_NO_SERVE=1`, `url`, `headed` and `gpuCanvas` never use the render server.
  */
 export async function withPages<T>(project: string, o: OpenOptions & { url?: string }, fn: (pages: Pages) => Promise<T>): Promise<T> {
   chromeLaunch(); // a bad PVE_CHROME fails here, before Vite starts
+  // the footage of the clips needs its intra packs before a page asks for them (`only: 'none'` shows no clip)
+  if (o.only !== 'none') {
+    const { makeUsedIntra } = await import('./intra'); // (intra.ts imports the library code, which imports this file)
+    makeUsedIntra({ id: project, dir: path.join(PROJECTS, project) }, o.only?.split(','));
+  }
   const serve = o.url || o.headed || o.gpuCanvas || process.env.PVE_NO_SERVE || process.env.PVE_CHROME_FLAGS ? null : readServe();
   let ctx: BrowserContext | null = null, cdp: Browser | null = null;
   if (serve && serveMatches(serve)) {
