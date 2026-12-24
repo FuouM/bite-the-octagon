@@ -47,6 +47,73 @@ export function rangeSource(url: string): ByteSource {
   };
 }
 
+const BLOCK = 256 * 1024;
+/** Blocks that `webSource` keeps (64 MB), and blocks that it loads ahead of each read. */
+const BLOCKS = 256, BLOCKS_AHEAD = 4;
+
+/**
+ * A ByteSource for a file on the internet, where each request takes long: it reads blocks of 256 kB, keeps them, and
+ * loads the next ones ahead when the reads go on from block to block (a jump loads only what it needs). `size` is the length of the file. A server without range requests sends the whole file once.
+ */
+export function webSource(url: string, size: number, get: typeof fetch = fetch): ByteSource {
+  const blocks = new Map<number, Promise<Uint8Array>>();
+  let whole: Promise<Uint8Array> | null = null;
+  const load = async (k: number): Promise<Uint8Array> => {
+    const from = k * BLOCK, to = Math.min(size, from + BLOCK);
+    if (whole) return (await whole).subarray(from, to);
+    const res = await get(url, { headers: { range: `bytes=${from}-${to - 1}` } });
+    if (res.status !== 206 && res.status !== 200) throw new Error(`footage stream ${url}: HTTP ${res.status}`);
+    if (res.status === 200) {
+      if (whole) await res.body?.cancel();
+      else {
+        const all = whole = res.arrayBuffer().then((b) => new Uint8Array(b));
+        all.catch(() => { whole = null; });
+      }
+      return (await whole).subarray(from, to);
+    }
+    const b = new Uint8Array(await res.arrayBuffer());
+    if (b.length !== to - from) throw new Error(`footage stream ${url}: ${b.length} bytes for a range of ${to - from}`);
+    return b;
+  };
+  const block = (k: number): Promise<Uint8Array> => {
+    // (one more try: a phone loses the network for a moment)
+    const p = blocks.get(k) ?? load(k).catch(() => load(k));
+    blocks.delete(k);
+    blocks.set(k, p); // the last one used goes last
+    p.catch(() => { if (blocks.get(k) === p) blocks.delete(k); });
+    return p;
+  };
+  return async (offset, length) => {
+    const a = Math.floor(offset / BLOCK), b = Math.floor((offset + length - 1) / BLOCK);
+    const list = Array.from({ length: b - a + 1 }, (_, i) => block(a + i));
+    const goesOn = blocks.has(a - 1);
+    for (let k = b + 1; goesOn && k <= b + BLOCKS_AHEAD && k * BLOCK < size; k++) void block(k);
+    for (const k of blocks.keys()) {
+      if (blocks.size <= BLOCKS) break;
+      blocks.delete(k);
+    }
+    const parts = await Promise.all(list), at = offset - a * BLOCK;
+    if (parts.length === 1) return parts[0]!.subarray(at, at + length);
+    const out = new Uint8Array(length);
+    let n = 0;
+    parts.forEach((p, i) => {
+      const q = p.subarray(i ? 0 : at, i === parts.length - 1 ? offset + length - b * BLOCK : undefined);
+      out.set(q, n);
+      n += q.length;
+    });
+    return out;
+  };
+}
+
+/** The interleaved chroma of NV12 (a hardware decoder gives it) -> the U plane, then the V plane. */
+export function splitChroma(uv: Uint8Array, out: Uint8Array) {
+  const n = out.length / 2;
+  for (let i = 0; i < n; i++) {
+    out[i] = uv[2 * i]!;
+    out[n + i] = uv[2 * i + 1]!;
+  }
+}
+
 /** Checks the fields of an intra.json that the page reads. */
 function checkIndex(x: unknown, where: string): IntraIndex {
   const i = x as Partial<IntraIndex>;
@@ -104,11 +171,14 @@ export class Footage {
   readonly codedHeight: number;
   /** Frames kept decoded (the farthest from the frames in use go first), and 4 more for each more layer. More than one `gop`, so a play backwards decodes a group of frames once or twice. */
   keep = 20;
-  private readonly cache = new Map<number, Uint8Array>();
+  /** Planes, or on the web player a picture when the browser only lets the page draw its frames. */
+  private readonly cache = new Map<number, Uint8Array | ImageBitmap>();
   private readonly byPts = new Map<number, number>();
   private decoder: VideoDecoder | null = null;
   /** The last frame that the decoder got: it can go on with the next one. -1: it needs a key frame. */
   private at = -1;
+  /** The decoder holds pictures back until a flush. */
+  private holds = false;
   /** Frames of the batch in the decoder that go into the cache. */
   private readonly waiting = new Map<number, { resolve: () => void; reject: (e: unknown) => void }>();
   private queue: Promise<void> = Promise.resolve();
@@ -122,7 +192,10 @@ export class Footage {
   /** Frames in a batch that has not finished: frame -> the batch. */
   private readonly pending = new Map<number, Promise<void>>();
 
-  constructor(readonly index: IntraIndex, private readonly read: ByteSource, readonly name: string) {
+  /**
+   * `web`: any decoder of the browser may decode (null: only the software decoder, which gives the same pixels everywhere).
+   */
+  constructor(readonly index: IntraIndex, private readonly read: ByteSource, readonly name: string, private readonly web: HardwareAcceleration | null = null) {
     this.width = index.width;
     this.height = index.height;
     this.alpha = index.alpha === true;
@@ -141,7 +214,7 @@ export class Footage {
   has(i: number): boolean { return this.cache.has(i); }
 
   /** The planes of decoded frame `i` (with alpha, of the picture and the alpha below it). Throws when it is not decoded. */
-  planes(i: number): Uint8Array {
+  planes(i: number): Uint8Array | ImageBitmap {
     const b = this.cache.get(i);
     if (!b) throw new Error(`footage ${this.name}: frame ${i} is not decoded: await Engine.prepare(t) before Engine.render(t)`);
     return b;
@@ -227,7 +300,7 @@ export class Footage {
         for (const w of this.waiting.values()) w.reject(err);
       },
     });
-    d.configure({ codec: this.index.codec, codedWidth: this.width, codedHeight: this.codedHeight, hardwareAcceleration: 'prefer-software', optimizeForLatency: true });
+    d.configure({ codec: this.index.codec, codedWidth: this.width, codedHeight: this.codedHeight, hardwareAcceleration: this.web ?? 'prefer-software', optimizeForLatency: true });
     this.decoder = d;
     return d;
   }
@@ -237,11 +310,21 @@ export class Footage {
     try {
       const i = this.byPts.get(frame.timestamp);
       if (i === undefined) throw new Error(`footage ${this.name}: the decoder gave a frame at ${frame.timestamp} us, which the index does not have`);
-      if (frame.format !== 'I420') throw new Error(`footage ${this.name}: the decoder gave ${frame.format} frames, not I420 (run pve assets intra again)`);
+      if (frame.format !== 'I420' && !this.web) throw new Error(`footage ${this.name}: the decoder gave ${frame.format} frames, not I420 (run pve assets intra again)`);
       const w = this.width, h = this.codedHeight, cw = w >> 1, ch = h >> 1;
       if (frame.visibleRect?.width !== w || frame.visibleRect?.height !== h) throw new Error(`footage ${this.name}: frame ${i} is ${frame.visibleRect?.width}x${frame.visibleRect?.height}, the index says ${w}x${h}${this.alpha ? ' (with alpha)' : ''}`);
+      if (frame.format !== 'I420' && frame.format !== 'NV12') {
+        this.cache.set(i, await createImageBitmap(frame));
+        return;
+      }
       const buf = new Uint8Array(w * h + 2 * cw * ch);
-      await frame.copyTo(buf, { layout: [{ offset: 0, stride: w }, { offset: w * h, stride: cw }, { offset: w * h + cw * ch, stride: cw }] });
+      if (frame.format === 'I420') await frame.copyTo(buf, { layout: [{ offset: 0, stride: w }, { offset: w * h, stride: cw }, { offset: w * h + cw * ch, stride: cw }] });
+      else {
+        const nv = new Uint8Array(buf.length);
+        await frame.copyTo(nv, { layout: [{ offset: 0, stride: w }, { offset: w * h, stride: w }] });
+        buf.set(nv.subarray(0, w * h));
+        splitChroma(nv.subarray(w * h), buf.subarray(w * h));
+      }
       this.cache.set(i, buf);
     } finally {
       frame.close();
@@ -266,11 +349,13 @@ export class Footage {
     }
     const done = Promise.all(keep.map((i) => new Promise<void>((resolve, reject) => { this.waiting.set(i, { resolve, reject }); })));
     // A flush makes the next chunk start at a key frame, so playback does not flush: with no B-frames the decoder gives each
-    // picture at once. A decoder that holds pictures back gets a flush after a second.
-    const late = setTimeout(() => { this.at = -1; d.flush().catch(() => {}); }, 1000);
+    // picture at once. A decoder that holds pictures back gets a flush after a second, and from then on after each batch.
+    const flush = () => { this.at = -1; this.holds = true; d.flush().catch(() => {}); };
+    const late = setTimeout(flush, 1000);
     try {
       for (const c of chunks) d.decode(new EncodedVideoChunk({ type: c.i % this.index.gop ? 'delta' : 'key', timestamp: f[c.i]![2], data: c.data }));
       this.at = feed.at(-1)!;
+      if (this.holds) flush();
       await done;
     } catch (e) {
       // start again with a new decoder: this one can be anywhere in the stream
@@ -291,12 +376,18 @@ export class Footage {
     const stay = new Set([...list, ...[...this.held.values()].flat(), ...this.wanted().keys()]), near = [...stay];
     const far = [...this.cache.keys()].filter((i) => !stay.has(i)).map((i) => ({ i, d: Math.min(...near.map((n) => Math.abs(n - i))) }));
     far.sort((a, b) => b.d - a.d);
-    for (const { i } of far.slice(0, this.cache.size - keep)) this.cache.delete(i);
+    for (const { i } of far.slice(0, this.cache.size - keep)) this.drop(i);
+  }
+
+  private drop(i: number) {
+    const b = this.cache.get(i);
+    if (b && !(b instanceof Uint8Array)) b.close();
+    this.cache.delete(i);
   }
 
   close() {
     if (this.decoder && this.decoder.state !== 'closed') this.decoder.close();
-    this.cache.clear();
+    for (const i of [...this.cache.keys()]) this.drop(i);
   }
 }
 
@@ -311,9 +402,13 @@ export function openFootage(intra: AssetIntra, name: string): Promise<Footage> {
       if (!res.ok) throw new Error(`footage ${name}: ${intra.index}: HTTP ${res.status}`);
       const index = checkIndex(await res.json(), `footage ${name}`);
       const codedHeight = index.alpha ? 2 * index.height : index.height;
-      const s = await VideoDecoder.isConfigSupported({ codec: index.codec, codedWidth: index.width, codedHeight, hardwareAcceleration: 'prefer-software' });
-      if (!s.supported) throw new Error(`footage ${name}: this browser has no software decoder for ${index.codec} ${index.width}x${codedHeight}`);
-      return new Footage(index, rangeSource(intra.stream), name);
+      if (typeof VideoDecoder === 'undefined') throw new Error(`footage ${name}: this browser cannot decode single video frames (it has no WebCodecs)`);
+      const can = async (hardwareAcceleration: HardwareAcceleration) => (await VideoDecoder.isConfigSupported({ codec: index.codec, codedWidth: index.width, codedHeight, hardwareAcceleration })).supported === true;
+      const soft = await can('prefer-software');
+      if (!soft && !(intra.web && await can('no-preference'))) throw new Error(`footage ${name}: this browser has no ${intra.web ? '' : 'software '}decoder for ${index.codec} ${index.width}x${codedHeight}`);
+      if (!intra.web) return new Footage(index, rangeSource(intra.stream), name);
+      const last = index.frames.at(-1)!;
+      return new Footage(index, webSource(intra.stream, last[0] + last[1]), name, soft ? 'prefer-software' : 'no-preference');
     })();
     opened.set(intra.stream, p);
     p.catch(() => opened.delete(intra.stream));
@@ -416,6 +511,21 @@ void main() {
   fragColor = vec4(toLinear(clamp(rgb, 0.0, 1.0)) * a, a);
 }`;
 
+/** A picture that the browser converted to RGB (see Footage.cache), row 0 on top -> the same as YUV_FRAG. */
+const RGB_FRAG = /* glsl */ `
+uniform sampler2D tex;
+uniform vec2 size;
+void main() {
+  ivec2 p = ivec2(floor(vec2(vUv.x * size.x, size.y - vUv.y * size.y)));
+  float a = 1.0;
+#ifdef ALPHA
+  // the alpha is luma of the full range, and the browser stretched 16..235 to 0..1 and clipped the rest
+  float g = texelFetch(tex, p + ivec2(0, int(size.y)), 0).g;
+  a = g < 0.002 ? 0.0 : g > 0.998 ? 1.0 : clamp((g * 219.0 + 15.0) / 253.0, 0.0, 1.0);
+#endif
+  fragColor = vec4(toLinear(texelFetch(tex, p, 0).rgb) * a, a);
+}`;
+
 function plane(w: number, h: number): THREE.DataTexture {
   const t = new THREE.DataTexture(new Uint8Array(w * h), w, h, THREE.RedFormat, THREE.UnsignedByteType);
   t.minFilter = THREE.NearestFilter;
@@ -444,6 +554,8 @@ export class FootageLayer {
   private readonly u: THREE.DataTexture;
   private readonly v: THREE.DataTexture;
   private readonly pass: FSPass;
+  /** For pictures in RGB (made when the first one shows). */
+  private rgb: { tex: THREE.Texture<ImageBitmap | null>; pass: FSPass } | null = null;
   private shown = -1;
   /** The end of the last prepared span. */
   private last = NaN;
@@ -521,19 +633,38 @@ export class FootageLayer {
     const i = this.frame(t);
     if (i !== this.shown) {
       const b = this.footage.planes(i), w = this.footage.width, h = this.footage.codedHeight, n = w * h, c = (w >> 1) * (h >> 1);
-      this.y.image.data = b.subarray(0, n);
-      this.u.image.data = b.subarray(n, n + c);
-      this.v.image.data = b.subarray(n + c, n + 2 * c);
-      this.y.needsUpdate = this.u.needsUpdate = this.v.needsUpdate = true;
+      let pass = this.pass;
+      if (b instanceof Uint8Array) {
+        this.y.image.data = b.subarray(0, n);
+        this.u.image.data = b.subarray(n, n + c);
+        this.v.image.data = b.subarray(n + c, n + 2 * c);
+        this.y.needsUpdate = this.u.needsUpdate = this.v.needsUpdate = true;
+      } else {
+        this.rgb ??= this.rgbPass();
+        this.rgb.tex.image = b;
+        this.rgb.tex.needsUpdate = true;
+        pass = this.rgb.pass;
+      }
       const keep = this.renderer.getRenderTarget();
-      this.pass.render(this.renderer, this.rt);
+      pass.render(this.renderer, this.rt);
       this.renderer.setRenderTarget(keep);
       this.shown = i;
     }
     return this.rt.texture;
   }
 
+  private rgbPass() {
+    const tex = new THREE.Texture<ImageBitmap | null>(null);
+    tex.minFilter = tex.magFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.flipY = false;
+    const pass = new FSPass((this.footage.alpha ? '#define ALPHA\n' : '') + RGB_FRAG, { tex: { value: tex }, size: { value: new THREE.Vector2(this.width, this.height) } });
+    return { tex, pass };
+  }
+
   dispose() {
+    this.rgb?.tex.dispose();
+    this.rgb?.pass.dispose();
     clearTimeout(this.rest);
     this.footage.release(this);
     this.rt.dispose();
@@ -556,7 +687,7 @@ export async function footageLayer(ctx: SceneCtx, id: string, o: FootageOptions 
   ctx.asset(id);
   const info = ctx.assetInfo(id);
   if (info.kind !== 'footage') throw new Error(`asset '${id}' is ${info.kind}, not footage`);
-  if (!info.intra) throw new Error(`asset '${id}' has no current intra pack: run pve assets intra ${id} (the static site carries no intra packs)`);
+  if (!info.intra) throw new Error(`asset '${id}' has no current intra pack: run pve assets intra ${id} (for the web player: bun run site:data)`);
   const footage = await openFootage(info.intra, `'${id}'`);
   const layer = new FootageLayer(ctx.renderer, footage, { ...o, offset: o.offset ?? ctx.start, end: ctx.end });
   ctx.beforeFrame((from, to) => layer.prepare(from, to));

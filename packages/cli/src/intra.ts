@@ -155,8 +155,8 @@ export function packRate(fps: [number, number], vfr: boolean, average?: [number,
 const HDR: Record<string, true> = { smpte2084: true, 'arib-std-b67': true };
 
 /** The ffmpeg filter graph of the pack: input 0:v:0, output [v]. */
-export function intraGraph(s: SourcePicture, fps: [number, number]): string {
-  const size = `w='min(${MAX_WIDTH},trunc(iw/2)*2)':h=-2:flags=bicubic`;
+export function intraGraph(s: SourcePicture, fps: [number, number], width = MAX_WIDTH): string {
+  const size = `w='min(${width},trunc(iw/2)*2)':h=-2:flags=bicubic`;
   // ffmpeg reads YCbCr with no matrix as BT.601. HD video with no matrix is BT.709, as every player reads it
   const hd = s.width >= 1280 || s.height > 576;
   const from = !s.matrix && hd && /^(yuv|nv|p0)/.test(s.pixFmt) ? ':in_color_matrix=bt709' : '';
@@ -185,57 +185,53 @@ export interface IntraResult {
   alpha: boolean;
 }
 
-/** Makes the intra pack of footage asset `a` (again with `force`, or when it is not current). */
-export function makeIntra(ref: ProjectRef, a: Asset, o: { force?: boolean } = {}): IntraResult {
-  const fail = (message: string, fix?: string) => new CliError({ rule: 'intra', file: `video/assets/${a.file}`, message: `${a.id}: ${message}`, ...(fix ? { fix } : {}) });
-  if (a.kind !== 'footage') throw fail(`is ${a.kind}, not footage`);
+const failure = (a: Asset, message: string, fix?: string) => new CliError({ rule: 'intra', file: `video/assets/${a.file}`, message: `${a.id}: ${message}`, ...(fix ? { fix } : {}) });
+
+/** The file of footage asset `a`. Throws when `a` cannot have a pack. */
+function sourceFile(ref: ProjectRef, a: Asset): string {
+  if (a.kind !== 'footage') throw failure(a, `is ${a.kind}, not footage`);
   const src = assetPath(ref.dir, a);
-  if (!src || !existsSync(src)) throw fail('the file is missing', a.linked ? `pve assets relink --search <folders> -p ${ref.id}` : `pve assets fetch -p ${ref.id}`);
-  if (!a.media?.fps) throw fail('the library has no frame rate for it', `pve assets refresh ${a.id}`);
-  const folder = assetCacheDir(ref, a.sha256);
-  const rel = path.relative(ref.dir, folder).replaceAll('\\', '/');
-  const stream = path.join(folder, INTRA_STREAM), indexFile = path.join(folder, INTRA_INDEX);
-  if (!o.force && intraCurrent(ref.dir, a.sha256)) {
-    const ix = JSON.parse(readFileSync(indexFile, 'utf8')) as IntraIndex;
-    return { id: a.id, folder: rel, made: false, frames: ix.frames.length, width: ix.width, height: ix.height, fps: ix.fps, bytes: statSync(stream).size, alpha: ix.alpha === true };
-  }
+  if (!src || !existsSync(src)) throw failure(a, 'the file is missing', a.linked ? `pve assets relink --search <folders> -p ${ref.id}` : `pve assets fetch -p ${ref.id}`);
+  if (!a.media?.fps) throw failure(a, 'the library has no frame rate for it', `pve assets refresh ${a.id}`);
+  return src;
+}
+
+/** Encodes `src`, the file of `a`, to the stream `tmp` and gives its index. On an error it leaves no file. */
+function encodePack(a: Asset, src: string, tmp: string, o: { width: number; crf: number }): IntraIndex {
   const pic = sourcePicture(src);
-  if (!pic) throw fail('ffprobe finds no picture in the file');
+  if (!pic) throw failure(a, 'ffprobe finds no picture in the file');
   if (pic.transfer && Object.hasOwn(HDR, pic.transfer) && !/ zscale /.test(Bun.spawnSync(['ffmpeg', '-hide_banner', '-filters']).stdout.toString())) {
-    throw fail(`is HDR (${pic.transfer}), and this ffmpeg has no zscale filter to convert it`, 'install an ffmpeg build with libzimg (the full builds have it)');
+    throw failure(a, `is HDR (${pic.transfer}), and this ffmpeg has no zscale filter to convert it`, 'install an ffmpeg build with libzimg (the full builds have it)');
   }
-  const fps = packRate(a.media.fps, a.media.vfr === true, pic.average);
-  mkdirSync(folder, { recursive: true });
-  // (the process id: two commands can make the same pack at once)
-  const tmp = `${stream}.${process.pid}.part`;
+  const fps = packRate(a.media!.fps!, a.media!.vfr === true, pic.average);
   // the VP8 and VP9 decoders of ffmpeg itself drop the alpha
   const decoder = pic.alpha && (pic.codec === 'vp8' || pic.codec === 'vp9') ? ['-c:v', pic.codec === 'vp8' ? 'libvpx' : 'libvpx-vp9'] : [];
   const ff = Bun.spawnSync([
-    'ffmpeg', '-v', 'error', '-nostdin', '-y', ...decoder, '-i', src, '-filter_complex', intraGraph(pic, fps), '-map', '[v]', '-an', '-sn', '-dn',
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-profile:v', 'high',
+    'ffmpeg', '-v', 'error', '-nostdin', '-y', ...decoder, '-i', src, '-filter_complex', intraGraph(pic, fps, o.width), '-map', '[v]', '-an', '-sn', '-dn',
+    '-c:v', 'libx264', '-preset', 'medium', '-crf', String(o.crf), '-profile:v', 'high',
     '-x264-params', `keyint=${GOP}:min-keyint=${GOP}:scenecut=0:bframes=0:aud=1:repeat-headers=1`,
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-f', 'h264', tmp,
   ]);
   if (ff.exitCode !== 0) {
     rmSync(tmp, { force: true });
-    throw fail(`ffmpeg failed: ${ff.stderr.toString().trim().split('\n').slice(-3).join(' | ')}`);
+    throw failure(a, `ffmpeg failed: ${ff.stderr.toString().trim().split('\n').slice(-3).join(' | ')}`);
   }
   const units = accessUnits(fileChunks(tmp));
   const bad = units.findIndex((u, i) => (i % GOP ? u.nals.includes(5) : ![7, 8, 5].every((n) => u.nals.includes(n))));
   if (!units.length || bad >= 0) {
     rmSync(tmp, { force: true });
-    throw fail(units.length ? `frame ${bad} of the stream ${bad % GOP ? 'is an IDR frame out of place' : 'is not an IDR frame with its own SPS and PPS'}` : 'ffmpeg gave no frames');
+    throw failure(a, units.length ? `frame ${bad} of the stream ${bad % GOP ? 'is an IDR frame out of place' : 'is not an IDR frame with its own SPS and PPS'}` : 'ffmpeg gave no frames');
   }
   const probe = Bun.spawnSync(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', tmp]);
-  if (probe.exitCode !== 0) throw fail('ffprobe cannot read the intra stream');
+  if (probe.exitCode !== 0) throw failure(a, 'ffprobe cannot read the intra stream');
   // (the JSON of ffprobe -show_entries stream=width,height)
   const probed = JSON.parse(probe.stdout.toString()) as { streams?: { width: number; height: number }[] };
   const st = probed.streams?.[0];
-  if (!st) throw fail('ffprobe finds no video stream in the intra stream');
+  if (!st) throw failure(a, 'ffprobe finds no video stream in the intra stream');
   const [head] = fileChunks(tmp, 1 << 16);
   const usPerFrame = (1e6 * fps[1]) / fps[0];
-  const index: IntraIndex = {
+  return {
     v: 1,
     codec: avcCodec(head!),
     width: st.width,
@@ -247,6 +243,33 @@ export function makeIntra(ref: ProjectRef, a: Asset, o: { force?: boolean } = {}
     range: 'tv',
     frames: units.map((u, i) => [u.offset, u.length, Math.round(i * usPerFrame)]),
   };
+}
+
+/** The pack of the web player (app/scripts/site-data.ts): smaller than the pack of the studio, because the visitor downloads it. */
+export const SITE_PACK = { recipe: 1, width: 1280, crf: 23 };
+
+/** Writes the web pack of footage asset `a` to the file `stream` and gives its index. */
+export function makeSitePack(ref: ProjectRef, a: Asset, stream: string): IntraIndex {
+  const tmp = `${stream}.${process.pid}.part`;
+  const index = encodePack(a, sourceFile(ref, a), tmp, SITE_PACK);
+  renameSync(tmp, stream);
+  return index;
+}
+
+/** Makes the intra pack of footage asset `a` (again with `force`, or when it is not current). */
+export function makeIntra(ref: ProjectRef, a: Asset, o: { force?: boolean } = {}): IntraResult {
+  const src = sourceFile(ref, a);
+  const folder = assetCacheDir(ref, a.sha256);
+  const rel = path.relative(ref.dir, folder).replaceAll('\\', '/');
+  const stream = path.join(folder, INTRA_STREAM), indexFile = path.join(folder, INTRA_INDEX);
+  if (!o.force && intraCurrent(ref.dir, a.sha256)) {
+    const ix = JSON.parse(readFileSync(indexFile, 'utf8')) as IntraIndex;
+    return { id: a.id, folder: rel, made: false, frames: ix.frames.length, width: ix.width, height: ix.height, fps: ix.fps, bytes: statSync(stream).size, alpha: ix.alpha === true };
+  }
+  mkdirSync(folder, { recursive: true });
+  // (the process id: two commands can make the same pack at once)
+  const tmp = `${stream}.${process.pid}.part`;
+  const index = encodePack(a, src, tmp, { width: MAX_WIDTH, crf: 16 });
   // the recipe goes last: a pack that stopped half-way is never current
   const recipe = readRecipe(folder);
   delete recipe[INTRA_STREAM];
@@ -255,7 +278,7 @@ export function makeIntra(ref: ProjectRef, a: Asset, o: { force?: boolean } = {}
   renameSync(tmp, stream);
   writeFileSync(indexFile, JSON.stringify(index) + '\n');
   writeFileSync(path.join(folder, RECIPE_FILE), JSON.stringify({ ...readRecipe(folder), [INTRA_STREAM]: INTRA_RECIPE, [INTRA_INDEX]: INTRA_RECIPE }, null, 2) + '\n');
-  return { id: a.id, folder: rel, made: true, frames: index.frames.length, width: index.width, height: index.height, fps, bytes: statSync(stream).size, alpha: pic.alpha };
+  return { id: a.id, folder: rel, made: true, frames: index.frames.length, width: index.width, height: index.height, fps: index.fps, bytes: statSync(stream).size, alpha: index.alpha === true };
 }
 
 /**

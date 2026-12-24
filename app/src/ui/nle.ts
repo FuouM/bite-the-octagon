@@ -556,21 +556,22 @@ export class NleStudio {
       // engine and the canvas: a preview render between its frames would seek the scenes to the playhead and back.
       let renderMs = 0;
       let rendered = false;
-      if (!this.renderDialog.isWebCodecsRendering() && (this.playing || this.t !== this.drawnT || this.engine.generation !== this.drawnGen) && this.engine.liveReady(this.t, 1 / 60)) {
+      const at = !this.renderDialog.isWebCodecsRendering() && (this.playing || this.t !== this.drawnT || this.engine.generation !== this.drawnGen) ? this.engine.liveTime(this.t, 1 / 60) : null;
+      if (at !== null) {
         this.perfGraph.beginFrame();
         const t0 = performance.now();
         // async scene work (decoded video frames): playback does not wait; a paused frame draws again once it is ready
-        const want = this.t;
+        const want = at;
         // (drawnGen -1: that second draw. A reloaded scene has a new generation and starts again.)
         if (this.playing || want !== this.drawnT || (this.drawnGen !== -1 && this.drawnGen !== this.engine.generation)) this.preparedT = -1;
         void this.engine.prepare(want, 1 / 60)?.then(() => {
           if (!this.playing && this.t === want && this.preparedT !== want) { this.preparedT = want; this.drawnGen = -1; }
         });
-        this.engine.render(this.t, 1 / 60);
+        this.engine.render(at, 1 / 60);
         renderMs = performance.now() - t0;
         rendered = true;
         this.renderMsAvg = this.renderMsAvg * 0.85 + renderMs * 0.15;
-        this.drawnT = this.t;
+        this.drawnT = at;
         this.drawnGen = this.engine.generation;
       }
       // a reload of an edited scene may run in the time this frame left over

@@ -26,6 +26,8 @@ export interface AssetIntra {
   index: string;
   /** intra.h264: the H.264 stream (key frames every IntraIndex.gop frames); the server answers range requests. */
   stream: string;
+  /** The smaller pack of the static site: it streams over the internet, and any decoder of the browser may play it. */
+  web?: boolean;
 }
 
 /** An asset as the page sees it. */
@@ -38,7 +40,7 @@ export interface AssetInfo {
   media?: MediaInfo;
   /** The URL of a linked asset (a file outside the project, served by id): it replaces the base URL + path. */
   url?: string;
-  /** Footage only: the intra pack, when it exists and is made by the current recipe. Never on the static site. */
+  /** Footage only: the intra pack, when it exists and is made by the current recipe. On the static site, the web pack (app/scripts/site-data.ts). */
   intra?: AssetIntra;
 }
 

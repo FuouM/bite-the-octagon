@@ -125,16 +125,16 @@ The engine reads its output scale once, from `?scale=` in the page URL. The RES 
 | `app/scripts/site-data.ts` | Writes the snapshot of a project (see below). |
 | `app/scripts/site-sources.ts` | Hashes the files the snapshot is made from. |
 | `app/scripts/subtitles.ts` | Makes the subtitle tracks. |
-| `projects/<id>/site/` | The snapshot: `inputs.json`, `subtitles.json`, `thumbnail.jpg` and `manifest.json` (in git), `<id>.mp3` (not in git). |
+| `projects/<id>/site/` | The snapshot: `inputs.json`, `subtitles.json`, `thumbnail.jpg`, `manifest.json` and `footage/` (in git), `<id>.mp3` and `<id>.<asset>.h264` (not in git). |
 | `.github/workflows/pages.yml` | Builds and deploys the site. |
 
-The build writes `out/site/data/projects.json` (the list of videos) and, for each video, `out/site/data/<id>/`: `inputs.json`, `subtitles.json`, `audio.mp3`, `thumbnail.jpg` and `assets/` (the folder `video/assets/` of the project, which the scenes fetch at run time).
+The build writes `out/site/data/projects.json` (the list of videos) and, for each video, `out/site/data/<id>/`: `inputs.json`, `subtitles.json`, `audio.mp3`, `thumbnail.jpg` and `assets/` (the folder `video/assets/` of the project, which the scenes fetch at run time, without its footage files) and `footage/` (the web packs).
 
 ## The snapshot
 
 The dev server builds the project inputs from the Lyric-Sync song folder. The CI has no Lyric-Sync. So `bun run site:data -- <project>` runs on your machine and writes the same inputs as `projects/<id>/site/inputs.json`. It also writes the subtitles, makes `thumbnail.jpg` from `projects/<id>/out/thumbnail.png` (1280 x 720), encodes the mix as MP3 (192 kbit/s) and writes `manifest.json` with the SHA-256 of every source file and of the MP3.
 
-The site cannot show footage: it carries no intra packs (see "Footage" in `docs/ENGINE.md`). `site-data.ts` fails when a clip of the project uses a footage asset.
+It makes a web pack of each footage asset that a clip uses (see "Footage" below).
 
 Run it again after you change `video/video.json`, `video/assets/`, the timing, the features, the calibrated lyrics or the lyric map. Commit the JSON files and the thumbnail. Scene code needs no snapshot: the build always bundles the current scenes. `--keep-audio` does not encode the mix again. It keeps the MP3 and its manifest entry, so the release asset stays valid.
 
@@ -157,6 +157,27 @@ gh release upload site-audio projects/<id>/site/<id>.mp3 --clobber
 `bun run pve publish -p <id> --upload` does these steps in one command: it runs `site:data`, the gate and the upload, then downloads the release asset again and checks its SHA-256 against `manifest.json`. `--pr` then opens a pull request from one squash commit: the tree of HEAD on `origin/main`, pushed to `release/<id>`. It never pushes the working branch, because a pull request shows every commit of its branch and GitHub keeps the pull request.
 
 A new video needs its MP3 in the release before the CI can build the site. A project whose `video/assets/` is not in git (it has `video/assets.json`, see `docs/AVIUTL.md`) needs those files in its release too: the CI downloads them with `pve assets fetch` before the build.
+
+## Footage
+
+A scene that shows footage with `footageLayer` needs no change for the site. `site:data` makes a web pack for each footage asset that a clip uses. It is the intra pack of the studio in a smaller size: at most 1280 px wide, H.264 with crf 23. Three test clips gave 10 to 48 MB for a minute. The files are:
+
+| File | Purpose |
+|---|---|
+| `projects/<id>/site/footage/<asset>.json` | The index of the pack. Commit it. |
+| `projects/<id>/site/<id>.<asset>.h264` | The stream. Git ignores it. It is an asset of the release `site-audio`, as the MP3 is, and the CI downloads it. |
+
+`pve publish -p <id> --upload` uploads the streams with the MP3. Without it:
+
+```sh
+gh release upload site-audio projects/<id>/site/<id>.*.h264 --clobber
+```
+
+- The pack holds the whole file, also the parts that no clip shows, and the release and the site are public. Cut the file first when a part must not be public. `site:data` refuses footage that is marked private, and linked footage. The source file does not go to the site.
+- The page downloads only the parts that it plays, in blocks of 256 kB (HTTP range requests, which GitHub Pages answers). A server without range requests sends the whole file.
+- On a slow computer or network the picture shows fewer frames and can be a little behind the sound. The sound does not stop.
+- The page needs WebCodecs in the browser. Without it, a scene with footage does not load, and the page says so. The page prefers the software decoder. A browser without one can use its hardware decoder, whose pixels can differ a little.
+- `site:data` keeps a pack while its footage file is the same. GitHub Pages limits a site to 1 GB.
 
 ## Build and preview on your machine
 

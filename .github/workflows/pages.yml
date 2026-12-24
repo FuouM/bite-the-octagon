@@ -1,7 +1,7 @@
 # Deploys the real-time player (app/site) to GitHub Pages. Nothing is rendered: the page runs the engine in
 # the visitor's browser, so a build is `vite build` (a few seconds), not a video render.
 # It runs only when something the page is made of changes (see `paths`).
-# The audio is the asset of the release `site-audio`, not a file in git (app/scripts/site-data.ts).
+# The audio and the web packs of footage are assets of the release `site-audio`, not files in git (app/scripts/site-data.ts).
 name: Pages
 
 on:
@@ -44,15 +44,15 @@ jobs:
           echo '{ "name": "lyricsync", "version": "0.0.0", "private": true }' > "$RUNNER_TEMP/lyricsync/package.json"
           (cd "$RUNNER_TEMP/lyricsync" && bun link)
           bun install --frozen-lockfile
-      - name: Download the audio
+      - name: Download the audio and the footage
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/audio"
           for m in projects/*/site/manifest.json; do
-            file=$(bun -e "console.log(JSON.parse(require('fs').readFileSync('$m','utf8')).audio.file)")
-            tag=$(bun -e "console.log(JSON.parse(require('fs').readFileSync('$m','utf8')).audio.release)")
-            gh release download "$tag" --pattern "$file" --dir "$RUNNER_TEMP/audio" --clobber
+            bun -e "const m = JSON.parse(require('fs').readFileSync('$m','utf8')); for (const f of [m.audio, ...(m.footage ?? [])]) console.log(f.release, f.file)" | while read -r tag file; do
+              gh release download "$tag" --pattern "$file" --dir "$RUNNER_TEMP/audio" --clobber
+            done
           done
           echo "PVE_SITE_AUDIO_DIR=$RUNNER_TEMP/audio" >> "$GITHUB_ENV"
       # a project whose video/assets/ is not in git lists it in video/assets.json: download it from its release and check
