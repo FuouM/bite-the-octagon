@@ -325,6 +325,8 @@ export function scaleContext2D(c: CanvasRenderingContext2D, s: number) {
 }
 
 let layerRenderer: THREE.WebGLRenderer | null = null;
+/** For Layer2D.drawTo of a layer that cannot go to its target in one pass. */
+let layerComp: Compositor | null = null;
 /** Engine: the renderer that `Layer2D` layers with `gpu: true` decode on. */
 export function setLayerRenderer(r: THREE.WebGLRenderer) {
   layerRenderer = r;
@@ -344,6 +346,9 @@ void main() {
   vec3 c = v.a > 0.0 ? clamp(v.rgb / v.a, 0.0, 1.0) : vec3(0.0);
 #endif
   c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+#if defined(DIRECT) && !defined(PREMUL)
+  c *= v.a;
+#endif
   fragColor = vec4(c, v.a);
 }`;
 
@@ -369,7 +374,7 @@ export class Layer2D {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   texture: THREE.Texture;
-  private gpu: { raw: THREE.CanvasTexture; rt: THREE.WebGLRenderTarget; pass: FSPass } | null = null;
+  private gpu: { raw: THREE.CanvasTexture; rt: THREE.WebGLRenderTarget; pass: FSPass; premultiplied: boolean; direct?: FSPass } | null = null;
   /** `scale`: backing px per drawing px (default SCALE; pass 1 for a deliberately low-res layer, e.g. a soft glow). */
   constructor(public w = W, public h = H, scale = SCALE, o: { gpu?: boolean; premultiplied?: boolean; readback?: boolean } = {}) {
     this.canvas = document.createElement('canvas');
@@ -385,7 +390,7 @@ export class Layer2D {
       raw.magFilter = THREE.NearestFilter;
       raw.generateMipmaps = false;
       const rt = new THREE.WebGLRenderTarget(this.canvas.width, this.canvas.height, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-      this.gpu = { raw, rt, pass: new FSPass((o.premultiplied ? '#define PREMUL\n' : '') + LAYER_DECODE, { raw: { value: raw } }) };
+      this.gpu = { raw, rt, pass: new FSPass((o.premultiplied ? '#define PREMUL\n' : '') + LAYER_DECODE, { raw: { value: raw } }), premultiplied: o.premultiplied === true };
       this.texture = rt.texture;
       return;
     }
@@ -419,9 +424,26 @@ export class Layer2D {
     layerRenderer.setRenderTarget(prev);
     return this.texture;
   }
+  /**
+   * Draws the canvas over all of `out`, as `comp.draw(renderer, layer.upload(), out, { mode: 'replace' })` does, for a scene
+   * that is this one layer. A `gpu` canvas of the size of `out` goes there in one pass, without the target of the layer
+   * (16 MB at 1080p). It rounds to half floats once and not twice: a few hundred pixels of a frame differ by 1 level.
+   */
+  drawTo(out: THREE.WebGLRenderTarget) {
+    if (!layerRenderer) throw new Error('Layer2D: drawTo needs the engine renderer (setLayerRenderer)');
+    const g = this.gpu;
+    if (g && out.width === this.canvas.width && out.height === this.canvas.height) {
+      g.raw.needsUpdate = true;
+      g.direct ??= new FSPass(`#define DIRECT\n${g.premultiplied ? '#define PREMUL\n' : ''}${LAYER_DECODE}`, { raw: { value: g.raw } });
+      g.direct.render(layerRenderer, out);
+      return;
+    }
+    (layerComp ??= new Compositor()).draw(layerRenderer, this.upload(), out, { mode: 'replace', premult: !g?.premultiplied });
+  }
   dispose() {
     this.texture.dispose();
     if (this.gpu) {
+      this.gpu.direct?.dispose();
       this.gpu.raw.dispose();
       this.gpu.rt.dispose();
       this.gpu.pass.dispose();

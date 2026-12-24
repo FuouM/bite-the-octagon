@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { decodePlan, Footage, framesIn, nextBatch, planesToRgba, repeatFrame, splitChroma, webSource, type IntraIndex } from '../src/footage';
+import { decodePlan, Footage, framesIn, nextBatch, repeatFrame, splitChroma, webSource, type IntraIndex } from '../src/footage';
+import { opaqueBox, planesToRgba } from '../src/footagepixels';
 
 test('repeatFrame: hold, loop and pingpong on both sides of the part', () => {
   const run = (r: 'hold' | 'loop' | 'pingpong') => [-3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7].map((n) => repeatFrame(n, 4, r));
@@ -150,4 +151,14 @@ test('planesToRgba: BT.709 planes to sRGB, with the alpha picture below the colo
     expect(at(3, y)).toEqual([255, 255, 255, 255]);
   }
   expect([...planesToRgba(Uint8Array.of(16, 16, 235, 235, 128, 128), 2, 2, false)]).toEqual([0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255]);
+});
+
+test('opaqueBox: the part that shows, with clear pixels round it inside the picture', () => {
+  const px = new Uint8ClampedArray(8 * 6 * 4);
+  expect(opaqueBox(px, 8, 6)).toEqual({ x: 0, y: 0, w: 2, h: 2 });
+  for (const [x, y] of [[2, 1], [5, 3], [3, 4]] as const) px[(y * 8 + x) * 4 + 3] = 2;
+  px[3] = 1;
+  expect(opaqueBox(px, 8, 6)).toEqual({ x: 2, y: 0, w: 4, h: 6 });
+  expect(opaqueBox(px, 8, 6, 1)).toEqual({ x: 0, y: 0, w: 8, h: 6 });
+  expect(opaqueBox(px, 8, 6, 9)).toEqual({ x: 0, y: 0, w: 8, h: 6 });
 });
