@@ -75,10 +75,27 @@ test('changing back while a picture loads ends at the last choice', async () => 
   expect(log).toEqual(['a large', 'a small']);
 });
 
-test('other devices, and a phone with clips=full, use the large size at 0.5x', async () => {
-  for (const options of [{}, { phone: true, search: '?clips=full' }]) {
-    device(options);
-    const { addRaster, fitRasters, startRasters } = await load(), log: string[] = [];
+test('other devices follow the output both ways too', async () => {
+  device();
+  const { addRaster, fitRasters, startRasters, startSmall } = await load(), log: string[] = [];
+  expect(startSmall()).toBe(false);     // the page opened at 1x: it loaded the large sizes
+  addRaster(picture('a', log, { now: 1 }));
+  startRasters();
+  await settle();
+  expect(log).toEqual([]);
+  fitRasters(.5);
+  await settle();
+  expect(log.splice(0)).toEqual(['a small']);
+  fitRasters(1);
+  await settle();
+  expect(log).toEqual(['a large']);
+});
+
+test('clips=full keeps the large size at 0.5x, on a phone and elsewhere', async () => {
+  for (const phone of [false, true]) {
+    device({ phone, search: '?clips=full' });
+    const { addRaster, fitRasters, startRasters, startSmall } = await load(), log: string[] = [];
+    expect(startSmall()).toBe(phone);   // a phone still starts small and trades up
     fitRasters(.5);
     addRaster(picture('a', log));
     startRasters();

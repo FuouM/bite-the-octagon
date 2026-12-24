@@ -1,6 +1,6 @@
 // The static player uses the actual VP9 takes. The studio keeps full-resolution
 // source cells for exports. The scene still chooses the cell on every draw.
-import {addRaster,mobile,startRasters,stream} from './rasters';
+import {addRaster,mobile,startRasters,startSmall,stream} from './rasters';
 import {packets,matte,cut,deadline,type Clip,type Cutout,type Decoded,type Job,type Matte,type Packet,type Reply,type SheetSize} from './clip-frames';
 
 export type Atlas = {canvas:HTMLCanvasElement; getFrame?:FramePool; bytes?:number; cols:number; w:number; h:number};
@@ -266,8 +266,8 @@ function request(file:string){
   return inFlight.get(file)!;
 }
 type Entry=[key:string,sizes:Clip[],at:number];
-/** Phones load the small size before Play, other devices the large one. */
-const first=([,list]:Entry)=>mobile()?list[0]!:list.at(-1)!;
+/** Phones, and other devices at 0.5x, load the small size before Play. The rest load the large one. */
+const first=([,list]:Entry)=>startSmall()?list[0]!:list.at(-1)!;
 let plan:Promise<Entry[]>|undefined;
 let preview:HTMLImageElement|undefined;
 function image(file:string){

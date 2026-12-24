@@ -54,8 +54,12 @@ function forget(){
   for(const r of rasters)r.failed=r.tries=r.retryAt=undefined;
 }
 
-// A large screen shows the difference even at 0.5x, so only phones go below the sizes for 1x. ?clips=full lifts that.
-const least=()=>!mobile() || new URLSearchParams(location.search).get('clips')==='full' ? 1 : 0;
+// The output decides on every device: 0.5x is for a device that struggles, so it also gets the pictures that cost less.
+// ?clips=full asks for the sizes of 1x at any output.
+const full=()=>new URLSearchParams(location.search).get('clips')==='full';
+const least=()=>full()?1:0;
+/** The page loads the small sizes first: a phone always (it trades up once playback is ready), other devices at a small output. */
+export const startSmall=()=>mobile() || (SCALE<=.5 && !full());
 function suits({sizes}:Raster){
   const want=crashed?0:Math.max(output,least()), i=sizes.findIndex(s=>want<=s.upTo);
   return i<0?sizes.length-1:i;
