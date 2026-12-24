@@ -83,5 +83,6 @@ export const BENCH: readonly EffectBench[] = [...post, ...engine, ...tiles, ...r
  *  `figure/ink` holds the ink context of a figure draw (no drawing of its own), `figure/proportions` the type of the
  *  numbers of a body (no code), `figure/part` the part contract (types only). `swf/movie` finds a movie folder. `swf/symbols` draws only the board of
  *  `pve swf symbols`. The Flash player and its renderers are in the package swfkit: its benches (swfkit/bench) run
- *  here through `swf/kit.bench`. */
-export const NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part', 'figure/proportions', 'lyrics', 'marks', 'memo', 'options', 'pae/cuts', 'pae/movies', 'palette', 'props', 'rig', 'scale', 'scene', 'skew', 'swf/movie', 'swf/symbols', 'typing', 'util'] as const;
+ *  here through `swf/kit.bench`. `footagepicture`, `footagepixels` and its worker make the pictures of footageFrames:
+ *  `footage.picture1080` measures them. */
+export const NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part', 'figure/proportions', 'footagepicture', 'footagepixels', 'footagepixels.worker', 'lyrics', 'marks', 'memo', 'options', 'pae/cuts', 'pae/movies', 'palette', 'props', 'rig', 'scale', 'scene', 'skew', 'swf/movie', 'swf/symbols', 'typing', 'util'] as const;
