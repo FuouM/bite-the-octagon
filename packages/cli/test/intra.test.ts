@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { IntraIndex } from '@pve/engine/footage';
 import { assetCacheDir } from '../src/assetcache';
-import { accessUnits, intraCurrent, makeIntra, makeUsedIntra, packRate } from '../src/intra';
+import { accessUnits, intraCurrent, makeIntra, makeSitePack, makeUsedIntra, packRate } from '../src/intra';
 import { addAssets } from '../src/library';
 import { makeProject } from './fixture';
 
@@ -124,6 +124,16 @@ test.each([
 
 test('intra pack: opaque footage has no alpha picture', () => {
   expect(firstFrame(footageProject('25', 0.1, '64x48')).alpha).toBe(false);
+});
+
+test('makeSitePack: a smaller pack for the web player, which leaves the pack of the studio alone', () => {
+  const { ref, a } = footageProject('25', 0.8, '1600x900');
+  const stream = path.join(ref.dir, 'song.clip.h264');
+  const index = makeSitePack(ref, a, stream);
+  expect([index.width, index.height, index.gop, index.frames.length]).toEqual([1280, 720, 15, 20]);
+  const last = index.frames.at(-1)!;
+  expect(readFileSync(stream).length).toBe(last[0] + last[1]);
+  expect(intraCurrent(ref.dir, a.sha256)).toBe(false);
 });
 
 test('packRate: a usual rate and a constant rate stay exact, the clock tick of a variable rate does not', () => {

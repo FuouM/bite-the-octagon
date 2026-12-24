@@ -142,7 +142,7 @@ export function assetHash(dir: string, file: string, set: boolean): string {
 /**
  * The files of video/assets/ (paths relative to it, with `/`) that may go to the public static site: the engine files
  * (palette.json, fonts/) and the files of the library's assets that are neither private nor linked. A file that no
- * asset holds does not go: a scene can only reach a file through its id.
+ * asset holds does not go: a scene can only reach a file through its id. Footage files do not go: the site has web packs.
  */
 export function publicAssetFiles(dir: string): string[] {
   const assetsDir = path.join(dir, 'video/assets');
@@ -153,7 +153,7 @@ export function publicAssetFiles(dir: string): string[] {
     if (existsSync(p)) out.push(...(statSync(p).isDirectory() ? files(p).map(rel) : [name]));
   }
   for (const a of readLibrary(dir).assets) {
-    if (a.rights?.private || a.linked) continue;
+    if (a.rights?.private || a.linked || a.kind === 'footage') continue;
     if (a.kind === 'set') out.push(...setFiles(dir, a.file).map((f) => `${a.file}/${f}`));
     else out.push(a.file);
   }

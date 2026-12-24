@@ -20,7 +20,27 @@ export interface SiteManifest {
    * name) that CI downloads, and `sha256` ties it to this snapshot.
    */
   audio: { file: string; duration: number; sha256: string; release: string };
+  /** The web packs of the footage that the clips use (absent: none). */
+  footage?: SiteFootage[];
 }
+
+/**
+ * The web pack of a footage asset. The stream is not in git: it is a release asset, as the mix is. Its index
+ * (engine IntraIndex) is `footage/<id>.json` beside the manifest, in git.
+ */
+export interface SiteFootage {
+  /** The asset id. */
+  id: string;
+  file: string;
+  sha256: string;
+  release: string;
+  /** SHA-256 of the footage file, and the version of the encode (SITE_PACK.recipe): the stream is made again when one changes. */
+  source: string;
+  recipe: number;
+}
+
+/** The files of the release that the site of a project needs. */
+export const releaseFiles = (m: SiteManifest) => [m.audio, ...(m.footage ?? [])].map(({ file, sha256, release }) => ({ file, sha256, release }));
 
 /** The folder of the snapshot of project `dir`: inputs.json, subtitles.json, thumbnail.jpg and manifest.json (and the local copy of the MP3). */
 export const siteDir = (dir: string) => path.join(dir, 'site');

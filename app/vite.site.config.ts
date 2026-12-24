@@ -4,12 +4,12 @@
 // in the visitor's browser, so the build only bundles the engine and the projects' scenes. The inputs come from a
 // committed snapshot per project (scripts/site-data.ts) because the build has no Lyric-Sync; the build fails when a
 // source file changed after its snapshot.
-// The audio is not in git. It is the release asset named in the manifest: the CI downloads each one into a folder and
+// The audio and the web packs of footage are not in git. The audio is the release asset named in the manifest: the CI downloads each one into a folder and
 // sets PVE_SITE_AUDIO_DIR to it (default: the local copy in projects/<id>/site/). The build checks its SHA-256.
 // A release asset cannot be fetched from the page (no CORS headers), so the build copies it to the site.
 //
 // Output: out/site/ (index.html, assets/, fonts/, data/projects.json, and per project data/<id>/: inputs.json,
-// subtitles.json, audio.mp3, thumbnail.jpg, assets/ = the project's video/assets/).
+// subtitles.json, audio.mp3, thumbnail.jpg, assets/ = the project's video/assets/, footage/ = the web packs of its footage).
 // PVE_SITE_BASE sets the URL path of the site (default ./: works under any path, e.g. /<repo>/).
 import { defineConfig, type Plugin } from 'vite';
 import { soulwindow } from 'soulwindow/vite';
@@ -18,7 +18,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { REPO, listProjects, projectDir } from '@pve/core/projects';
 import { publicAssetFiles } from '@pve/core/versions';
-import { siteDir, staleSources, type SiteManifest } from './scripts/site-sources';
+import { releaseFiles, siteDir, staleSources, type SiteManifest } from './scripts/site-sources';
 import { PLAYER_OPTIONS } from './src/ui/soulwindow-options';
 
 const FIRST = 'breaked_neuro';
@@ -35,9 +35,18 @@ function files(root: string, rel = ''): string[] {
   return readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(root, `${rel}${e.name}/`) : [`${rel}${e.name}`]));
 }
 
+/** The release file `f` of the snapshot `snap`. Throws when it is missing or is not the file of the manifest. */
+function releaseFile(snap: string, f: { file: string; sha256: string; release: string }): Buffer {
+  const at = path.join(process.env.PVE_SITE_AUDIO_DIR ?? snap, f.file);
+  if (!existsSync(at)) throw new Error(`no file at ${at}: download ${f.file} from the release ${f.release}, or set PVE_SITE_AUDIO_DIR`);
+  const buf = readFileSync(at);
+  const sha = createHash('sha256').update(buf).digest('hex');
+  if (sha !== f.sha256) throw new Error(`${at} is not the file of the snapshot (SHA-256 ${sha}, manifest ${f.sha256}): upload the file site-data.ts wrote`);
+  return buf;
+}
+
 /** Emits each project's snapshot as data/<id>/ and the list data/projects.json, after checking that each snapshot is current. */
 function siteData(ids: string[]): Plugin {
-  const audio = new Map<string, Buffer>();
   return {
     name: 'pve-site-data',
     buildStart() {
@@ -52,12 +61,14 @@ function siteData(ids: string[]): Plugin {
         if (stale.length) this.error(`projects/${id}/site/ is older than: ${stale.join(', ')}\nRun bun app/scripts/site-data.ts ${id} and commit projects/${id}/site/.`);
         for (const f of ['inputs.json', 'subtitles.json']) if (!existsSync(path.join(snap, f))) this.error(`projects/${id}/site/${f} is missing: run bun app/scripts/site-data.ts ${id}`);
 
-        const audioPath = path.join(process.env.PVE_SITE_AUDIO_DIR ?? snap, manifest.audio.file);
-        if (!existsSync(audioPath)) this.error(`no audio at ${audioPath}: download ${manifest.audio.file} from the release ${manifest.audio.release}, or set PVE_SITE_AUDIO_DIR`);
-        const buf = readFileSync(audioPath);
-        const sha = createHash('sha256').update(buf).digest('hex');
-        if (sha !== manifest.audio.sha256) this.error(`${audioPath} is not the audio of the snapshot (SHA-256 ${sha}, manifest ${manifest.audio.sha256}): upload the file site-data.ts wrote`);
-        audio.set(id, buf);
+        for (const f of manifest.footage ?? []) if (!existsSync(path.join(snap, 'footage', `${f.id}.json`))) this.error(`projects/${id}/site/footage/${f.id}.json is missing: run bun app/scripts/site-data.ts ${id}`);
+        for (const f of releaseFiles(manifest)) {
+          try {
+            releaseFile(snap, f);
+          } catch (e) {
+            this.error((e as Error).message);
+          }
+        }
       }
     },
     generateBundle() {
@@ -71,7 +82,11 @@ function siteData(ids: string[]): Plugin {
         inputs.mix = `${inputs.mix}?v=${manifest.audio.sha256.slice(0, 12)}`;
         emit('inputs.json', JSON.stringify(inputs));
         emit('subtitles.json', readFileSync(path.join(snap, 'subtitles.json')));
-        emit('audio.mp3', audio.get(id)!);
+        emit('audio.mp3', releaseFile(snap, manifest.audio));
+        for (const f of manifest.footage ?? []) {
+          emit(`footage/${f.id}.json`, readFileSync(path.join(snap, 'footage', `${f.id}.json`)));
+          emit(`footage/${f.id}.h264`, releaseFile(snap, f));
+        }
         const cover = existsSync(path.join(snap, 'thumbnail.jpg'));
         if (cover) emit('thumbnail.jpg', readFileSync(path.join(snap, 'thumbnail.jpg')));
         // what the scenes fetch at run time: the public files of the library (never a private or linked asset)

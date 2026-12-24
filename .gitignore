@@ -26,8 +26,9 @@ projects/*/pae/cache/
 projects/*/pae/user_input/
 projects/*/pae/media/
 projects/*/pae/*.pae-*
-# the static site's audio is a release asset (app/scripts/site-data.ts), not in git
+# the static site's audio and footage are release assets (app/scripts/site-data.ts), not in git
 projects/*/site/*.mp3
+projects/*/site/*.h264
 # sardine: the UTAU sources (ust, aup) and the vocal renders are local. placements.json stays in git.
 projects/sardine/user_input/ust/
 projects/sardine/user_input/**/*.aup

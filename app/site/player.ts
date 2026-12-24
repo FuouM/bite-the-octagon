@@ -481,12 +481,14 @@ async function main() {
         dirty = true;
       }
     }
-    if ((audio.playing || dirty || t !== lastDrawn) && (blur ? engine.liveReady(t, frameDt, blur, 0.5) : engine.liveReady(t))) {
+    // (the frame to draw can be a little behind the song when the visitor's computer or network is slow)
+    const at = !(audio.playing || dirty || t !== lastDrawn) ? null : blur ? engine.liveTime(t, frameDt, blur, 0.5) : engine.liveTime(t);
+    if (at !== null) {
       const t0 = performance.now();
-      if (blur) engine.render(t, frameDt, true, blur, 0.5);
-      else engine.render(t, 1 / 60);
+      if (blur) engine.render(at, frameDt, true, blur, 0.5);
+      else engine.render(at, 1 / 60);
       renderMs = renderMs * 0.9 + (performance.now() - t0) * 0.1;
-      lastDrawn = t;
+      lastDrawn = at;
       dirty = false;
       coldAt = now + 300;
     } else if (coldAt && !audio.playing && now > coldAt && !document.hidden) {

@@ -66,6 +66,8 @@ interface Loaded { entry: TimelineEntry; scene: Scene | null; error?: string; la
 
 /** Seconds before a clip starts at which a live loop starts the frame steps of its first frame. */
 const EARLY = 1;
+/** A live loop shows a frame that is ready too late when it is at most this many seconds behind (more is a jump of the playhead). */
+const LATE = 2;
 
 /** What Engine.init reports: count of total is the percent. `ids` (once, as the scenes start) lists every entry that loads; `scene` names one that has finished. */
 export interface InitProgress { phase: string; count: number; total: number; detail: string; ids?: string[]; scene?: string }
@@ -445,7 +447,7 @@ export class Engine {
    * Makes the asynchronous inputs of the frame at `t` ready: the steps of SceneCtx.beforeFrame (footage decodes) and
    * Scene.prepare of the scenes on screen (the video of Flash movies, one frame `dt` each side). Null when there is
    * nothing to wait for, else a promise that resolves when they are ready. Pass the arguments of the render that follows.
-   * Stills, exports and benchmarks await it before `render`. A live loop asks `liveReady`, which waits for the steps only.
+   * Stills, exports and benchmarks await it before `render`. A live loop asks `liveTime`, which waits for the steps only.
    */
   prepare(t: number, dt = 1 / 60, samples: number | AdaptiveSampling = 1, shutter = 0.5): Promise<void> | null {
     const waits: Promise<void>[] = [];
@@ -481,26 +483,31 @@ export class Engine {
 
   private liveWait: Promise<void> | null = null;
   private liveFailedT = NaN;
+  private liveLateT = NaN;
 
   /**
-   * The frame steps for a live loop (playback in the studio and the player), which cannot await: true when the frame at `t`
-   * can render now. Else it starts the frame steps and returns false: ask again on the next tick (`generation` changes when
-   * they end). A step that fails goes into `errors` once, and the frame at that `t` then renders: its scene shows the error.
+   * The frame steps for a live loop (playback in the studio and the player), which cannot await. It returns the song time
+   * to render now: `t` when its frame is ready. Else it starts the frame steps, and returns null, or the time that the last
+   * call waited for: a computer or a network that is too slow then shows fewer frames, a little late, and does not freeze.
+   * Ask again on the next tick (`generation` changes when the steps end). A step that fails goes into `errors` once, and
+   * the frame at that time then renders: its scene shows the error. Render at once: the next call lets the frame go.
    */
-  liveReady(t: number, dt = 1 / 60, samples: number | AdaptiveSampling = 1, shutter = 0.5): boolean {
-    if (this.liveWait) return false;
-    if (this.liveFailedT === t) return true;
+  liveTime(t: number, dt = 1 / 60, samples: number | AdaptiveSampling = 1, shutter = 0.5): number | null {
+    if (this.liveWait) return null;
+    const late = this.liveLateT;
+    this.liveLateT = NaN;
+    if (this.liveFailedT === t) return t;
     this.startEarly(t);
     const ready = this.frameSteps(t, dt, samples, shutter);
-    if (!ready) return true;
+    if (!ready) return t;
     this.liveWait = ready
       .then(() => { this.liveFailedT = NaN; }, (err: unknown) => {
         this.liveFailedT = t;
         this.errors.push(`[frame ${t}] ${String((err as Error)?.stack ?? err)}`);
         console.error(`the frame steps at ${t} failed`, err);
       })
-      .finally(() => { this.liveWait = null; this.generation++; });
-    return false;
+      .finally(() => { this.liveWait = null; this.liveLateT = t; this.generation++; });
+    return late < t && t - late <= LATE ? late : null;
   }
 
   /** Starts the frame steps of the clips that start soon, once each: a cut to footage then does not wait for its first frame. */

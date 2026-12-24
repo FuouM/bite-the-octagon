@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { decodePlan, Footage, framesIn, nextBatch, repeatFrame, type IntraIndex } from '../src/footage';
+import { decodePlan, Footage, framesIn, nextBatch, repeatFrame, splitChroma, webSource, type IntraIndex } from '../src/footage';
 
 test('repeatFrame: hold, loop and pingpong on both sides of the part', () => {
   const run = (r: 'hold' | 'loop' | 'pingpong') => [-3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7].map((n) => repeatFrame(n, 4, r));
@@ -80,11 +80,60 @@ test('Footage: a batch that ends late does not drop a decoded frame that a layer
     // frame 1 is still decoded, so there is nothing to wait for: it must stay until it is drawn
     expect(f.need([1], layer)).toBeNull();
     await ahead;
-    expect(f.planes(1).length).toBe(6);
+    expect((f.planes(1) as Uint8Array).length).toBe(6);
     // the next span lets it go
     await f.need([30, 31, 32, 33], layer);
     expect(f.has(1)).toBe(false);
   } finally {
     Object.assign(globalThis, { VideoDecoder: real.d, EncodedVideoChunk: real.c });
   }
+});
+
+/** A file of `size` bytes on a server that answers range requests, or (`whole`) only sends all of it. `log`: the first bytes asked for. */
+function server(size: number, whole = false) {
+  const file = Uint8Array.from({ length: size }, (_, i) => (i * 7 + (i >> 9)) & 255), log: number[] = [], state = { fail: 0 };
+  const get = (async (_: string, o: { headers: { range: string } }) => {
+    const [a, b] = o.headers.range.slice(6).split('-').map(Number) as [number, number];
+    log.push(a);
+    if (state.fail-- > 0) throw new TypeError('Failed to fetch');
+    return whole ? new Response(file) : new Response(file.slice(a, b + 1), { status: 206 });
+  }) as unknown as typeof fetch;
+  return { file, log, state, get };
+}
+const K = 256 * 1024;
+
+test('webSource: a jump loads only its blocks, and reads that go on load the next blocks once', async () => {
+  const s = server(10 * K + 100), read = webSource('x', s.file.length, s.get);
+  expect(await read(5 * K + 9, 50)).toEqual(s.file.slice(5 * K + 9, 5 * K + 59));
+  expect(s.log).toEqual([5 * K]);
+  // over the edge of two blocks
+  expect(await read(6 * K - 10, 30)).toEqual(s.file.slice(6 * K - 10, 6 * K + 20));
+  expect(s.log).toEqual([5 * K, 6 * K]);
+  await read(6 * K + 20, 10);
+  await read(10 * K, 100);
+  expect(s.log).toEqual([5, 6, 7, 8, 9, 10].map((k) => k * K));
+});
+
+test('webSource: a lost request is tried once more, and a later read tries again', async () => {
+  const s = server(K), read = webSource('x', K, s.get);
+  s.state.fail = 1;
+  expect(await read(3, 4)).toEqual(s.file.slice(3, 7));
+  const t = server(K), again = webSource('x', K, t.get);
+  t.state.fail = 2;
+  expect(again(3, 4)).rejects.toThrow('Failed to fetch');
+  await Bun.sleep(5);
+  expect(await again(3, 4)).toEqual(t.file.slice(3, 7));
+});
+
+test('webSource: a server without range requests sends the file, and later reads use it', async () => {
+  const s = server(9 * K, true), read = webSource('x', s.file.length, s.get);
+  expect(await read(2 * K + 1, 9)).toEqual(s.file.slice(2 * K + 1, 2 * K + 10));
+  expect(await read(7 * K - 4, 9)).toEqual(s.file.slice(7 * K - 4, 7 * K + 5));
+  expect(s.log.length).toBe(1);
+});
+
+test('splitChroma: NV12 chroma to the U plane and the V plane', () => {
+  const out = new Uint8Array(6);
+  splitChroma(Uint8Array.of(1, 9, 2, 8, 3, 7), out);
+  expect([...out]).toEqual([1, 2, 3, 9, 8, 7]);
 });
