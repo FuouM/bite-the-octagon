@@ -137,8 +137,12 @@ function take(ctx:SceneCtx,id:string,count:number):Source{
   }
 }
 
-/** Pictures that the page may hold: all of them on a computer, the ones that show next on a phone at full size. */
-const BUDGET=(typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches?384:1408)*2**20
+/**
+ * Bytes of pictures that the page may hold. A computer holds all of them (1.43 GB at full size, the takes and the
+ * backgrounds): a limit below the total makes the page load pictures again for as long as the song plays. A phone at
+ * full size holds the ones that show next.
+ */
+const BUDGET=typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches?384*2**20:Infinity
 
 const cache=perRenderer(async ctx=>{
  const json=async(url:string)=>(await open(url)).json()

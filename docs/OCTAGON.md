@@ -17,7 +17,7 @@ This repository is a fork of [Probable Video Editor](https://github.com/FuouM/pr
 
 Every other file is the file of pve. Keep it that way: a change to the engine or the player goes to pve first.
 
-The automatic quality of the player (RES: Auto) came from the pve branch `claude/project-thread-cy5ftc` (pull request 47) before pve merged it. When pve merges it, `git merge upstream/main` takes its final form.
+The automatic quality of the player (RES: Auto) came from the pve branch `claude/project-thread-cy5ftc` (pull request 47) before pve merged it. When pve merges it, `git merge upstream/main` takes its final form. Until then, a later change of pve can touch the same lines (pull request 48, the EFFECTS setting, did): keep both sides in `app/site/player.ts`, `app/site/index.html`, `packages/engine/src/gl.ts` and `docs/SITE.md`, and make `docs/ENGINE-INDEX.md` again with `bun run pve index`.
 
 ## Take the changes of pve
 
@@ -58,7 +58,7 @@ The video has one scene file, `scenes/cabaret.ts`. The score (`_score.ts`) draws
 1. At load, the score runs once on a canvas that only takes notes. This gives the pictures of each moment.
 2. Before a frame, a frame step (`ctx.beforeFrame`) asks for the pictures of that frame. A still and an export wait for them. Playback shows the frame a little late.
 3. In the background, the pictures that show next load in the order of the song, from the place where the song is.
-4. The page keeps at most 1408 MB of pictures, which is all of them. A phone keeps 384 MB: the pictures that show soonest stay.
+4. On a computer the page keeps all pictures (about 1.43 GB at 1x). A limit below the total made the page load pictures again for as long as the song played. A phone keeps 384 MB: the pictures that show soonest stay.
 
 ## Resolution
 
