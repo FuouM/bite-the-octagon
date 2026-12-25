@@ -29,8 +29,8 @@ vec2 printWander(vec2 px, float s, float bleed) {
     return f.xy * bleed + f.zw * 0.7;
   }
 #endif
-  vec2 wv = vec2(fbm(px * 0.028 + vec2(s * 1.7, 3.1), 3), fbm(px * 0.028 + vec2(31.0, s * 1.3), 3));
-  vec2 wf = vec2(snoise(px * 0.21 + s * 3.0), snoise(px * 0.21 + 9.0 - s * 3.0));
+  vec2 wv = vec2(BAKE_SEED(px, s, fbm(px * 0.028 + vec2(s * 1.7, 3.1), 3)), BAKE_SEED(px, s, fbm(px * 0.028 + vec2(31.0, s * 1.3), 3)));
+  vec2 wf = vec2(BAKE_SEED(px, s, snoise(px * 0.21 + s * 3.0)), BAKE_SEED(px, s, snoise(px * 0.21 + 9.0 - s * 3.0)));
   return wv * bleed + wf * 0.7;
 }
 // the mottle of the paper
@@ -38,7 +38,7 @@ float printMottle(vec2 px) {
 #ifdef PRINT_FIELDS
   if (uPrintLight > 0.5) return _printField(uPrintPaper, px).x;
 #endif
-  return fbm(px * 0.013 + 4.0, 2);
+  return BAKE(px, fbm(px * 0.013 + 4.0, 2));
 }
 `;
 
@@ -80,13 +80,13 @@ float _printTooth(vec2 px) {
 #ifdef PRINT_FIELDS
   if (uPrintLight > 0.5) return _printField(uPrintPaper, px).y;
 #endif
-  return fbm(vec2(px.x * 0.0025, px.y * 0.04), 2);
+  return BAKE(px, fbm(vec2(px.x * 0.0025, px.y * 0.04), 2));
 }
 float _printSpotMottle(vec2 px) {
 #ifdef PRINT_FIELDS
   if (uPrintLight > 0.5) return _printField(uPrintPaper, px).z;
 #endif
-  return fbm(px * 0.02 + 9.0, 3);
+  return BAKE(px, fbm(px * 0.02 + 9.0, 3));
 }
 // bone paper: mottled, with fine horizontal tooth
 vec3 printPaper(vec2 px) {

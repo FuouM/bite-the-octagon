@@ -75,12 +75,29 @@ ${PRINT_SCREEN_GLSL}
 void separate(vec3 c, out float a[N]) {
   vec3 r = -log(clamp(c, ${FLOOR}, 1.0));
   for (int i = 0; i < N; i++) a[i] = 0.0;
+#ifdef SOFT_GL
+  // (written out: a CPU is slow at an array with an index that it learns late)
+#define FIT(i) { float b = clamp(a[i] + dot(r, uFit[i]), 0.0, 1.0); r -= (b - a[i]) * uDen[i]; a[i] = b; }
+  for (int k = 0; k < (N > 1 ? 10 : 1); k++) {
+    FIT(0)
+#if N > 1
+    FIT(1)
+#endif
+#if N > 2
+    FIT(2)
+#endif
+#if N > 3
+    FIT(3)
+#endif
+  }
+#else
   // (one ink is exact after one round)
   for (int k = 0; k < (N > 1 ? 10 : 1); k++) for (int i = 0; i < N; i++) {
     float b = clamp(a[i] + dot(r, uFit[i]), 0.0, 1.0);
     r -= (b - a[i]) * uDen[i];
     a[i] = b;
   }
+#endif
 }
 // the part of the paper that the dots cover for an ink at strength a, so that ink and open paper together are as light as
 // a flat tint of it
@@ -105,7 +122,11 @@ void main() {
     float id = float(i), c = dotArea(a[i], max(luma(uInk[i]), 0.004));
     float cov = smoothstep(-soft, soft, level(c, soft) - screenAt(px - uPlace[i].xy, uCell, uPlace[i].z));
     // the ink of a drum is uneven: it thins in patches, and single grains stay open
+#ifdef SOFT_GL
+    float mott = 0.5 + 0.5 * (i == 0 ? BAKE(px, fbm(px * 0.012, 3)) : i == 1 ? BAKE(px, fbm(px * 0.012 + 7.3, 3)) : i == 2 ? BAKE(px, fbm(px * 0.012 + 14.6, 3)) : BAKE(px, fbm(px * 0.012 + 21.9, 3)));
+#else
     float mott = 0.5 + 0.5 * fbm(px * 0.012 + id * 7.3, 3);
+#endif
     cov *= 1.0 - uWear * 0.22 * mott;
     cov *= 1.0 - uWear * step(1.0 - 0.05 * mott, hash12(floor(px / 1.5) + id * 41.7 + uSeed));
     col *= mix(vec3(1.0), uInk[i], cov);

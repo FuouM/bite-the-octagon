@@ -14,6 +14,8 @@ import { clearMarks, markScope } from './marks';
 import { cutSpan } from './util';
 import { memo } from './memo';
 import { TileRefiner } from './tiles';
+import { startCpuEffects } from './cpu/cpu';
+import { detectSoftwareGl } from './software';
 import { PackedReadback } from './readback';
 import { beginFigures, figureMode, renderFigures } from './figure/show';
 
@@ -159,6 +161,7 @@ export class Engine {
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(PW, PH, false);
     this.renderer.autoClear = false;
+    detectSoftwareGl(this.renderer.getContext() as WebGL2RenderingContext);
     setLayerRenderer(this.renderer);
     collectPasses();
     this.blit = new FSPass(COPY_FRAG, { src: { value: null } });
@@ -189,7 +192,7 @@ export class Engine {
     onProgress?.({ phase: 'manifest', count: 5, total: 100, detail: 'Loading manifest & project inputs...' });
     const project = await this.loadProject();
     onProgress?.({ phase: 'fonts', count: 15, total: 100, detail: 'Loading typographic font faces...' });
-    await Promise.all([loadFonts(project.fonts), loadStrokeFonts(project.fonts)]);
+    await Promise.all([loadFonts(project.fonts), loadStrokeFonts(project.fonts), startCpuEffects()]);
     this.audio = project.audio;
     this.lyrics = project.lyrics;
     this.timeline = project.timeline;

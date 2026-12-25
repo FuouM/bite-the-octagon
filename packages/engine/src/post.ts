@@ -1,6 +1,7 @@
 // Global post-processing: bloom + halation, chromatic aberration, tone shoulder,
 // film grain, vignette, fades/flash. Operates on the composited HDR (linear) frame.
 import * as THREE from 'three';
+import { cpuEffects, filmNumbers, isFrame, readTexture, writeTarget } from './cpu/cpu';
 import { FSPass, makeRT, W, H, SCALE } from './gl';
 
 /** The tone shoulder (linear HDR -> 0..1 linear), shared with the engine's sampling error estimate. */
@@ -183,6 +184,7 @@ ${SCALE === 1 ? `        float g1 = hash12(gl_FragCoord.xy + fract(time * 13.37)
 
   /** Apply the chain: src (HDR linear) -> out (sRGB 8-bit target or screen). */
   render(renderer: THREE.WebGLRenderer, src: THREE.Texture, hud: THREE.Texture, out: THREE.WebGLRenderTarget | null, p: PostParams, time: number) {
+    if (this.onCpu(renderer, src, hud, out, p, time)) return;
     const needBloom = p.bloom > 1e-4 || p.halation > 1e-4;
     if (needBloom) {
       // bloom pyramid
@@ -235,6 +237,19 @@ ${SCALE === 1 ? `        float g1 = hash12(gl_FragCoord.xy + fract(time * 13.37)
       (film ? this.plain : this.final).warm(renderer);
     }
     (film ? this.final : this.plain).render(renderer, out);
+  }
+
+  /** The chain on a computer without a graphics card (cpu/effects.c). False: the shaders draw. */
+  private onCpu(renderer: THREE.WebGLRenderer, src: THREE.Texture, hud: THREE.Texture, out: THREE.WebGLRenderTarget | null, p: PostParams, time: number): boolean {
+    const cpu = cpuEffects('film');
+    if (!cpu || !out || !isFrame(src) || out.width !== W || out.height !== H || out.texture.type !== THREE.UnsignedByteType) return false;
+    // (a frame without a HUD has an empty texture of 1 px)
+    const hasHud = p.hud > 0 && (hud.image as { width: number }).width === W;
+    readTexture(renderer, src, cpu.input);
+    if (hasHud) readTexture(renderer, hud, cpu.hud);
+    cpu.drawFilm(filmNumbers(p, time, hasHud));
+    writeTarget(renderer, out, cpu.film);
+    return true;
   }
 
   dispose() {

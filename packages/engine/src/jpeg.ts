@@ -4,6 +4,7 @@
 // picture is cropped and saved again. No state between frames: any frame renders alone.
 // After https://github.com/FuouM/rtjpeg (MIT), which does the same in one WebGPU compute pass.
 import * as THREE from 'three';
+import { cpuEffects, isFrame, readTexture, writeTarget } from './cpu/cpu';
 import { FSPass, H, hasLightEffects, lightEffects, makeRT, W } from './gl';
 import { arr, JpegLight, QC, QL } from './jpeg-light';
 import { lerp } from './util';
@@ -194,6 +195,14 @@ export class Jpeg {
 
   /** Re-save `src` (a 1920x1080 frame) `o.passes` times into `out`. */
   render(renderer: THREE.WebGLRenderer, src: THREE.Texture, out: THREE.WebGLRenderTarget, o: JpegOpts) {
+    const cpu = cpuEffects('jpeg');
+    if (cpu && isFrame(src) && isFrame(out.texture)) {
+      // (faster than the light form too, and all the re-saves)
+      readTexture(renderer, src, cpu.input);
+      cpu.saveJpeg(qualityScale(o.quality), Math.max(1, Math.round(o.passes)), o.shift ?? [3, 5]);
+      writeTarget(renderer, out, cpu.resaved);
+      return;
+    }
     (this.light && lightEffects() ? this.light : this.full).render(renderer, src, out, o, qualityScale(o.quality));
   }
 

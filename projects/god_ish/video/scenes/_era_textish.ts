@@ -14,8 +14,8 @@ export const TEXTISH: EraDef = {
   glsl: /* glsl */ `
 // the slow warp: fixed between copies (seeded by the generation, not by time)
 vec2 drift(vec2 p) {
-  vec2 q = p * 0.0021 + vec2(uGen * 1.37, uGen * 0.71);
-  return vec2(fbm(q, 3) - 0.5, fbm(q + vec2(17.3, 5.9), 3) - 0.5) * 2.0 * uP.y;
+  float a = BAKE(p, fbm(p * 0.0021 + vec2(uGen * 1.37, uGen * 0.71), 3)), b = BAKE(p, fbm(p * 0.0021 + vec2(uGen * 1.37, uGen * 0.71) + vec2(17.3, 5.9), 3));
+  return vec2(a - 0.5, b - 0.5) * 2.0 * uP.y;
 }
 // rounded level of one channel: blur over two rings, then a hard level between the local extremes
 vec2 melt(vec2 p, float r) {
@@ -42,7 +42,7 @@ vec3 surface(vec2 p, vec2 warp) {
   vec2 q = p + (warp + drift(p)) * (1.0 - exact);
   vec2 m = melt(q, uP.x * (1.0 - exact));
   float t = m.x, hole = m.y;
-  float mot = (fbm(p * 0.0016 + uGen * 0.13, 4) - 0.5) * uP.z;
+  float mot = (BAKE(p, fbm(p * 0.0016 + uGen * 0.13, 4)) - 0.5) * uP.z;
   vec3 paper = S(238.0, 238.0, 235.0) * (1.0 + mot * 0.06);
   vec3 ink = S(22.0, 22.0, 27.0);
   vec3 col = mix(ink, paper, t);
