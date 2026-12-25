@@ -34,6 +34,10 @@ float remap(float x, float a, float b, float c, float d) { return c + (d - c) * 
 mat2 rot2(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
+// a part that a software renderer works out once (bake.ts)
+#define BAKE(p, x) (x)
+#define BAKE_SEED(p, s, x) (x)
+
 // ---- hashes ----
 float hash11(float p) { p = fract(p * .1031); p *= p + 33.33; p *= p + p; return fract(p); }
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -296,8 +300,24 @@ float halftoneDots(vec2 p, float cell, float ang, float dark) {
 }
 
 // ---- colour ----
+#ifdef SOFT_GL
+// a CPU has a fast square root and a slow pow(): the powers as polynomials of the fourth root and the square root, off by 6e-7 of the value at most
+vec3 _pow1_24(vec3 c) {
+  if (any(greaterThan(c, vec3(1.0)))) return pow(c, vec3(1.0 / 2.4));
+  vec3 s = sqrt(sqrt(c));
+  return (((((((0.116879769 * s - 0.642523944) * s + 1.55738115) * s - 2.21193361) * s + 2.09177375) * s - 1.50177312) * s + 1.49037492) * s + 0.102194205) * s - 0.00237287511;
+}
+vec3 _pow24(vec3 u) {
+  if (any(greaterThan(u, vec3(1.0)))) return pow(u, vec3(2.4));
+  vec3 s = sqrt(u);
+  return u * u * ((((((((-0.202523485 * s + 1.18512428) * s - 3.05443954) * s + 4.57597494) * s - 4.44588375) * s + 2.99662924) * s - 1.55547631) * s + 1.47565711) * s + 0.0249375217);
+}
+vec3 toSRGB(vec3 c) { return mix(12.92 * c, 1.055 * _pow1_24(max(c, 0.0)) - 0.055, step(0.0031308, c)); }
+vec3 toLinear(vec3 c) { return mix(c / 12.92, _pow24((c + 0.055) / 1.055), step(0.04045, c)); }
+#else
 vec3 toSRGB(vec3 c) { return mix(12.92 * c, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+#endif
 /** Signal-orange heat ramp: 0 = ink, 0.5 = signal, 1 = white-hot. */
 vec3 heat(float x) {
   x = sat(x);

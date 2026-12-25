@@ -436,7 +436,9 @@ function sourceStamp(project: string): number {
 /** The URL of the export page of `project` with these options. */
 function pageUrl(url: string, project: string, o: OpenOptions): string {
   const scale = o.scale ?? 1;
-  return `${url}/?export=1&project=${encodeURIComponent(project)}${o.only ? `&only=${o.only}` : ''}${scale !== 1 ? `&scale=${scale}` : ''}${o.hdr === 'float' ? '&hdr=float' : ''}${o.figures ? '&figures=only' : ''}`;
+  // (PVE_SOFTWARE: 0 draws as on a GPU, 1 as on a computer without one, `shaders` as 1 without the effects for the CPU. See packages/engine/src/software.ts)
+  const soft = process.env.PVE_SOFTWARE;
+  return `${url}/?export=1&project=${encodeURIComponent(project)}${o.only ? `&only=${o.only}` : ''}${scale !== 1 ? `&scale=${scale}` : ''}${o.hdr === 'float' ? '&hdr=float' : ''}${o.figures ? '&figures=only' : ''}${soft ? `&software=${encodeURIComponent(soft)}` : ''}`;
 }
 
 /** What a page of the server holds: its lease (the pid of the command that uses it), the source stamp it loaded, its last use. */

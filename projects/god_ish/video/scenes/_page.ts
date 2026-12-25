@@ -278,7 +278,7 @@ float redOf(vec4 c) { return smoothstep(0.05, 0.55, c.r - max(c.g, c.b)) * clamp
 vec3 S(float r, float g, float b) { return vec3(r, g, b) / 255.0; }
 vec3 RED() { return toSRGB(C_SIGNAL); }
 // the red substrate as pigment
-vec3 SUB(vec2 p) { return RED() * (0.92 + 0.08 * fbm(p * 0.004 + 2.0, 3)); }
+vec3 SUB(vec2 p) { return RED() * (0.92 + 0.08 * BAKE(p, fbm(p * 0.004 + 2.0, 3))); }
 // sparse 2 px specks, a new field 8 times a second
 float GRAIN(vec2 p) { return step(0.9993, hash12(floor(p / 2.0) + uGrainF * 7.31)); }
 // coverage contrast around p at radius r: 0 inside a flat area, up to 1 on an edge
@@ -314,7 +314,7 @@ const SURFACE_MAIN = /* glsl */ `
 void main() {
   vec2 p = FRAG_PX;
   float s = uSeed;
-  vec2 warp = vec2(fbm(p * 0.03 + vec2(s * 1.7, 3.1), 3), fbm(p * 0.03 + vec2(31.0, s * 1.3), 3)) * uBleed;
+  vec2 warp = vec2(BAKE_SEED(p, s, fbm(p * 0.03 + vec2(s * 1.7, 3.1), 3)), BAKE_SEED(p, s, fbm(p * 0.03 + vec2(31.0, s * 1.3), 3))) * uBleed;
   fragColor = vec4(toLinear(clamp(surface(p, warp), 0.0, 1.0)), 1.0);
 }`;
 

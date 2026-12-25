@@ -135,7 +135,7 @@ void main() {
   float figMask = smoothstep(0.0, 0.15, fig);
   float txtMask = smoothstep(0.0, 0.15, txt);
   float cleanMask = figMask;
-  float cov = mix(smoothstep(0.18, 0.72, sh.a + 0.03 * uBleed * (1.0 - crisp) * snoise(px * 0.3 + s * 5.0)), sh.a, cleanMask);
+  float cov = mix(smoothstep(0.18, 0.72, sh.a + 0.03 * uBleed * (1.0 - crisp) * BAKE_SEED(px, s, snoise(px * 0.3 + s * 5.0))), sh.a, cleanMask);
   vec3 rgb = sh.rgb;
 
   // tone: the shared halftone, a thin grey flat (printToneAt)

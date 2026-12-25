@@ -49,8 +49,14 @@ float pass(vec2 p, vec2 x, vec4 m, float ang, float id, float dens) {
   if (k < 0.004) return speck;
   float s = solidOf(x, 14.0, m);
   float top = 1.0 - dot(drumsAt(x + vec2(0.0, 30.0)), m);
+#ifdef SOFT_GL
+  // (the same numbers for each drum by itself: a software renderer keeps them)
+  float mott = id < 0.5 ? BAKE(p, fbm(p * 0.010, 2)) : id < 1.5 ? BAKE(p, fbm(p * 0.010 + 7.3, 2)) : id < 2.5 ? BAKE(p, fbm(p * 0.010 + 14.6, 2)) : BAKE(p, fbm(p * 0.010 + 21.9, 2));
+  float band = id < 0.5 ? BAKE(p, fbm(vec2(p.x * 0.0025, p.y * 0.035), 2)) : id < 1.5 ? BAKE(p, fbm(vec2(p.x * 0.0025, p.y * 0.035) + 3.1, 2)) : id < 2.5 ? BAKE(p, fbm(vec2(p.x * 0.0025, p.y * 0.035) + 6.2, 2)) : BAKE(p, fbm(vec2(p.x * 0.0025, p.y * 0.035) + 9.3, 2));
+#else
   float mott = fbm(p * 0.010 + id * 7.3, 2);
   float band = fbm(vec2(p.x * 0.0025, p.y * 0.035) + id * 3.1, 2);
+#endif
   float d = dens + 0.05 * uP.w - 0.09 * (mott + 0.5) - s * (0.05 + 0.12 * smoothstep(-0.2, 0.3, band) + 0.2 * top) * (1.0 - 0.7 * uP.w) - 0.006 * uP.x;
   // a tint is screened into dots at the drum's angle; a solid stays solid
   float scr = k > 0.97 ? 1.0 : halftoneDots(x, 7.0, ang, k);
@@ -67,7 +73,7 @@ vec3 surface(vec2 p, vec2 warp) {
   vec2 q = p + warp;
   float margin = step(p.y, 60.0);
   vec3 paperC = S(241.0, 237.0, 225.0);
-  vec3 paper = paperC * (0.975 + 0.025 * fbm(p * 0.02 + 1.0, 2));
+  vec3 paper = paperC * (0.975 + 0.025 * BAKE(p, fbm(p * 0.02 + 1.0, 2)));
   // roller tracks along the feed: faint gray scuffs, broken
   float track = smoothstep(6.0, 1.0, abs(p.x - 520.0)) + smoothstep(6.0, 1.0, abs(p.x - 1400.0));
   paper *= 1.0 - 0.07 * track * step(0.15, fbm(vec2(p.x * 0.3, p.y * 0.006) + floor(uP.x) * 1.7, 2));

@@ -3,7 +3,9 @@
 import * as THREE from 'three';
 import { GLSL_COMMON } from './glsl/common';
 import { PrintFields } from './print-fields';
+import { Bakes, splitBakes } from './bake';
 import { SCALE } from './scale';
+import { softwareGl } from './software';
 
 export { SCALE };
 /** Logical canvas: scenes lay out in these px at every output scale. */
@@ -125,12 +127,20 @@ export class FSPass {
   cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   /** The soft noise of the print look, when this pass can read it from textures (`allowLightEffects`). */
   private fields: PrintFields | null = null;
+  /** The noise that stays, on a software renderer (bake.ts). */
+  private bakes: Bakes | null = null;
   constructor(frag: string, uniforms: Record<string, THREE.IUniform> = {}, opts: { blending?: THREE.Blending; transparent?: boolean } = {}) {
     let common = GLSL_COMMON;
     if (lightAllowed && frag.includes('PRINT_FIELDS') && uniforms.uSeed) {
       this.fields = printFields ??= new PrintFields();
       Object.assign(uniforms, this.fields.uniforms, { uPrintLight: lightOn });
       common = `#define PRINT_FIELDS\n${common}`;
+    }
+    if (softwareGl()) {
+      common = `#define SOFT_GL\n${common}`;
+      const split = splitBakes(frag);
+      frag = split.frag;
+      if (split.groups.length) this.bakes = new Bakes(split.groups, uniforms, { make: (f, u) => new FSPass(f, u), w: PW, h: PH });
     }
     this.mat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -158,6 +168,8 @@ export class FSPass {
   render(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget | null, clear = false, scissor?: { x: number; y: number; w: number; h: number }) {
     // (the first draw makes the fields too, at load: so the change to the light form compiles nothing)
     if (this.fields && (lightOn.value || !this.fields.ready)) this.fields.update(renderer, this.u.uSeed!.value as number);
+    // (light effects draw their own small fields of the boil)
+    this.bakes?.update(renderer, target?.width ?? PW, target?.height ?? PH, this.fields && lightOn.value ? 'uSeed' : undefined);
     renderer.setRenderTarget(target);
     if (scissor) {
       renderer.setScissorTest(true);

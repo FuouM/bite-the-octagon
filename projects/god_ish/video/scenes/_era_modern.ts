@@ -13,7 +13,7 @@ vec3 surface(vec2 p, vec2 warp) {
   // red is its own plate: the black plate sees paper where the page is red
   float t = mix(toneOf(c), 1.0, redOf(c));
   float dark = 1.0 - t;
-  vec3 paper = S(242.0, 240.0, 234.0) * (0.99 + 0.01 * fbm(p * 0.003, 2));
+  vec3 paper = S(242.0, 240.0, 234.0) * (0.99 + 0.01 * BAKE(p, fbm(p * 0.003, 2)));
   vec3 ink = S(18.0, 18.0, 20.0);
   // line art (type, rules: an edge next to a solid) prints with smooth anti-aliased coverage; flat grays go to the dot screen
   float line = smoothstep(0.22, 0.45, edgeAt(p + warp, 1.5)) * step(minTone(p + warp, 1.5), 0.08);

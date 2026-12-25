@@ -22,6 +22,15 @@ Music analysis of the song (beats from generated/timing.ai.json, envelopes and o
   - duration, bpm, beats, downbeats, sections, onsets, env(), envPeak(), hit(), events(), lastHit(), nextHit(), hitCount(), sample(), beatAt(), timeOfBeat(), barAt(), nearestBeat(), section()
 - types: `AudioInput` :4, `AudioSample` :18
 
+## @pve/engine/bake
+
+Noise that stays, on a software renderer (software.ts). Paper, ink wear and the boil of a print are noise of the pixel and of a seed, and a pass works them out again for every pixel of every frame. In a shader, `BAKE(p, expr)` marks such a…
+
+- fn `splitBakes(frag: string): { frag: string; groups: BakeGroup[] }` bake.ts:48 — Splits a shader: the marked parts as groups, and the shader that reads group `i` from `_bake<i>` while `_bake…
+- class `class Bakes` bake.ts:111 — The textures of one pass.
+  - update()
+- types: `BakePart` :13, `BakeGroup` :16, `BakeDeps` :103
+
 ## @pve/engine/bench/kit
 
 Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the registry: no runtime import of engine modules here (they touch the DOM or WebGL), only import() inside the functions.
@@ -36,8 +45,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:78
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:88 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:79
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'bake', 'cpu/noise', 'cpu/thread.worker', 'domcs…` bench/registry.ts:90 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -109,6 +118,35 @@ clothpaint: Canvas2D drawing of solved cloth grids (garments, straps) together w
 - fn `paintCloth(c: CanvasRenderingContext2D, grids: readonly PaintGrid[], limbs: readonly PaintLimb[], gap = 3): number` clothpaint.ts:70 — Draw the grids and the limbs in depth order.
 - fn `refineGrid(pts: readonly V3[], cols: number, rows: number, closed: boolean, sc: number, sr: number): { pts: V3[]; cols: number; rows: number }` clothpaint.ts:240 — A finer grid through the points of a coarse one (Catmull-Rom, round the ring when `closed`, clamped at the op…
 - types: `Stroke` :12, `PaintGrid` :21, `PaintLimb` :49
+
+## @pve/engine/cpu/cpu
+
+Runs effects.c on a software renderer (../software.ts): the last pass of the engine with its bloom (post.ts) and the JPEG effect (jpeg.ts), as WebAssembly on some threads. The picture leaves WebGL, goes through the effect and comes back in…
+
+- const `STACK = 262144` cpu/cpu.ts:31 — Bytes of stack for each thread that is not the page (the page has the one of the module).
+- fn `filmNumbers(p: PostParams, time: number, hasHud: boolean): FilmNumbers` cpu/cpu.ts:35
+- class `class Effects` cpu/cpu.ts:45 — effects.wasm with its memory and threads, without WebGL (a test runs it alone).
+  - input, hud, film, resaved, threads, load(), thread(), drawFilm(), saveJpeg(), drawNoise(), close()
+- fn `startCpuEffects(): Promise<void>` cpu/cpu.ts:123 — Engine: loads the effects on a software renderer.
+- fn `loadCpuEffects(): Promise<Effects>` cpu/cpu.ts:129 — effects.wasm with its threads, which join when they are ready.
+- fn `cpuEffects(job: 'film' | 'noise' | 'jpeg'): Effects | null` cpu/cpu.ts:144 — The effects for the CPU, where they are the faster way to do `job`, or null: the shaders draw.
+- fn `readTexture(r: THREE.WebGLRenderer, tex: THREE.Texture, out: Uint16Array | Uint8Array)` cpu/cpu.ts:150 — Reads all of a W x H texture into `out`: half floats, or bytes as the texture holds them.
+- fn `writeTarget(r: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget, px: Uint16Array | Uint8Array | Float32Array)` cpu/cpu.ts:162 — Fills the W x H target `rt` with the picture `px`.
+- fn `isFrame(tex: THREE.Texture)` cpu/cpu.ts:175 — True when `tex` holds a W x H picture of half floats, RGBA.
+- types: `EffectsC` :18, `FilmNumbers` :34
+
+## @pve/engine/cpu/noise
+
+Reads the marked noise of a shader (../bake.ts) as numbers, so that effects.c can work it out: `fbm(at, n)` or `snoise(at)`, where `at` is a place that grows with x and y of the pixel, such as `p * 0.03 + vec2(s * 1.7, 3.1)`. Everything el…
+
+- fn `noisePart(expr: string, p: string, env: Record<string, number>): NoisePart | null` cpu/noise.ts:81 — The noise that `expr` asks for, or null.
+- types: `NoiseAxis` :6, `NoisePart` :8
+
+## @pve/engine/cpu/thread.worker
+
+A thread of effects.c (cpu.ts): it joins the memory of the page and takes bands of work until the page closes it.
+
+- types: `ToThread` :4
 
 ## @pve/engine/crt
 
@@ -236,9 +274,9 @@ Canvas2D drawing helpers with no story content: paths, edged boxes, a graph grid
 
 The engine: owns the renderer, loads scenes for the timeline, renders any song time deterministically (with preroll for stateful scenes), composites transitions, HUD, post.
 
-- class `class Engine` engine.ts:97
+- class `class Engine` engine.ts:99
   - renderer, ctx, assets, audio, lyrics, hud, post, comp, loaded, mixRT, sumRT, newRT, avgRT, tiles, lastSamples, lastErrors, lastShaded, finalRT, readback, blit, xfade, accum, generation, lastPost, errors, hudOff, overlayLoader, overlayScene, timeline, init(), warmNext(), paceLoads(), ensureClip(), renderClip(), reload(), reloadOverlay(), duration, prepare(), liveTime(), frameFor(), render(), composite(), readPixels(), readPixelsAsync(), RGB_BYTES, readStart(), readFinish(), dispose()
-- types: `TimelineEntry` :20, `EngineProject` :46, `InitProgress` :73, `AdaptiveSampling` :81
+- types: `TimelineEntry` :22, `EngineProject` :48, `InitProgress` :75, `AdaptiveSampling` :83
 
 ## @pve/engine/figure/bake
 
@@ -762,50 +800,50 @@ Frost on a picture: ice grows in from the edges of a w x h rectangle and is draw
 
 GL plumbing on top of three.js: HDR render targets, fullscreen shader passes, a texture compositor and Canvas2D layers uploaded as textures.
 
-- re-export `export { SCALE };` gl.ts:8
-- const `W = 1920` gl.ts:10 — Logical canvas: scenes lay out in these px at every output scale.
-- const `H = 1080` gl.ts:11
-- const `PW = W * SCALE` gl.ts:13 — Physical (output) size: the logical canvas times SCALE (`?scale=2` → 3840x2160).
-- const `PH = H * SCALE` gl.ts:14
-- const `SS_TAP: THREE.IUniform<number>` gl.ts:24 — Supersampling shared across motion-blur sub-frames.
-- const `SS_TAP_GLSL = '…'` gl.ts:26 — GLSL: the ssTap uniform, and loop bounds and weight for the taps this sub-frame takes.
-  - GLSL: `int ssK0()` :28, `int ssK1()` :29, `float ssWeight()` :30
-- re-export `export { FRAME_SKEW } from './skew';` gl.ts:32
-- fn `rtScale(rt: THREE.WebGLRenderTarget | null)` gl.ts:36 — Physical px per logical px of a render target made by makeRT (1 for other targets; SCALE for the canvas).
-- fn `makeRT(w = W, h = H, opts: Partial<THREE.RenderTargetOptions> & { pxScale?: number } = {})` gl.ts:42 — HDR render target.
-- fn `warmTarget(): THREE.WebGLRenderTarget` gl.ts:74 — A target of 1 px for a draw that only makes programs ready at load (`FSPass.warm`).
-- fn `allowLightEffects()` gl.ts:88 — From now on, the heavy effects are made with a light form (print-fields.ts, jpeg-light.ts) next to the full o…
-- fn `hasLightEffects()` gl.ts:93 — True after `allowLightEffects`.
-- fn `setLightEffects(on: boolean)` gl.ts:96 — The heavy effects take their light form (true) or their full form from the next frame.
-- fn `lightEffects()` gl.ts:102 — True while the heavy effects take their light form.
-- fn `collectPasses()` gl.ts:106 — From now on, every new FSPass is kept in a list until `takePasses` (the engine compiles its passes and those …
-- fn `takePasses(): FSPass[]` gl.ts:110 — The passes made since `collectPasses`.
-- class `class FSPass` gl.ts:121 — A fullscreen fragment-shader pass.
+- re-export `export { SCALE };` gl.ts:10
+- const `W = 1920` gl.ts:12 — Logical canvas: scenes lay out in these px at every output scale.
+- const `H = 1080` gl.ts:13
+- const `PW = W * SCALE` gl.ts:15 — Physical (output) size: the logical canvas times SCALE (`?scale=2` → 3840x2160).
+- const `PH = H * SCALE` gl.ts:16
+- const `SS_TAP: THREE.IUniform<number>` gl.ts:26 — Supersampling shared across motion-blur sub-frames.
+- const `SS_TAP_GLSL = '…'` gl.ts:28 — GLSL: the ssTap uniform, and loop bounds and weight for the taps this sub-frame takes.
+  - GLSL: `int ssK0()` :30, `int ssK1()` :31, `float ssWeight()` :32
+- re-export `export { FRAME_SKEW } from './skew';` gl.ts:34
+- fn `rtScale(rt: THREE.WebGLRenderTarget | null)` gl.ts:38 — Physical px per logical px of a render target made by makeRT (1 for other targets; SCALE for the canvas).
+- fn `makeRT(w = W, h = H, opts: Partial<THREE.RenderTargetOptions> & { pxScale?: number } = {})` gl.ts:44 — HDR render target.
+- fn `warmTarget(): THREE.WebGLRenderTarget` gl.ts:76 — A target of 1 px for a draw that only makes programs ready at load (`FSPass.warm`).
+- fn `allowLightEffects()` gl.ts:90 — From now on, the heavy effects are made with a light form (print-fields.ts, jpeg-light.ts) next to the full o…
+- fn `hasLightEffects()` gl.ts:95 — True after `allowLightEffects`.
+- fn `setLightEffects(on: boolean)` gl.ts:98 — The heavy effects take their light form (true) or their full form from the next frame.
+- fn `lightEffects()` gl.ts:104 — True while the heavy effects take their light form.
+- fn `collectPasses()` gl.ts:108 — From now on, every new FSPass is kept in a list until `takePasses` (the engine compiles its passes and those …
+- fn `takePasses(): FSPass[]` gl.ts:112 — The passes made since `collectPasses`.
+- class `class FSPass` gl.ts:123 — A fullscreen fragment-shader pass.
   - mat, mesh, scene, cam, u, warm(), render(), dispose()
-- const `COPY_FRAG = '…'` gl.ts:178 — FSPass body that copies texture `src` (uniform `src`).
-- fn `compositeFrag(decl = 'uniform float opacity;', opacity = 'opacity')` gl.ts:184 — FSPass body of a Compositor draw (`tex` through `uvXform`, `tint`, `premult`) scaled by `opacity`, a GLSL flo…
-- class `class Compositor` gl.ts:200 — Draws a texture over a target with a blend mode, opacity, tint and optional UV transform.
+- const `COPY_FRAG = '…'` gl.ts:190 — FSPass body that copies texture `src` (uniform `src`).
+- fn `compositeFrag(decl = 'uniform float opacity;', opacity = 'opacity')` gl.ts:196 — FSPass body of a Compositor draw (`tex` through `uvXform`, `tint`, `premult`) scaled by `opacity`, a GLSL flo…
+- class `class Compositor` gl.ts:212 — Draws a texture over a target with a blend mode, opacity, tint and optional UV transform.
   - draw(), dispose()
-- class `class GlitchPass` gl.ts:255 — Fullscreen digital glitch, slice displacement, and RGB split post-effect.
+- class `class GlitchPass` gl.ts:267 — Fullscreen digital glitch, slice displacement, and RGB split post-effect.
   - render(), dispose()
-- fn `scaleContext2D(c: CanvasRenderingContext2D, s: number)` gl.ts:300 — Make a 2D context draw in logical px on a backing store `s` times larger: a base transform of `s`, and setTra…
-- fn `setLayerRenderer(r: THREE.WebGLRenderer)` gl.ts:331 — Engine: the renderer that `Layer2D` layers with `gpu: true` decode on.
-- class `class Layer2D` gl.ts:373 — A 1920x1080 (logical) Canvas2D surface uploaded as an sRGB texture (decoded to linear when sampled).
+- fn `scaleContext2D(c: CanvasRenderingContext2D, s: number)` gl.ts:312 — Make a 2D context draw in logical px on a backing store `s` times larger: a base transform of `s`, and setTra…
+- fn `setLayerRenderer(r: THREE.WebGLRenderer)` gl.ts:343 — Engine: the renderer that `Layer2D` layers with `gpu: true` decode on.
+- class `class Layer2D` gl.ts:385 — A 1920x1080 (logical) Canvas2D surface uploaded as an sRGB texture (decoded to linear when sampled).
   - canvas, ctx, texture, clear(), upload(), drawTo(), dispose()
-- fn `makeCanvas(w = W, h = H, scale = SCALE, o: { readback?: boolean } = {}): { cv: HTMLCanvasElement; c: CanvasRenderingContext2D }` gl.ts:459 — A scaled Canvas2D and context for CPU-side rasterization.
-- fn `canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, o: { anisotropy?: number; wrapS?: THREE.Wrapping; repeat?: [number, …` gl.ts:471 — A texture of a picture that `draw` paints once on a new w x h canvas (device px, no scale), in sRGB colours.
-- fn `clearRT(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget | null, rgb: [number, number, number] = [0, 0, 0], a = 1)` gl.ts:488 — Clear a render target to a linear colour.
-- const `MISSING_CELLS = 8` gl.ts:500 — Default cells along the longest side of a mesh.
-- fn `missingMaterial(cell: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial` gl.ts:509 — Object-space unlit magenta and black (#ff00ff / #000000) checkerboard material.
-- fn `cellOfMesh(mesh: THREE.Mesh): number` gl.ts:538 — The cell size of a mesh: its longest object-space side over `MISSING_CELLS`.
-- fn `setMissing(root: THREE.Object3D, on: boolean, cell?: number)` gl.ts:552 — Swaps the materials of every mesh under `root` for the missing-texture checker, or back to the ones they had.
-- fn `missingAt(root: THREE.Object3D, spans: readonly (readonly [number, number])[], t: number, cell?: number)` gl.ts:569 — `setMissing` from time spans `[from, to)`: the object shows the checker while t is in a span.
-- types: `BlendMode` :197, `GlitchOptions` :239
+- fn `makeCanvas(w = W, h = H, scale = SCALE, o: { readback?: boolean } = {}): { cv: HTMLCanvasElement; c: CanvasRenderingContext2D }` gl.ts:471 — A scaled Canvas2D and context for CPU-side rasterization.
+- fn `canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, o: { anisotropy?: number; wrapS?: THREE.Wrapping; repeat?: [number, …` gl.ts:483 — A texture of a picture that `draw` paints once on a new w x h canvas (device px, no scale), in sRGB colours.
+- fn `clearRT(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget | null, rgb: [number, number, number] = [0, 0, 0], a = 1)` gl.ts:500 — Clear a render target to a linear colour.
+- const `MISSING_CELLS = 8` gl.ts:512 — Default cells along the longest side of a mesh.
+- fn `missingMaterial(cell: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial` gl.ts:521 — Object-space unlit magenta and black (#ff00ff / #000000) checkerboard material.
+- fn `cellOfMesh(mesh: THREE.Mesh): number` gl.ts:550 — The cell size of a mesh: its longest object-space side over `MISSING_CELLS`.
+- fn `setMissing(root: THREE.Object3D, on: boolean, cell?: number)` gl.ts:564 — Swaps the materials of every mesh under `root` for the missing-texture checker, or back to the ones they had.
+- fn `missingAt(root: THREE.Object3D, spans: readonly (readonly [number, number])[], t: number, cell?: number)` gl.ts:581 — `setMissing` from time spans `[from, to)`: the object shows the checker while t is in a span.
+- types: `BlendMode` :209, `GlitchOptions` :251
 
 ## @pve/engine/glsl/common
 
 - const `GLSL_COMMON = '…'` glsl/common.ts:10 — Shared GLSL (ES 3.0) prepended to every FSPass.
-  - GLSL: `float pxLine(float d, float a, float b)` :254, `float rampLine(float d, float hw, float aa)` :256, `float aaStroke(float d, float wd)` :263, `vec2 rgss(int k)` :29, `float sat(float x)` :31, `vec3 sat(vec3 x)` :32, `float remap(float x, float a, float b, float c, float d)` :33, `mat2 rot2(float a)` :34, `float luma(vec3 c)` :35, `float hash11(float p)` :38, `float hash12(vec2 p)` :39, `vec2 hash22(vec2 p)` :40, `float hash13(vec3 p3)` :41, `vec3 hash33(vec3 p3)` :42, `vec3 _mod289(vec3 x)` :45, `vec4 _mod289(vec4 x)` :46, `vec2 _mod289(vec2 x)` :47, `vec3 _permute(vec3 x)` :48, `vec4 _permute(vec4 x)` :49, `vec4 _taylorInvSqrt(vec4 r)` :50, `float snoise(vec2 v)` :51, `float snoise(vec3 v)` :64, `float fbm(vec2 p, int oct)` :83, `float fbm(vec3 p, int oct)` :84, `vec2 curl2(vec2 p, float t)` :86, `float sdCircle(vec2 p, float r)` :94, `float sdBox(vec2 p, vec2 b)` :95, `float sdSegment(vec2 p, vec2 a, vec2 b)` :96, `float sdSphere(vec3 p, float r)` :98, `float sdBox3(vec3 p, vec3 b)` :99, `float sdCapsule(vec3 p, vec3 a, vec3 b, float r)` :100, `float sdTorus(vec3 p, vec2 t)` :101, `float smin(float a, float b, float k)` :102, `float smax(float a, float b, float k)` :103, `vec3 camRay(vec2 frag, vec3 ro, vec3 ta, float fov, float roll)` :107, `vec3 fogTo(vec3 c, vec3 col, float dist, float density)` :115, `bool raySphere(vec3 ro, vec3 rd, vec3 center, float radius, out float t0, out float t1)` :118, `bool rayAABB(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax, out float t0, out float t1)` :131, `float hitEps(float t, float focal, float baseEps)` :143, `float specularAA(vec3 n, float roughness, float strength)` :151, `float diffuseBurley(vec3 N, vec3 L, vec3 V, float roughness)` :163, `vec3 reconstructNormalZ(vec2 xy)` :176, `float bayer4(vec2 p)` :182, `float bayer8(vec2 p)` :194, `vec3 gtToneMap(vec3 x)` :213, `float _ss3(float t)` :242, `float _inkHalfWidth(float L, float R, float X)` :243, `float _boxLine(float x, float m, float r)` :247, `float aaFill(float d)` :261, `float hatchD(float u, float darkness, float du)` :271, `float hatch(float u, float darkness)` :279, `float engrave(vec2 uv, float darkness, float freq, float angle)` :281, `float halftoneDots(vec2 p, float cell, float ang, float dark)` :292, `vec3 toSRGB(vec3 c)` :299, `vec3 toLinear(vec3 c)` :300, `vec3 heat(float x)` :302
+  - GLSL: `float pxLine(float d, float a, float b)` :258, `float rampLine(float d, float hw, float aa)` :260, `float aaStroke(float d, float wd)` :267, `vec2 rgss(int k)` :29, `float sat(float x)` :31, `vec3 sat(vec3 x)` :32, `float remap(float x, float a, float b, float c, float d)` :33, `mat2 rot2(float a)` :34, `float luma(vec3 c)` :35, `float hash11(float p)` :42, `float hash12(vec2 p)` :43, `vec2 hash22(vec2 p)` :44, `float hash13(vec3 p3)` :45, `vec3 hash33(vec3 p3)` :46, `vec3 _mod289(vec3 x)` :49, `vec4 _mod289(vec4 x)` :50, `vec2 _mod289(vec2 x)` :51, `vec3 _permute(vec3 x)` :52, `vec4 _permute(vec4 x)` :53, `vec4 _taylorInvSqrt(vec4 r)` :54, `float snoise(vec2 v)` :55, `float snoise(vec3 v)` :68, `float fbm(vec2 p, int oct)` :87, `float fbm(vec3 p, int oct)` :88, `vec2 curl2(vec2 p, float t)` :90, `float sdCircle(vec2 p, float r)` :98, `float sdBox(vec2 p, vec2 b)` :99, `float sdSegment(vec2 p, vec2 a, vec2 b)` :100, `float sdSphere(vec3 p, float r)` :102, `float sdBox3(vec3 p, vec3 b)` :103, `float sdCapsule(vec3 p, vec3 a, vec3 b, float r)` :104, `float sdTorus(vec3 p, vec2 t)` :105, `float smin(float a, float b, float k)` :106, `float smax(float a, float b, float k)` :107, `vec3 camRay(vec2 frag, vec3 ro, vec3 ta, float fov, float roll)` :111, `vec3 fogTo(vec3 c, vec3 col, float dist, float density)` :119, `bool raySphere(vec3 ro, vec3 rd, vec3 center, float radius, out float t0, out float t1)` :122, `bool rayAABB(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax, out float t0, out float t1)` :135, `float hitEps(float t, float focal, float baseEps)` :147, `float specularAA(vec3 n, float roughness, float strength)` :155, `float diffuseBurley(vec3 N, vec3 L, vec3 V, float roughness)` :167, `vec3 reconstructNormalZ(vec2 xy)` :180, `float bayer4(vec2 p)` :186, `float bayer8(vec2 p)` :198, `vec3 gtToneMap(vec3 x)` :217, `float _ss3(float t)` :246, `float _inkHalfWidth(float L, float R, float X)` :247, `float _boxLine(float x, float m, float r)` :251, `float aaFill(float d)` :265, `float hatchD(float u, float darkness, float du)` :275, `float hatch(float u, float darkness)` :283, `float engrave(vec2 uv, float darkness, float freq, float angle)` :285, `float halftoneDots(vec2 p, float cell, float ang, float dark)` :296, `vec3 _pow1_24(vec3 c)` :305, `vec3 _pow24(vec3 u)` :310, `vec3 toSRGB(vec3 c)` :318, `vec3 toLinear(vec3 c)` :319, `vec3 heat(float x)` :322
 
 ## @pve/engine/glsl/print
 
@@ -862,11 +900,11 @@ The light form of the JPEG effect (jpeg.ts), for a player with light effects: th
 
 A real JPEG re-save on the GPU, without the entropy coder: 8x8 DCT of the luma, 4:2:0 chroma (16x16 px blocks), quantization with the baseline tables at a quality, inverse DCT. Four separable passes of 8 taps. `passes` re-saves run in one …
 
-- fn `qualityScale(q: number)` jpeg.ts:109 — JPEG quality (1..100) to the scale of the baseline tables.
-- fn `dialUp(t: number, beat: number, notes: readonly number[], hold?: number): JpegOpts | undefined` jpeg.ts:130 — A dial-up schedule: the frame comes in as a JPEG on a slow line, on notes of a song in 4/4 (`beat` s a beat).
-- class `class Jpeg` jpeg.ts:190 — The JPEG effect.
+- fn `qualityScale(q: number)` jpeg.ts:110 — JPEG quality (1..100) to the scale of the baseline tables.
+- fn `dialUp(t: number, beat: number, notes: readonly number[], hold?: number): JpegOpts | undefined` jpeg.ts:131 — A dial-up schedule: the frame comes in as a JPEG on a slow line, on notes of a song in 4/4 (`beat` s a beat).
+- class `class Jpeg` jpeg.ts:191 — The JPEG effect.
   - render(), warm(), warmAsync(), dispose()
-- types: `JpegOpts` :114
+- types: `JpegOpts` :115
 
 ## @pve/engine/lines
 
@@ -1043,13 +1081,13 @@ Baked physics (Rapier, deterministic build): rigid bodies, joints between them, 
 
 Global post-processing: bloom + halation, chromatic aberration, tone shoulder, film grain, vignette, fades/flash. Operates on the composited HDR (linear) frame.
 
-- const `SHOULDER_GLSL = '…'` post.ts:7 — The tone shoulder (linear HDR -> 0..1 linear), shared with the engine's sampling error estimate.
-  - GLSL: `vec3 shoulder(vec3 x)` :8
-- const `DEFAULT_POST: PostParams` post.ts:42
-- const `NO_FILM_POST: Partial<PostParams>` post.ts:64 — Post overrides with no film effects: every post effect that would soften or tint the pixels is off.
-- class `class Post` post.ts:68
+- const `SHOULDER_GLSL = '…'` post.ts:8 — The tone shoulder (linear HDR -> 0..1 linear), shared with the engine's sampling error estimate.
+  - GLSL: `vec3 shoulder(vec3 x)` :9
+- const `DEFAULT_POST: PostParams` post.ts:43
+- const `NO_FILM_POST: Partial<PostParams>` post.ts:65 — Post overrides with no film effects: every post effect that would soften or tint the pixels is off.
+- class `class Post` post.ts:69
   - prefilter, down, up, final, plain, mips, ups, render(), dispose()
-- types: `PostParams` :16
+- types: `PostParams` :17
 
 ## @pve/engine/print-fields
 
@@ -1063,7 +1101,7 @@ The soft noise of the print look (glsl/print.ts) for a player with light effects
 Prints any picture as a riso or a screen print: `PrintPass` separates it into one to four inks, screens each ink at its own angle and lays them on paper, a little out of register. The inks are transparent, so pink over blue gives purple. T…
 
 - const `RISO = { black, blue, teal, green, yellow, orange, red, pink }` print.ts:23 — Riso drums on white paper.
-- class `class PrintPass` print.ts:116
+- class `class PrintPass` print.ts:137
   - warm(), render(), dispose()
 - types: `RGB` :11, `PrintInk` :13, `PrintOpts` :34, `PrintLook` :41
 
@@ -1192,6 +1230,16 @@ Scene API. A scene owns a time window of the song and renders HDR linear colour 
 Motion-blur sub-frames render at times spread over the shutter, but a layer held at a lower rate (`floor(t * 12)`) must show ONE state per output frame: if a step falls inside the shutter, some sub-frames show the old state and some the ne…
 
 - const `FRAME_SKEW: { value: number }` skew.ts:11 — Motion-blur sub-frames render at times spread over the shutter, but a layer held at a lower rate (`floor(t * …
+
+## @pve/engine/software
+
+Is WebGL drawn by the CPU here (no graphics card, or its driver is blocked)? Some work that a GPU does for free is then the most of a frame, so the engine takes other ways to the same picture: noise that stays (bake.ts), cheaper sRGB curve…
+
+- fn `isSoftwareName(name: string)` software.ts:8 — True for the renderer name of a WebGL that runs on the CPU.
+- fn `detectSoftwareGl(gl: WebGL2RenderingContext)` software.ts:15 — Engine: reads the renderer of `gl`, before the first pass is made.
+- fn `softwareGl()` software.ts:22 — True when the passes made from now on are for a CPU.
+- fn `cpuAllowed()` software.ts:24 — True when effects written for the CPU may draw (cpu/cpu.ts).
+- fn `slowSoftwareGl()` software.ts:29 — True for SwiftShader, the renderer inside Chrome.
 
 ## @pve/engine/storyboard
 

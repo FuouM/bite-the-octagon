@@ -551,7 +551,7 @@ void main() {
   float paper = (1.0 - isDark) * smoothstep(-soft, soft, L - screenAt(px, cell, 0.26));
   vec3 paperCol = C_BONE * (0.93 + 0.07 * printMottle(px));
   vec3 inkCol = vec3(0.0);
-  vec3 blue = C_SIGNAL * (0.88 + 0.12 * fbm(px * 0.006 + 2.0, 3));
+  vec3 blue = C_SIGNAL * (0.88 + 0.12 * BAKE(px, fbm(px * 0.006 + 2.0, 3)));
   float isBlue = step(0.35, rgb.b - max(rgb.r, rgb.g));
   vec3 fgCol = mix(mix(inkCol, paperCol, paper), blue, isBlue);
   vec3 col = mix(uOver > 0.5 ? texture(uUnder, vUv).rgb : blue, fgCol, cov);
