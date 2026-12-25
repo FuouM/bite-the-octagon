@@ -7,6 +7,7 @@ import { surface } from './_frames'
 import { Takes, whole, type Shot, type Source, type Still } from './_takes'
 import { panels } from './_panels'
 import { version } from './_version'
+import { Notes, standIn } from './_warm'
 
 type Cell = {frame?:()=>Still,rect?:[number,number,number,number],x:number,y:number,w:number,h:number,sx:number,sy:number,sw:number,sh:number,src:string,sign?:number[],mouth?:string,index?:number}
 type Score = {phrases:{text:string,start:number,end:number,chars:number[],sounds:string[],onsets:number[]}[],words:[number,string][],lead:number[],snare:number[],gong:number[],kick:number[],bass:number[],hat:number[]}
@@ -265,16 +266,14 @@ const cache=perRenderer(async ctx=>{
  lib.puppet=(i,small)=>takes.picture('singer',small?i+120:i)
  let noted=new Set<Shot>()
  shadow.puppet=(i,small)=>name('singer:'+(small?i+120:i))()
- const paper=new Proxy<Record<string|symbol,unknown>>({
-   drawImage(src:unknown){if(typeof src==='string'&&src.includes(':'))noted.add(src)},
-   measureText:()=>({width:100,actualBoundingBoxAscent:10,actualBoundingBoxDescent:10}),
- },{get:(o,k)=>o[k]??(()=>({addColorStop(){}})),set:()=>true}) as unknown as CanvasRenderingContext2D
+ const paper=new Notes(src=>{if(typeof src==='string'&&src.includes(':'))noted.add(src)})
  let warned=false
  /** Adds to `into` the pictures that clip `id` (from `start` to `end`) shows at song time `t`. */
  const notes=(into:Set<Shot>,t:number,id:string,start:number,end:number)=>{
    noted=into
+   paper.begin()
    try{
-     draw(paper,shadow,{t,p:(t-start)/(end-start),lt:t-start} as Frame,id)
+     draw(paper.context,shadow,{t,p:(t-start)/(end-start),lt:t-start} as Frame,id)
    }catch(e){
      // (the draw of the frame fails in the same place, and the engine shows its error)
      if(!warned)console.warn('No picture times for '+id+' at '+t,e)
@@ -288,19 +287,35 @@ const cache=perRenderer(async ctx=>{
    for(const rows of Object.values(lib.db))for(const row of rows)if(!row.frame)files.add(row.src)
    await each(files,8,async file=>{lib.ims[file]=await picture(ctx.asset('sheets',file))})
  }
+ const page=new Layer2D(1920,1080,SCALE,{gpu:true}),blank=createImageBitmap(new ImageData(64,64))
  await Promise.all([stills,fonts])
- return {lib,takes,notes,layers:new Map<number,Layer2D>()}
+ const stand=standIn(page.ctx,await blank)
+ /** Draws the frame of clip `id` at song time `t` with a blank picture in place of each picture. */
+ const warm=(t:number,id:string,start:number,end:number)=>{
+   page.clear('#100f14')
+   try{
+     draw(stand,shadow,{t,p:(t-start)/(end-start),lt:t-start} as Frame,id)
+   }catch(e){
+     // (nested clips stay after a draw that stopped)
+     page.canvas.width=page.canvas.width
+     console.warn('No warm frame for '+id+' at '+t,e)
+   }
+   // (without the upload, the next clear drops the drawing before Chrome draws it)
+   page.upload()
+ }
+ return {lib,takes,notes,warm,fresh:()=>paper.end(),layers:new Map([[SCALE,page]])}
 })
 
 export default class Cabaret extends Scene{
   bank!:Awaited<ReturnType<typeof cache>>
   override async init(){
     this.bank=await cache(this.ctx)
-    const {takes,notes}=this.bank,{id,start,end}=this.ctx
+    const {takes,notes,warm,fresh}=this.bank,{id,start,end}=this.ctx
     // what this clip shows when: the pictures load in that order
     for(let t=start;t<end;t+=1/30){
       const shots=new Set<Shot>()
       notes(shots,t,id,start,end)
+      if(fresh())warm(t,id,start,end)
       takes.plan(t,shots)
     }
     // the pictures of a frame load before the frame: a still and an export wait for them, playback shows the frame a little late
