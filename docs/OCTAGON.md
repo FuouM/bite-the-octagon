@@ -60,6 +60,10 @@ The video has one scene file, `scenes/cabaret.ts`. The score (`_score.ts`) draws
 3. In the background, the pictures that show next load in the order of the song, from the place where the song is.
 4. On a computer the page keeps all pictures (about 1.43 GB at 1x). A limit below the total made the page load pictures again for as long as the song played. A phone keeps 384 MB: the pictures that show soonest stay.
 
+A picture is cut to the part that shows (`trim` of `footageFrames`), so the clear border of a transparent take costs no memory and no drawing. The store keeps where that part sits in the frame (`Still.at`), and `cut()` and `plate()` in `_score.ts` place it.
+
+The singer is a take of its own, `singer` in `cabaret.ts`. Each of the 120 pairs of a pose and an expression is a finished picture: the patch, the jaw and the eyelids are done once, before the song shows it, by the same code as before. Change `applyLids` or `articulate` and the pictures follow, there is no file to make again. The ring of eight faces uses smaller copies (0.6x), because a large picture that is drawn small costs time in every frame.
+
 ## Resolution
 
 On a computer RES is on Auto, the automatic quality of pve (see `docs/SITE.md`). It makes the render targets of the engine smaller while the song plays on a slow computer. The cost of this video is its canvas, so `cabaret.ts` draws on a canvas of the size that the player draws now (`liveFactorOf`), and keeps one canvas for each size. A visitor who wants every pixel picks 1x in RES.

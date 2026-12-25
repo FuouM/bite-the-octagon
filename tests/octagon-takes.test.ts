@@ -22,21 +22,22 @@ const clips = inputs.video.clips.map((c, i, all) => ({ id: c.id, start: at(c.at)
 
 /** A library whose pictures are their names, and a canvas that notes each picture that the score draws. */
 function recorder() {
-  const db: Record<string, { src?: string; frame?: () => string }[]> = {}, frames: Record<string, unknown> = {};
+  const still = (image: string) => ({ image, at: [0, 0, 1, 1] });
+  const db: Record<string, { src?: string; frame?: () => unknown }[]> = {}, frames: Record<string, unknown> = {};
   const ims: Record<string, string> = { 'peek.png': 'still', 'stop.png': 'still' };
-  for (let i = 0; i < 27; i++) frames[`bg${i}.jpg`] = () => 'still';
+  for (let i = 0; i < 27; i++) frames[`bg${i}.jpg`] = () => still('still');
   for (const [key, take] of Object.entries(takes)) {
     if (key === 'poses' || key === 'vox') continue;
-    if (take.sequence) for (const file of take.sequence) frames[file] = () => key;
+    if (take.sequence) for (const file of take.sequence) frames[file] = () => still(key);
     else {
       const bank = key.split('-')[0]!;
       db[bank] ??= read(`video/assets/cells/${bank}.json`).map((cell: object) => ({ ...cell, src: undefined }));
-      for (const n of take.cells!) db[bank]![n]!.frame = () => key;
+      for (const n of take.cells!) db[bank]![n]!.frame = () => still(key);
     }
   }
   db.vox = read('video/assets/cells/vox.json');
   const state = { time: 0, depth: 0, misses: new Set<string>(), blinks: new Set<number>() };
-  const lib = { db, ims, frames, q: read('video/assets/cues.json'), puppet: (i: number) => { if (i >= 60) state.blinks.add(Math.round(state.time * 30)); return 'vox'; } };
+  const lib = { db, ims, frames, q: read('video/assets/cues.json'), puppet: (i: number) => { if (i >= 60) state.blinks.add(Math.round(state.time * 30)); return still('vox'); } };
   const notes: Record<string | symbol, unknown> = {
     save() { state.depth++; },
     restore() { if (--state.depth < 0) throw new Error(`restore without save at ${state.time}`); },

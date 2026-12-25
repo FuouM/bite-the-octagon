@@ -6,6 +6,9 @@
 // A shot is one picture: `<source>:<frame>`, such as `j-finale:12`. A source loads its frames in small groups.
 
 export type Shot = string
+/** A picture, and the part of its frame that it covers (x, y, width, height, as fractions): a clear border is cut off. */
+export type Still = {image:ImageBitmap;at:readonly [number,number,number,number]}
+export const whole:Still['at']=[0,0,1,1]
 /** Loads frames of a source as pictures. */
 export type Source = {
   /** Frames of the source. */
@@ -14,7 +17,7 @@ export type Source = {
   pixels:number
   /** Frames that load well together are in one group (the frames from one key frame up to the next). */
   group:number
-  load(frames:number[]):Promise<Map<number,ImageBitmap>>
+  load(frames:number[]):Promise<Map<number,Still>>
   /** The store goes on with another source. */
   rest?():void
 }
@@ -25,7 +28,7 @@ const parse=(s:Shot):[string,number]=>{const k=s.lastIndexOf(':');return [s.slic
 const PLAYING=0.7e6,IDLE=5e6
 
 export class Takes{
-  private loaded=new Map<Shot,ImageBitmap>()
+  private loaded=new Map<Shot,Still>()
   private bytes=0
   /** Shots that a frame waits for, in the order of the asking. */
   private urgent=new Map<Shot,{promise:Promise<void>;resolve:()=>void;reject:(e:unknown)=>void}>()
@@ -69,7 +72,7 @@ export class Takes{
   has(s:Shot){return this.loaded.has(s)}
 
   /** The picture of `frame` of `source`. A frame step asked for it before (`need`). */
-  picture(source:string,frame:number):ImageBitmap{
+  picture(source:string,frame:number):Still{
     const im=this.loaded.get(shot(source,frame))
     if(!im)throw Error('Picture '+shot(source,frame)+' is not loaded: the frame step of the scene did not ask for it')
     return im
@@ -108,7 +111,7 @@ export class Takes{
     this.sorted=true
   }
   private size(s:Shot){
-    const im=this.loaded.get(s)
+    const im=this.loaded.get(s)?.image
     return 4*(im?im.width*im.height:this.sources[parse(s)[0]]!.pixels)
   }
   private kept(){
@@ -125,7 +128,7 @@ export class Takes{
       if(this.bytes+bytes<=this.budget)break
       if(w<=within)return false
       this.bytes-=this.size(s)
-      this.loaded.get(s)!.close()
+      this.loaded.get(s)!.image.close()
       this.loaded.delete(s)
     }
     return this.bytes+bytes<=this.budget
@@ -174,12 +177,13 @@ export class Takes{
       }
       try{
         const made=await source.load(frames)
-        this.room([...made.values()].reduce((n,im)=>n+4*im.width*im.height,0))
+        this.room([...made.values()].reduce((n,{image:im})=>n+4*im.width*im.height,0))
         for(const [i,im] of made){
           const s=shot(name,i)
-          this.loaded.get(s)?.close()
+          if(this.loaded.has(s))this.bytes-=this.size(s)
+          this.loaded.get(s)?.image.close()
           this.loaded.set(s,im)
-          this.bytes+=4*im.width*im.height
+          this.bytes+=this.size(s)
           this.urgent.get(s)?.resolve()
           this.urgent.delete(s)
         }
