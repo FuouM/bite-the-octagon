@@ -22,6 +22,15 @@ Music analysis of the song (beats from generated/timing.ai.json, envelopes and o
   - duration, bpm, beats, downbeats, sections, onsets, env(), envPeak(), hit(), events(), lastHit(), nextHit(), hitCount(), sample(), beatAt(), timeOfBeat(), barAt(), nearestBeat(), section()
 - types: `AudioInput` :4, `AudioSample` :18
 
+## @pve/engine/bake
+
+Noise that stays, on a software renderer (software.ts). Paper, ink wear and the boil of a print are noise of the pixel and of a seed, and a pass works them out again for every pixel of every frame. In a shader, `BAKE(p, expr)` marks such a…
+
+- fn `splitBakes(frag: string): { frag: string; groups: BakeGroup[] }` bake.ts:48 — Splits a shader: the marked parts as groups, and the shader that reads group `i` from `_bake<i>` while `_bake…
+- class `class Bakes` bake.ts:111 — The textures of one pass.
+  - update()
+- types: `BakePart` :13, `BakeGroup` :16, `BakeDeps` :103
+
 ## @pve/engine/bench/kit
 
 Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the registry: no runtime import of engine modules here (they touch the DOM or WebGL), only import() inside the functions.
@@ -36,8 +45,8 @@ Shared helpers for the `*.bench.ts` files. Imported by `bun test` through the re
 
 All effect benchmarks: the `bench` arrays of the `<module>.bench.ts` files next to the engine modules. Importable by `bun test`: the bench files load engine runtime code only inside setup.
 
-- const `BENCH: readonly EffectBench[]` bench/registry.ts:78
-- const `NON_EFFECT_MODULES = ['assets', 'audio', 'domcss', 'domread', 'figure/ink', 'figure/part'…` bench/registry.ts:87 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
+- const `BENCH: readonly EffectBench[]` bench/registry.ts:79
+- const `NON_EFFECT_MODULES = ['assets', 'audio', 'bake', 'cpu/noise', 'cpu/thread.worker', 'domcs…` bench/registry.ts:90 — Engine modules that do no GPU or draw work in a frame of a video: they need no bench file.
 
 ## @pve/engine/bench/runner
 
@@ -109,6 +118,35 @@ clothpaint: Canvas2D drawing of solved cloth grids (garments, straps) together w
 - fn `paintCloth(c: CanvasRenderingContext2D, grids: readonly PaintGrid[], limbs: readonly PaintLimb[], gap = 3): number` clothpaint.ts:70 — Draw the grids and the limbs in depth order.
 - fn `refineGrid(pts: readonly V3[], cols: number, rows: number, closed: boolean, sc: number, sr: number): { pts: V3[]; cols: number; rows: number }` clothpaint.ts:240 — A finer grid through the points of a coarse one (Catmull-Rom, round the ring when `closed`, clamped at the op…
 - types: `Stroke` :12, `PaintGrid` :21, `PaintLimb` :49
+
+## @pve/engine/cpu/cpu
+
+Runs effects.c on a software renderer (../software.ts): the last pass of the engine with its bloom (post.ts) and the JPEG effect (jpeg.ts), as WebAssembly on some threads. The picture leaves WebGL, goes through the effect and comes back in…
+
+- const `STACK = 262144` cpu/cpu.ts:31 — Bytes of stack for each thread that is not the page (the page has the one of the module).
+- fn `filmNumbers(p: PostParams, time: number, hasHud: boolean): FilmNumbers` cpu/cpu.ts:35
+- class `class Effects` cpu/cpu.ts:45 — effects.wasm with its memory and threads, without WebGL (a test runs it alone).
+  - input, hud, film, resaved, threads, load(), thread(), drawFilm(), saveJpeg(), drawNoise(), close()
+- fn `startCpuEffects(): Promise<void>` cpu/cpu.ts:123 — Engine: loads the effects on a software renderer.
+- fn `loadCpuEffects(): Promise<Effects>` cpu/cpu.ts:129 — effects.wasm with its threads, which join when they are ready.
+- fn `cpuEffects(job: 'film' | 'noise' | 'jpeg'): Effects | null` cpu/cpu.ts:144 — The effects for the CPU, where they are the faster way to do `job`, or null: the shaders draw.
+- fn `readTexture(r: THREE.WebGLRenderer, tex: THREE.Texture, out: Uint16Array | Uint8Array)` cpu/cpu.ts:150 — Reads all of a W x H texture into `out`: half floats, or bytes as the texture holds them.
+- fn `writeTarget(r: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget, px: Uint16Array | Uint8Array | Float32Array)` cpu/cpu.ts:162 — Fills the W x H target `rt` with the picture `px`.
+- fn `isFrame(tex: THREE.Texture)` cpu/cpu.ts:175 — True when `tex` holds a W x H picture of half floats, RGBA.
+- types: `EffectsC` :18, `FilmNumbers` :34
+
+## @pve/engine/cpu/noise
+
+Reads the marked noise of a shader (../bake.ts) as numbers, so that effects.c can work it out: `fbm(at, n)` or `snoise(at)`, where `at` is a place that grows with x and y of the pixel, such as `p * 0.03 + vec2(s * 1.7, 3.1)`. Everything el…
+
+- fn `noisePart(expr: string, p: string, env: Record<string, number>): NoisePart | null` cpu/noise.ts:81 — The noise that `expr` asks for, or null.
+- types: `NoiseAxis` :6, `NoisePart` :8
+
+## @pve/engine/cpu/thread.worker
+
+A thread of effects.c (cpu.ts): it joins the memory of the page and takes bands of work until the page closes it.
+
+- types: `ToThread` :4
 
 ## @pve/engine/crt
 
@@ -236,9 +274,9 @@ Canvas2D drawing helpers with no story content: paths, edged boxes, a graph grid
 
 The engine: owns the renderer, loads scenes for the timeline, renders any song time deterministically (with preroll for stateful scenes), composites transitions, HUD, post.
 
-- class `class Engine` engine.ts:97
+- class `class Engine` engine.ts:99
   - renderer, ctx, assets, audio, lyrics, hud, post, comp, loaded, mixRT, sumRT, newRT, avgRT, tiles, lastSamples, lastErrors, lastShaded, finalRT, readback, blit, xfade, accum, generation, lastPost, errors, hudOff, overlayLoader, overlayScene, timeline, init(), warmNext(), paceLoads(), ensureClip(), renderClip(), reload(), reloadOverlay(), duration, setResolution(), prepare(), liveTime(), frameFor(), render(), composite(), readPixels(), readPixelsAsync(), RGB_BYTES, readStart(), readFinish(), dispose()
-- types: `TimelineEntry` :20, `EngineProject` :46, `InitProgress` :73, `AdaptiveSampling` :81
+- types: `TimelineEntry` :22, `EngineProject` :48, `InitProgress` :75, `AdaptiveSampling` :83
 
 ## @pve/engine/figure/bake
 
@@ -711,22 +749,42 @@ The volumes of a figure body and its clothes (`Vol`): lathes in a bone frame (a 
 
 Footage in the picture, frame-exact by song time. `pve assets intra <id>` encodes a footage asset to an H.264 stream with a key frame every `gop` frames and no B-frames, so any frame decodes from the key frame before it, and playback decod…
 
-- fn `rangeSource(url: string): ByteSource` footage.ts:41 — A ByteSource over HTTP range requests (the dev server's asset cache route answers them).
-- fn `webSource(url: string, size: number, get: typeof fetch = fetch): ByteSource` footage.ts:59 — A ByteSource for a file on the internet, where each request takes long: it reads blocks of 256 kB, keeps them…
-- fn `splitChroma(uv: Uint8Array, out: Uint8Array)` footage.ts:110 — The interleaved chroma of NV12 (a hardware decoder gives it) -> the U plane, then the V plane.
-- fn `decodePlan(list: readonly number[], at: number, gop: number): { feed: number[]; keep: number[] }` footage.ts:133 — What the decoder gets to show the frames of `list` (sorted) when the last frame it got is `at` (-1: none): th…
-- fn `nextBatch(missing: readonly (readonly [number, number])[], t: number, at: number, gop: number): number[]` footage.ts:156 — The frames to decode next in the background, from the `missing` frames in the order of their first use ([fram…
-- class `class Footage` footage.ts:167 — The decoded frames of one intra stream: a small cache of 8-bit 4:2:0 planes (Y, then U, then V, without paddi…
+- fn `rangeSource(url: string): ByteSource` footage.ts:43 — A ByteSource over HTTP range requests (the dev server's asset cache route answers them).
+- fn `webSource(url: string, size: number, get: typeof fetch = fetch): ByteSource` footage.ts:61 — A ByteSource for a file on the internet, where each request takes long: it reads blocks of 256 kB, keeps them…
+- fn `splitChroma(uv: Uint8Array, out: Uint8Array)` footage.ts:112 — The interleaved chroma of NV12 (a hardware decoder gives it) -> the U plane, then the V plane.
+- fn `decodePlan(list: readonly number[], at: number, gop: number): { feed: number[]; keep: number[] }` footage.ts:135 — What the decoder gets to show the frames of `list` (sorted) when the last frame it got is `at` (-1: none): th…
+- fn `nextBatch(missing: readonly (readonly [number, number])[], t: number, at: number, gop: number): number[]` footage.ts:158 — The frames to decode next in the background, from the `missing` frames in the order of their first use ([fram…
+- class `class Footage` footage.ts:169 — The decoded frames of one intra stream: a small cache of 8-bit 4:2:0 planes (Y, then U, then V, without paddi…
   - width, height, alpha, codedHeight, keep, count, frameAt(), has(), planes(), need(), ahead(), release(), close()
-- fn `openFootage(pack: AssetIntra, name: string): Promise<Footage>` footage.ts:398 — The footage of an intra pack, shared by every layer of the page that shows it.
-- fn `repeatFrame(n: number, count: number, repeat: FootageRepeat): number` footage.ts:445 — Frame `n` counted from the first frame of a part of `count` frames -> the frame of the part to show (0 to cou…
-- fn `framesIn(frame: (t: number) => number, from: number, to: number): number[]` footage.ts:465 — Every frame that `frame` gives in song times [from, to]: the sub-frames of motion blur ask for any time of th…
-- class `class FootageLayer` footage.ts:545 — One footage asset on screen: the frame of a song time as a linear RGB texture of the footage's size.
+- fn `openFootage(pack: AssetIntra, name: string): Promise<Footage>` footage.ts:400 — The footage of an intra pack, shared by every layer of the page that shows it.
+- fn `repeatFrame(n: number, count: number, repeat: FootageRepeat): number` footage.ts:447 — Frame `n` counted from the first frame of a part of `count` frames -> the frame of the part to show (0 to cou…
+- fn `framesIn(frame: (t: number) => number, from: number, to: number): number[]` footage.ts:467 — Every frame that `frame` gives in song times [from, to]: the sub-frames of motion blur ask for any time of th…
+- class `class FootageLayer` footage.ts:547 — One footage asset on screen: the frame of a song time as a linear RGB texture of the footage's size.
   - rt, offset, speed, ahead, first, count, repeat, width, height, alpha, frame(), prepare(), texture(), dispose()
-- fn `footageLayer(ctx: SceneCtx, id: string, o: FootageOptions = {}): Promise<FootageLayer>` footage.ts:687 — Footage asset `id` on screen in a clip.
-- fn `planesToRgba(b: Uint8Array, w: number, h: number, alpha: boolean, px = new Uint8ClampedArray(w * h * 4)): Uint8ClampedArray<ArrayBuffer>` footage.ts:707 — The planes of a decoded frame (Footage.planes) `w` x `h` px -> sRGB pixels with straight alpha: the picture t…
-- fn `footageFrames(ctx: Pick<SceneCtx, 'asset' | 'assetInfo'>, id: string, o: { frames?: readonly number[] } = {}): Promise<FootageFrames>` footage.ts:749 — Loads single frames of footage asset `id` (`frames`: their numbers, default all) for a picture that a scene p…
-- types: `IntraIndex` :18, `ByteSource` :38, `FootageRepeat` :422, `FootageOptions` :425, `FootageFrames` :732
+- fn `footageLayer(ctx: SceneCtx, id: string, o: FootageOptions = {}): Promise<FootageLayer>` footage.ts:689 — Footage asset `id` on screen in a clip.
+- fn `footageFrames(ctx: Pick<SceneCtx, 'asset' | 'assetInfo'>, id: string, o: { frames?: readonly number[]; trim?: boolean } = {}): Promise<FootageFrames>` footage.ts:732 — Loads single frames of footage asset `id` (`frames`: their numbers, default all) for a picture that a scene p…
+- types: `IntraIndex` :20, `ByteSource` :40, `FootageRepeat` :424, `FootageOptions` :427, `FootageFrames` :712
+
+## @pve/engine/footagepicture
+
+The pictures of footageFrames: the planes of a decoded frame -> an ImageBitmap. The conversion of one 1080p frame takes tens of milliseconds, so it runs in a worker: pictures that load while the song plays do not hold up the page. The pixe…
+
+- fn `framePicture(b: Uint8Array | ImageBitmap, w: number, h: number, alpha: boolean, trim: number | null): Promise<FramePicture>` footagepicture.ts:45 — The picture of a frame.
+- types: `FramePicture` :7
+
+## @pve/engine/footagepixels
+
+The pixels of a decoded footage frame for a Canvas2D picture: the conversion and the search for the part that shows. No imports: the worker of footageFrames (footagepixels.worker.ts) runs this file off the main thread.
+
+- fn `planesToRgba(b: Uint8Array, w: number, h: number, alpha: boolean, px = new Uint8ClampedArray(w * h * 4)): Uint8ClampedArray<ArrayBuffer>` footagepixels.ts:8 — The planes of a decoded frame (Footage.planes) `w` x `h` px -> sRGB pixels with straight alpha: the picture t…
+- fn `opaqueBox(px: Uint8ClampedArray, w: number, h: number, pad = 0): PixelBox` footagepixels.ts:37 — The part of an RGBA picture `w` x `h` that is not clear (an alpha of 1 in 255 is noise of the encoder), with …
+- types: `PixelBox` :30
+
+## @pve/engine/footagepixels.worker
+
+The worker of footageFrames: the planes of a decoded frame -> an ImageBitmap, off the main thread (footagepicture.ts starts it).
+
+- types: `PictureJob` :4, `PictureDone` :5
 
 ## @pve/engine/frost
 
@@ -742,60 +800,64 @@ Frost on a picture: ice grows in from the edges of a w x h rectangle and is draw
 
 GL plumbing on top of three.js: HDR render targets, fullscreen shader passes, a texture compositor and Canvas2D layers uploaded as textures.
 
-- re-export `export { SCALE };` gl.ts:7
-- const `W = 1920` gl.ts:9 — Logical canvas: scenes lay out in these px at every output scale.
-- const `H = 1080` gl.ts:10
-- const `PW = W * SCALE` gl.ts:12 — Physical (output) size: the logical canvas times SCALE (`?scale=2` → 3840x2160).
-- const `PH = H * SCALE` gl.ts:13
-- const `SS_TAP: THREE.IUniform<number>` gl.ts:23 — Supersampling shared across motion-blur sub-frames.
-- const `SS_TAP_GLSL = '…'` gl.ts:25 — GLSL: the ssTap uniform, and loop bounds and weight for the taps this sub-frame takes.
-  - GLSL: `int ssK0()` :27, `int ssK1()` :28, `float ssWeight()` :29
-- re-export `export { FRAME_SKEW } from './skew';` gl.ts:31
-- fn `rtScale(rt: THREE.WebGLRenderTarget | null)` gl.ts:35 — Physical px per logical px of a render target made by makeRT (1 for other targets; SCALE for the canvas).
-- fn `allowLiveResolution()` gl.ts:49 — From now on, new FSPasses follow the size of their target, so `setLiveResolution` works.
-- fn `liveFactorOf(rt: THREE.WebGLRenderTarget | null)` gl.ts:54 — The live resolution factor of a target: 1 for the canvas and for each target that does not follow it.
-- fn `followResolution(rt: THREE.WebGLRenderTarget)` gl.ts:57 — Makes `rt` follow the live resolution.
-- fn `setLiveResolution(factor: number)` gl.ts:75 — Sets the size of all live targets to `factor` (0..1] of the output size, during playback: no shader compiles …
-- fn `makeRT(w = W, h = H, opts: Partial<THREE.RenderTargetOptions> & { pxScale?: number; live?: boolean } = {})` gl.ts:91 — HDR render target.
-- fn `warmTarget(): THREE.WebGLRenderTarget` gl.ts:124 — A target of 1 px for a draw that only makes programs ready at load (`FSPass.warm`).
-- fn `collectPasses()` gl.ts:130 — From now on, every new FSPass is kept in a list until `takePasses` (the engine compiles its passes and those …
-- fn `takePasses(): FSPass[]` gl.ts:134 — The passes made since `collectPasses`.
-- class `class FSPass` gl.ts:145 — A fullscreen fragment-shader pass.
+- re-export `export { SCALE };` gl.ts:10
+- const `W = 1920` gl.ts:12 — Logical canvas: scenes lay out in these px at every output scale.
+- const `H = 1080` gl.ts:13
+- const `PW = W * SCALE` gl.ts:15 — Physical (output) size: the logical canvas times SCALE (`?scale=2` → 3840x2160).
+- const `PH = H * SCALE` gl.ts:16
+- const `SS_TAP: THREE.IUniform<number>` gl.ts:26 — Supersampling shared across motion-blur sub-frames.
+- const `SS_TAP_GLSL = '…'` gl.ts:28 — GLSL: the ssTap uniform, and loop bounds and weight for the taps this sub-frame takes.
+  - GLSL: `int ssK0()` :30, `int ssK1()` :31, `float ssWeight()` :32
+- re-export `export { FRAME_SKEW } from './skew';` gl.ts:34
+- fn `rtScale(rt: THREE.WebGLRenderTarget | null)` gl.ts:38 — Physical px per logical px of a render target made by makeRT (1 for other targets; SCALE for the canvas).
+- fn `allowLiveResolution()` gl.ts:52 — From now on, new FSPasses follow the size of their target, so `setLiveResolution` works.
+- fn `liveFactorOf(rt: THREE.WebGLRenderTarget | null)` gl.ts:57 — The live resolution factor of a target: 1 for the canvas and for each target that does not follow it.
+- fn `followResolution(rt: THREE.WebGLRenderTarget)` gl.ts:60 — Makes `rt` follow the live resolution.
+- fn `setLiveResolution(factor: number)` gl.ts:78 — Sets the size of all live targets to `factor` (0..1] of the output size, during playback: no shader compiles …
+- fn `makeRT(w = W, h = H, opts: Partial<THREE.RenderTargetOptions> & { pxScale?: number; live?: boolean } = {})` gl.ts:94 — HDR render target.
+- fn `warmTarget(): THREE.WebGLRenderTarget` gl.ts:127 — A target of 1 px for a draw that only makes programs ready at load (`FSPass.warm`).
+- fn `allowLightEffects()` gl.ts:141 — From now on, the heavy effects are made with a light form (print-fields.ts, jpeg-light.ts) next to the full o…
+- fn `hasLightEffects()` gl.ts:146 — True after `allowLightEffects`.
+- fn `setLightEffects(on: boolean)` gl.ts:149 — The heavy effects take their light form (true) or their full form from the next frame.
+- fn `lightEffects()` gl.ts:155 — True while the heavy effects take their light form.
+- fn `collectPasses()` gl.ts:159 — From now on, every new FSPass is kept in a list until `takePasses` (the engine compiles its passes and those …
+- fn `takePasses(): FSPass[]` gl.ts:163 — The passes made since `collectPasses`.
+- class `class FSPass` gl.ts:174 — A fullscreen fragment-shader pass.
   - mat, mesh, scene, cam, u, warm(), render(), dispose()
-- const `COPY_FRAG = '…'` gl.ts:201 — FSPass body that copies texture `src` (uniform `src`).
-- fn `compositeFrag(decl = 'uniform float opacity;', opacity = 'opacity')` gl.ts:207 — FSPass body of a Compositor draw (`tex` through `uvXform`, `tint`, `premult`) scaled by `opacity`, a GLSL flo…
-- class `class Compositor` gl.ts:223 — Draws a texture over a target with a blend mode, opacity, tint and optional UV transform.
+- const `COPY_FRAG = '…'` gl.ts:250 — FSPass body that copies texture `src` (uniform `src`).
+- fn `compositeFrag(decl = 'uniform float opacity;', opacity = 'opacity')` gl.ts:256 — FSPass body of a Compositor draw (`tex` through `uvXform`, `tint`, `premult`) scaled by `opacity`, a GLSL flo…
+- class `class Compositor` gl.ts:272 — Draws a texture over a target with a blend mode, opacity, tint and optional UV transform.
   - draw(), dispose()
-- class `class GlitchPass` gl.ts:278 — Fullscreen digital glitch, slice displacement, and RGB split post-effect.
+- class `class GlitchPass` gl.ts:327 — Fullscreen digital glitch, slice displacement, and RGB split post-effect.
   - render(), dispose()
-- fn `scaleContext2D(c: CanvasRenderingContext2D, s: number)` gl.ts:323 — Make a 2D context draw in logical px on a backing store `s` times larger: a base transform of `s`, and setTra…
-- fn `setLayerRenderer(r: THREE.WebGLRenderer)` gl.ts:352 — Engine: the renderer that `Layer2D` layers with `gpu: true` decode on.
-- class `class Layer2D` gl.ts:391 — A 1920x1080 (logical) Canvas2D surface uploaded as an sRGB texture (decoded to linear when sampled).
-  - canvas, ctx, texture, clear(), upload(), dispose()
-- fn `makeCanvas(w = W, h = H, scale = SCALE, o: { readback?: boolean } = {}): { cv: HTMLCanvasElement; c: CanvasRenderingContext2D }` gl.ts:460 — A scaled Canvas2D and context for CPU-side rasterization.
-- fn `canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, o: { anisotropy?: number; wrapS?: THREE.Wrapping; repeat?: [number, …` gl.ts:472 — A texture of a picture that `draw` paints once on a new w x h canvas (device px, no scale), in sRGB colours.
-- fn `clearRT(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget | null, rgb: [number, number, number] = [0, 0, 0], a = 1)` gl.ts:489 — Clear a render target to a linear colour.
-- const `MISSING_CELLS = 8` gl.ts:501 — Default cells along the longest side of a mesh.
-- fn `missingMaterial(cell: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial` gl.ts:510 — Object-space unlit magenta and black (#ff00ff / #000000) checkerboard material.
-- fn `cellOfMesh(mesh: THREE.Mesh): number` gl.ts:539 — The cell size of a mesh: its longest object-space side over `MISSING_CELLS`.
-- fn `setMissing(root: THREE.Object3D, on: boolean, cell?: number)` gl.ts:553 — Swaps the materials of every mesh under `root` for the missing-texture checker, or back to the ones they had.
-- fn `missingAt(root: THREE.Object3D, spans: readonly (readonly [number, number])[], t: number, cell?: number)` gl.ts:570 — `setMissing` from time spans `[from, to)`: the object shows the checker while t is in a span.
-- types: `BlendMode` :220, `GlitchOptions` :262
+- fn `scaleContext2D(c: CanvasRenderingContext2D, s: number)` gl.ts:372 — Make a 2D context draw in logical px on a backing store `s` times larger: a base transform of `s`, and setTra…
+- fn `setLayerRenderer(r: THREE.WebGLRenderer)` gl.ts:403 — Engine: the renderer that `Layer2D` layers with `gpu: true` decode on.
+- class `class Layer2D` gl.ts:445 — A 1920x1080 (logical) Canvas2D surface uploaded as an sRGB texture (decoded to linear when sampled).
+  - canvas, ctx, texture, clear(), upload(), drawTo(), dispose()
+- fn `makeCanvas(w = W, h = H, scale = SCALE, o: { readback?: boolean } = {}): { cv: HTMLCanvasElement; c: CanvasRenderingContext2D }` gl.ts:531 — A scaled Canvas2D and context for CPU-side rasterization.
+- fn `canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, o: { anisotropy?: number; wrapS?: THREE.Wrapping; repeat?: [number, …` gl.ts:543 — A texture of a picture that `draw` paints once on a new w x h canvas (device px, no scale), in sRGB colours.
+- fn `clearRT(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget | null, rgb: [number, number, number] = [0, 0, 0], a = 1)` gl.ts:560 — Clear a render target to a linear colour.
+- const `MISSING_CELLS = 8` gl.ts:572 — Default cells along the longest side of a mesh.
+- fn `missingMaterial(cell: number, side: THREE.Side = THREE.FrontSide): THREE.MeshBasicMaterial` gl.ts:581 — Object-space unlit magenta and black (#ff00ff / #000000) checkerboard material.
+- fn `cellOfMesh(mesh: THREE.Mesh): number` gl.ts:610 — The cell size of a mesh: its longest object-space side over `MISSING_CELLS`.
+- fn `setMissing(root: THREE.Object3D, on: boolean, cell?: number)` gl.ts:624 — Swaps the materials of every mesh under `root` for the missing-texture checker, or back to the ones they had.
+- fn `missingAt(root: THREE.Object3D, spans: readonly (readonly [number, number])[], t: number, cell?: number)` gl.ts:641 — `setMissing` from time spans `[from, to)`: the object shows the checker while t is in a span.
+- types: `BlendMode` :269, `GlitchOptions` :311
 
 ## @pve/engine/glsl/common
 
 - const `PX_SCALE_CONST = '…'` glsl/common.ts:5 — The line of GLSL_COMMON that sets the output scale.
 - const `GLSL_COMMON = '…'` glsl/common.ts:13 — Shared GLSL (ES 3.0) prepended to every FSPass.
-  - GLSL: `float pxLine(float d, float a, float b)` :257, `float rampLine(float d, float hw, float aa)` :259, `float aaStroke(float d, float wd)` :266, `vec2 rgss(int k)` :32, `float sat(float x)` :34, `vec3 sat(vec3 x)` :35, `float remap(float x, float a, float b, float c, float d)` :36, `mat2 rot2(float a)` :37, `float luma(vec3 c)` :38, `float hash11(float p)` :41, `float hash12(vec2 p)` :42, `vec2 hash22(vec2 p)` :43, `float hash13(vec3 p3)` :44, `vec3 hash33(vec3 p3)` :45, `vec3 _mod289(vec3 x)` :48, `vec4 _mod289(vec4 x)` :49, `vec2 _mod289(vec2 x)` :50, `vec3 _permute(vec3 x)` :51, `vec4 _permute(vec4 x)` :52, `vec4 _taylorInvSqrt(vec4 r)` :53, `float snoise(vec2 v)` :54, `float snoise(vec3 v)` :67, `float fbm(vec2 p, int oct)` :86, `float fbm(vec3 p, int oct)` :87, `vec2 curl2(vec2 p, float t)` :89, `float sdCircle(vec2 p, float r)` :97, `float sdBox(vec2 p, vec2 b)` :98, `float sdSegment(vec2 p, vec2 a, vec2 b)` :99, `float sdSphere(vec3 p, float r)` :101, `float sdBox3(vec3 p, vec3 b)` :102, `float sdCapsule(vec3 p, vec3 a, vec3 b, float r)` :103, `float sdTorus(vec3 p, vec2 t)` :104, `float smin(float a, float b, float k)` :105, `float smax(float a, float b, float k)` :106, `vec3 camRay(vec2 frag, vec3 ro, vec3 ta, float fov, float roll)` :110, `vec3 fogTo(vec3 c, vec3 col, float dist, float density)` :118, `bool raySphere(vec3 ro, vec3 rd, vec3 center, float radius, out float t0, out float t1)` :121, `bool rayAABB(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax, out float t0, out float t1)` :134, `float hitEps(float t, float focal, float baseEps)` :146, `float specularAA(vec3 n, float roughness, float strength)` :154, `float diffuseBurley(vec3 N, vec3 L, vec3 V, float roughness)` :166, `vec3 reconstructNormalZ(vec2 xy)` :179, `float bayer4(vec2 p)` :185, `float bayer8(vec2 p)` :197, `vec3 gtToneMap(vec3 x)` :216, `float _ss3(float t)` :245, `float _inkHalfWidth(float L, float R, float X)` :246, `float _boxLine(float x, float m, float r)` :250, `float aaFill(float d)` :264, `float hatchD(float u, float darkness, float du)` :274, `float hatch(float u, float darkness)` :282, `float engrave(vec2 uv, float darkness, float freq, float angle)` :284, `float halftoneDots(vec2 p, float cell, float ang, float dark)` :295, `vec3 toSRGB(vec3 c)` :302, `vec3 toLinear(vec3 c)` :303, `vec3 heat(float x)` :305
+  - GLSL: `float pxLine(float d, float a, float b)` :261, `float rampLine(float d, float hw, float aa)` :263, `float aaStroke(float d, float wd)` :270, `vec2 rgss(int k)` :32, `float sat(float x)` :34, `vec3 sat(vec3 x)` :35, `float remap(float x, float a, float b, float c, float d)` :36, `mat2 rot2(float a)` :37, `float luma(vec3 c)` :38, `float hash11(float p)` :45, `float hash12(vec2 p)` :46, `vec2 hash22(vec2 p)` :47, `float hash13(vec3 p3)` :48, `vec3 hash33(vec3 p3)` :49, `vec3 _mod289(vec3 x)` :52, `vec4 _mod289(vec4 x)` :53, `vec2 _mod289(vec2 x)` :54, `vec3 _permute(vec3 x)` :55, `vec4 _permute(vec4 x)` :56, `vec4 _taylorInvSqrt(vec4 r)` :57, `float snoise(vec2 v)` :58, `float snoise(vec3 v)` :71, `float fbm(vec2 p, int oct)` :90, `float fbm(vec3 p, int oct)` :91, `vec2 curl2(vec2 p, float t)` :93, `float sdCircle(vec2 p, float r)` :101, `float sdBox(vec2 p, vec2 b)` :102, `float sdSegment(vec2 p, vec2 a, vec2 b)` :103, `float sdSphere(vec3 p, float r)` :105, `float sdBox3(vec3 p, vec3 b)` :106, `float sdCapsule(vec3 p, vec3 a, vec3 b, float r)` :107, `float sdTorus(vec3 p, vec2 t)` :108, `float smin(float a, float b, float k)` :109, `float smax(float a, float b, float k)` :110, `vec3 camRay(vec2 frag, vec3 ro, vec3 ta, float fov, float roll)` :114, `vec3 fogTo(vec3 c, vec3 col, float dist, float density)` :122, `bool raySphere(vec3 ro, vec3 rd, vec3 center, float radius, out float t0, out float t1)` :125, `bool rayAABB(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax, out float t0, out float t1)` :138, `float hitEps(float t, float focal, float baseEps)` :150, `float specularAA(vec3 n, float roughness, float strength)` :158, `float diffuseBurley(vec3 N, vec3 L, vec3 V, float roughness)` :170, `vec3 reconstructNormalZ(vec2 xy)` :183, `float bayer4(vec2 p)` :189, `float bayer8(vec2 p)` :201, `vec3 gtToneMap(vec3 x)` :220, `float _ss3(float t)` :249, `float _inkHalfWidth(float L, float R, float X)` :250, `float _boxLine(float x, float m, float r)` :254, `float aaFill(float d)` :268, `float hatchD(float u, float darkness, float du)` :278, `float hatch(float u, float darkness)` :286, `float engrave(vec2 uv, float darkness, float freq, float angle)` :288, `float halftoneDots(vec2 p, float cell, float ang, float dark)` :299, `vec3 _pow1_24(vec3 c)` :308, `vec3 _pow24(vec3 u)` :313, `vec3 toSRGB(vec3 c)` :321, `vec3 toLinear(vec3 c)` :322, `vec3 heat(float x)` :325
 
 ## @pve/engine/glsl/print
 
 The print look in GLSL: the parts that a picture needs to read as ink on paper. `print.ts` has the pass that prints any picture with a set of inks. These chunks are for a scene that writes its own print shader. Both go after `GLSL_COMMON`,…
 
 - const `PRINT_SCREEN_GLSL = '…'` glsl/print.ts:10 — The screen and the edge of a print.
-  - GLSL: `float screenAt(vec2 p, float cell, float ang)` :12, `vec2 printWander(vec2 px, float s, float bleed)` :17
-- const `PRINT_GLSL = '…'` glsl/print.ts:30 — One black plate and spot inks on bone paper.
-  - GLSL: `float printL(float lum)` :33, `float printTone(float lum, vec2 px, float cell)` :34, `float printInk(vec4 v)` :38, `float printThin(vec2 uv, float k, float r)` :42, `float printToneAt(vec2 uv, vec4 v, vec2 px, float cell)` :53, `vec3 printPaper(vec2 px)` :59, `vec4 printSpot(vec3 raw, vec2 px)` :65, `float printSpotCov(vec3 raw, float a, vec2 px, float cell)` :73, `vec3 printText(vec3 lin, vec2 px, vec3 paperCol, float canvas)` :84, `float printSpeck(vec2 px, float grainF, float noise, float amount)` :94
+  - GLSL: `vec4 _printField(sampler2D f, vec2 px)` :16, `float screenAt(vec2 p, float cell, float ang)` :19, `vec2 printWander(vec2 px, float s, float bleed)` :25, `float printMottle(vec2 px)` :37
+- const `PRINT_GLSL = '…'` glsl/print.ts:51 — One black plate and spot inks on bone paper.
+  - GLSL: `float printL(float lum)` :54, `float printTone(float lum, vec2 px, float cell)` :55, `float printInk(vec4 v)` :59, `float printThin(vec2 uv, float k, float r)` :63, `float printToneAt(vec2 uv, vec4 v, vec2 px, float cell)` :74, `float _printTooth(vec2 px)` :79, `float _printSpotMottle(vec2 px)` :85, `vec3 printPaper(vec2 px)` :92, `vec4 printSpot(vec3 raw, vec2 px)` :98, `float printSpotCov(vec3 raw, float a, vec2 px, float cell)` :106, `vec3 printText(vec3 lin, vec2 px, vec3 paperCol, float canvas)` :117, `float printSpeck(vec2 px, float grainF, float noise, float amount)` :127
 
 ## @pve/engine/hbtext
 
@@ -829,15 +891,25 @@ Image assets as textures. A picture that a scene loads with an <img> element dec
 - fn `imageTexture(ctx: Pick<SceneCtx, 'asset' | 'renderer'>, id: string, o: ImageTextureOptions = {}): Promise<THREE.Texture>` image.ts:21 — The picture of image asset `id` as a texture that is ready to draw: decoded and on the GPU.
 - types: `ImageTextureOptions` :7
 
+## @pve/engine/jpeg-light
+
+The light form of the JPEG effect (jpeg.ts), for a player with light effects: the same steps in fewer reads. The luma has the size of the frame and the chroma has its own planes, a quarter of the pixels, and the cosines come from a table. …
+
+- const `QL = [16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40,…` jpeg-light.ts:10 — The baseline quantization tables (quality 50), luma and chroma.
+- const `QC = [17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99,…` jpeg-light.ts:11
+- fn `arr(a: number[])` jpeg-light.ts:12
+- class `class JpegLight` jpeg-light.ts:108
+  - all, render(), dispose()
+
 ## @pve/engine/jpeg
 
 A real JPEG re-save on the GPU, without the entropy coder: 8x8 DCT of the luma, 4:2:0 chroma (16x16 px blocks), quantization with the baseline tables at a quality, inverse DCT. Four separable passes of 8 taps. `passes` re-saves run in one …
 
-- fn `qualityScale(q: number)` jpeg.ts:112 — JPEG quality (1..100) to the scale of the baseline tables.
-- fn `dialUp(t: number, beat: number, notes: readonly number[], hold?: number): JpegOpts | undefined` jpeg.ts:133 — A dial-up schedule: the frame comes in as a JPEG on a slow line, on notes of a song in 4/4 (`beat` s a beat).
-- class `class Jpeg` jpeg.ts:152
+- fn `qualityScale(q: number)` jpeg.ts:110 — JPEG quality (1..100) to the scale of the baseline tables.
+- fn `dialUp(t: number, beat: number, notes: readonly number[], hold?: number): JpegOpts | undefined` jpeg.ts:131 — A dial-up schedule: the frame comes in as a JPEG on a slow line, on notes of a song in 4/4 (`beat` s a beat).
+- class `class Jpeg` jpeg.ts:191 — The JPEG effect.
   - render(), warm(), warmAsync(), dispose()
-- types: `JpegOpts` :117
+- types: `JpegOpts` :115
 
 ## @pve/engine/lines
 
@@ -1014,20 +1086,27 @@ Baked physics (Rapier, deterministic build): rigid bodies, joints between them, 
 
 Global post-processing: bloom + halation, chromatic aberration, tone shoulder, film grain, vignette, fades/flash. Operates on the composited HDR (linear) frame.
 
-- const `SHOULDER_GLSL = '…'` post.ts:7 — The tone shoulder (linear HDR -> 0..1 linear), shared with the engine's sampling error estimate.
-  - GLSL: `vec3 shoulder(vec3 x)` :8
-- const `DEFAULT_POST: PostParams` post.ts:42
-- const `NO_FILM_POST: Partial<PostParams>` post.ts:64 — Post overrides with no film effects: every post effect that would soften or tint the pixels is off.
-- class `class Post` post.ts:68
+- const `SHOULDER_GLSL = '…'` post.ts:8 — The tone shoulder (linear HDR -> 0..1 linear), shared with the engine's sampling error estimate.
+  - GLSL: `vec3 shoulder(vec3 x)` :9
+- const `DEFAULT_POST: PostParams` post.ts:43
+- const `NO_FILM_POST: Partial<PostParams>` post.ts:65 — Post overrides with no film effects: every post effect that would soften or tint the pixels is off.
+- class `class Post` post.ts:69
   - prefilter, down, up, final, plain, mips, ups, render(), dispose()
-- types: `PostParams` :16
+- types: `PostParams` :17
+
+## @pve/engine/print-fields
+
+The soft noise of the print look (glsl/print.ts) for a player with light effects. The noise is smooth, so half the size holds it, and it changes 12 times a second at most. Drawn like that, the print pass reads two textures where it made up…
+
+- class `class PrintFields` print-fields.ts:21
+  - ready, uniforms, update(), dispose()
 
 ## @pve/engine/print
 
 Prints any picture as a riso or a screen print: `PrintPass` separates it into one to four inks, screens each ink at its own angle and lays them on paper, a little out of register. The inks are transparent, so pink over blue gives purple. T…
 
 - const `RISO = { black, blue, teal, green, yellow, orange, red, pink }` print.ts:23 — Riso drums on white paper.
-- class `class PrintPass` print.ts:116
+- class `class PrintPass` print.ts:137
   - warm(), render(), dispose()
 - types: `RGB` :11, `PrintInk` :13, `PrintOpts` :34, `PrintLook` :41
 
@@ -1156,6 +1235,16 @@ Scene API. A scene owns a time window of the song and renders HDR linear colour 
 Motion-blur sub-frames render at times spread over the shutter, but a layer held at a lower rate (`floor(t * 12)`) must show ONE state per output frame: if a step falls inside the shutter, some sub-frames show the old state and some the ne…
 
 - const `FRAME_SKEW: { value: number }` skew.ts:11 — Motion-blur sub-frames render at times spread over the shutter, but a layer held at a lower rate (`floor(t * …
+
+## @pve/engine/software
+
+Is WebGL drawn by the CPU here (no graphics card, or its driver is blocked)? Some work that a GPU does for free is then the most of a frame, so the engine takes other ways to the same picture: noise that stays (bake.ts), cheaper sRGB curve…
+
+- fn `isSoftwareName(name: string)` software.ts:8 — True for the renderer name of a WebGL that runs on the CPU.
+- fn `detectSoftwareGl(gl: WebGL2RenderingContext)` software.ts:15 — Engine: reads the renderer of `gl`, before the first pass is made.
+- fn `softwareGl()` software.ts:22 — True when the passes made from now on are for a CPU.
+- fn `cpuAllowed()` software.ts:24 — True when effects written for the CPU may draw (cpu/cpu.ts).
+- fn `slowSoftwareGl()` software.ts:29 — True for SwiftShader, the renderer inside Chrome.
 
 ## @pve/engine/storyboard
 

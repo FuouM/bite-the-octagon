@@ -219,6 +219,8 @@ export default defineConfig({
     strictPort: false,
     hmr: process.env.PVE_NO_HMR ? false : undefined,
     fs: { allow: [REPO] },
+    // threads that share memory (packages/engine/src/cpu/cpu.ts) need a page that is alone in its process
+    headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' },
     watch: {
       ignored: ['**/out/**', '**/bench/**', '**/tests/**', '**/.git/**'],
     },

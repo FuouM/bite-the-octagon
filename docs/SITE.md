@@ -24,6 +24,7 @@ The pve rules are in `app/src/ui/styles/` (studio entry `nle.css`) and `app/site
 | Project options (`EN FONT` for god_ish) | See "Project options". |
 | SPEED (`<` and `>`) | 0.5x to 2x. The song plays faster or slower with its pitch. |
 | BLUR | Off, 4 or 12 sub-frames of motion blur. See "Motion blur". |
+| EFFECTS | Full (the default), Light or Auto. See "Light effects". |
 | RES | Auto (the default, see "Automatic quality"), or a fixed 0.5x (960 x 540), 1x (1920 x 1080) or 2x (3840 x 2160). |
 | Fullscreen (F, double click on the picture) | Shows the picture and the transport bar full screen. |
 
@@ -33,7 +34,7 @@ In fullscreen the bar is hidden. It shows while the pointer is over the bottom e
 
 The page has a phone layout, `data-layout="mobile"` of SoulWindow. Auto (the default) takes it on a narrow or touch screen. The Theme menu can set Desktop or Mobile. The studio has no phone layout, so `PLAYER_OPTIONS` in `app/src/ui/soulwindow-options.ts` turns it on for the player only.
 
-The page is one column that scrolls: the picture at the width of the screen, the seek bar, the transport, then the other videos. Before Play, the cover is in the place of the picture. The language list, SPEED, BLUR, RES and the project options are in a sheet that the Settings button opens. The buttons of the phone set the volume, so the page shows only Mute.
+The page is one column that scrolls: the picture at the width of the screen, the seek bar, the transport, then the other videos. Before Play, the cover is in the place of the picture. The language list, SPEED, BLUR, EFFECTS, RES and the project options are in a sheet that the Settings button opens. The buttons of the phone set the volume, so the page shows only Mute.
 
 `attachPlayer()` of SoulWindow does the rest, and swfkit's player uses the same code:
 
@@ -131,6 +132,23 @@ RES is on Auto when the page URL has no `?scale=`. The player then lowers the qu
 A lower step makes the render targets of the engine smaller (`Engine.setResolution`). The canvas layers of the scenes keep their size, so type stays sharper than with `?scale=0.5`. The full screen bar shows the size that the player draws now. On a software renderer, step 5 drew a frame of `breaked_neuro`, `god_ish` and `igaku` in 29 to 54 % of the time of 1920 x 1080.
 
 A scene can make its own targets follow with `makeRT(w, h, { live: true })`. Do it only for a target that the scene draws in full before each read, because a change of size drops the picture in it. A project whose `video/player.ts` exports `autoResolution = false` keeps its resolution, and only steps 1 to 3 apply: `sardine` (pixel art). Footage keeps the copy that it loaded.
+
+## Light effects
+
+EFFECTS is on Full: each frame is the same as in the rendered video. Light is for slow GPUs. The two heaviest effects of the sample projects take a faster form, and the rest of the picture stays as it is at full size:
+
+- **Print look** (`packages/engine/src/print-fields.ts`; `igaku` and `breaked_neuro`): the soft noise of the print is drawn at half size, and again only when it changes (12 times a second). Drawing, type and screens stay at full size.
+- **JPEG effect** (`packages/engine/src/jpeg-light.ts`; `god_ish`, and a few beats of `igaku`): one re-save of the frame in place of up to three, with the colour in planes of a quarter of the pixels. The blocks keep their size and place.
+
+**Auto** starts on the full effects and changes to the light form while the song plays, when the computer is too slow. It never changes the resolution. The rules are in `app/src/ui/auto-effects.ts`, and `tests/auto-effects.test.ts` plays them on simulated computers:
+
+- **To light:** after 0.5 to 1 s of late frames (under about 48 a second). One long stall does not count.
+- **Back to full:** a try at a cut of the film, after 6 s of good playback. When a try fails, the wait doubles, up to 2 minutes.
+- **Memory:** a clip that was too slow starts in the light form when it plays again.
+
+The numbers next to the title of the video say "light effects" while Auto has them on. The change needs no reload and no shader compile: with Light and Auto, the load makes both forms (`allowLightEffects` and `setLightEffects` in `gl.ts`).
+
+The player remembers the setting. A change of the setting loads the page again at the same song time, as RES does. Renders and stills never use the light form.
 
 ## Resolution
 

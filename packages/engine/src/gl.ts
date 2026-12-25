@@ -2,7 +2,10 @@
 // a texture compositor and Canvas2D layers uploaded as textures.
 import * as THREE from 'three';
 import { GLSL_COMMON, PX_SCALE_CONST } from './glsl/common';
+import { PrintFields } from './print-fields';
+import { Bakes, splitBakes } from './bake';
 import { SCALE } from './scale';
+import { softwareGl } from './software';
 
 export { SCALE };
 /** Logical canvas: scenes lay out in these px at every output scale. */
@@ -125,6 +128,32 @@ export function warmTarget(): THREE.WebGLRenderTarget {
   return (warmRT ??= new THREE.WebGLRenderTarget(1, 1));
 }
 
+let lightAllowed = false;
+/** 1 while the heavy effects take their light form: a uniform of each pass that has one. */
+const lightOn = { value: 0 };
+let printFields: PrintFields | null = null;
+
+/**
+ * From now on, the heavy effects are made with a light form (print-fields.ts, jpeg-light.ts) next to the full one: much faster, and
+ * nearly the same picture. `setLightEffects` picks between them. A player calls it before it makes an Engine. Without it the
+ * effects have their full form only: exports and stills never call it.
+ */
+export function allowLightEffects() {
+  lightAllowed = true;
+}
+
+/** True after `allowLightEffects`. */
+export function hasLightEffects() { return lightAllowed; }
+
+/** The heavy effects take their light form (true) or their full form from the next frame. No shader compiles. */
+export function setLightEffects(on: boolean) {
+  if (!lightAllowed) throw new Error('setLightEffects: call allowLightEffects before the Engine is made');
+  lightOn.value = on ? 1 : 0;
+}
+
+/** True while the heavy effects take their light form. */
+export function lightEffects() { return lightOn.value === 1; }
+
 let newPasses: FSPass[] | null = null;
 /** From now on, every new FSPass is kept in a list until `takePasses` (the engine compiles its passes and those of its scenes at load). */
 export function collectPasses() {
@@ -149,12 +178,27 @@ export class FSPass {
   cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   /** PX_SCALE of the target of this draw (`allowLiveResolution`). */
   private pxScale: THREE.IUniform<number> | null = null;
+  /** The soft noise of the print look, when this pass can read it from textures (`allowLightEffects`). */
+  private fields: PrintFields | null = null;
+  /** The noise that stays, on a software renderer (bake.ts). */
+  private bakes: Bakes | null = null;
   constructor(frag: string, uniforms: Record<string, THREE.IUniform> = {}, opts: { blending?: THREE.Blending; transparent?: boolean } = {}) {
     let common = GLSL_COMMON;
     if (liveResolution) {
       common = common.replace(PX_SCALE_CONST, 'uniform float uPxScale;\n#define PX_SCALE uPxScale');
       // (two passes can share one uniforms object)
       this.pxScale = (uniforms.uPxScale ??= { value: SCALE });
+    }
+    if (lightAllowed && frag.includes('PRINT_FIELDS') && uniforms.uSeed) {
+      this.fields = printFields ??= new PrintFields();
+      Object.assign(uniforms, this.fields.uniforms, { uPrintLight: lightOn });
+      common = `#define PRINT_FIELDS\n${common}`;
+    }
+    if (softwareGl()) {
+      common = `#define SOFT_GL\n${common}`;
+      const split = splitBakes(frag);
+      frag = split.frag;
+      if (split.groups.length) this.bakes = new Bakes(split.groups, uniforms, { make: (f, u) => new FSPass(f, u), w: PW, h: PH });
     }
     this.mat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -180,6 +224,11 @@ export class FSPass {
     renderer.setRenderTarget(keep);
   }
   render(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget | null, clear = false, scissor?: { x: number; y: number; w: number; h: number }) {
+    // (the first draw makes the fields too, at load: so the change to the light form compiles nothing)
+    if (this.fields && (lightOn.value || !this.fields.ready)) this.fields.update(renderer, this.u.uSeed!.value as number);
+    // (light effects draw their own small fields of the boil)
+    // (a target at a lower live resolution has other FRAG_PX than the baked texture: the pass works its noise out itself there)
+    this.bakes?.update(renderer, liveFactorOf(target) === 1 ? target?.width ?? PW : 0, target?.height ?? PH, this.fields && lightOn.value ? 'uSeed' : undefined);
     renderer.setRenderTarget(target);
     if (this.pxScale) this.pxScale.value = SCALE * liveFactorOf(target);
     if (scissor) {
@@ -348,6 +397,8 @@ export function scaleContext2D(c: CanvasRenderingContext2D, s: number) {
 }
 
 let layerRenderer: THREE.WebGLRenderer | null = null;
+/** For Layer2D.drawTo of a layer that cannot go to its target in one pass. */
+let layerComp: Compositor | null = null;
 /** Engine: the renderer that `Layer2D` layers with `gpu: true` decode on. */
 export function setLayerRenderer(r: THREE.WebGLRenderer) {
   layerRenderer = r;
@@ -367,6 +418,9 @@ void main() {
   vec3 c = v.a > 0.0 ? clamp(v.rgb / v.a, 0.0, 1.0) : vec3(0.0);
 #endif
   c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+#if defined(DIRECT) && !defined(PREMUL)
+  c *= v.a;
+#endif
   fragColor = vec4(c, v.a);
 }`;
 
@@ -392,7 +446,7 @@ export class Layer2D {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   texture: THREE.Texture;
-  private gpu: { raw: THREE.CanvasTexture; rt: THREE.WebGLRenderTarget; pass: FSPass } | null = null;
+  private gpu: { raw: THREE.CanvasTexture; rt: THREE.WebGLRenderTarget; pass: FSPass; premultiplied: boolean; direct?: FSPass } | null = null;
   /** `scale`: backing px per drawing px (default SCALE; pass 1 for a deliberately low-res layer, e.g. a soft glow). */
   constructor(public w = W, public h = H, scale = SCALE, o: { gpu?: boolean; premultiplied?: boolean; readback?: boolean } = {}) {
     this.canvas = document.createElement('canvas');
@@ -408,7 +462,7 @@ export class Layer2D {
       raw.magFilter = THREE.NearestFilter;
       raw.generateMipmaps = false;
       const rt = new THREE.WebGLRenderTarget(this.canvas.width, this.canvas.height, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-      this.gpu = { raw, rt, pass: new FSPass((o.premultiplied ? '#define PREMUL\n' : '') + LAYER_DECODE, { raw: { value: raw } }) };
+      this.gpu = { raw, rt, pass: new FSPass((o.premultiplied ? '#define PREMUL\n' : '') + LAYER_DECODE, { raw: { value: raw } }), premultiplied: o.premultiplied === true };
       this.texture = rt.texture;
       return;
     }
@@ -442,9 +496,26 @@ export class Layer2D {
     layerRenderer.setRenderTarget(prev);
     return this.texture;
   }
+  /**
+   * Draws the canvas over all of `out`, as `comp.draw(renderer, layer.upload(), out, { mode: 'replace' })` does, for a scene
+   * that is this one layer. A `gpu` canvas of the size of `out` goes there in one pass, without the target of the layer
+   * (16 MB at 1080p). It rounds to half floats once and not twice: a few hundred pixels of a frame differ by 1 level.
+   */
+  drawTo(out: THREE.WebGLRenderTarget) {
+    if (!layerRenderer) throw new Error('Layer2D: drawTo needs the engine renderer (setLayerRenderer)');
+    const g = this.gpu;
+    if (g && out.width === this.canvas.width && out.height === this.canvas.height) {
+      g.raw.needsUpdate = true;
+      g.direct ??= new FSPass(`#define DIRECT\n${g.premultiplied ? '#define PREMUL\n' : ''}${LAYER_DECODE}`, { raw: { value: g.raw } });
+      g.direct.render(layerRenderer, out);
+      return;
+    }
+    (layerComp ??= new Compositor()).draw(layerRenderer, this.upload(), out, { mode: 'replace', premult: !g?.premultiplied });
+  }
   dispose() {
     this.texture.dispose();
     if (this.gpu) {
+      this.gpu.direct?.dispose();
       this.gpu.raw.dispose();
       this.gpu.rt.dispose();
       this.gpu.pass.dispose();

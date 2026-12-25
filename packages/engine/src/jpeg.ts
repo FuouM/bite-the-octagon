@@ -2,14 +2,12 @@
 // blocks), quantization with the baseline tables at a quality, inverse DCT. Four separable passes of 8 taps.
 // `passes` re-saves run in one frame, each with the block grid shifted, so the loss compounds as it does when a
 // picture is cropped and saved again. No state between frames: any frame renders alone.
-// After ../video-refs/rtjpeg (MIT), which does the same in one WebGPU compute pass.
+// After https://github.com/FuouM/rtjpeg (MIT), which does the same in one WebGPU compute pass.
 import * as THREE from 'three';
-import { FSPass, H, makeRT, W } from './gl';
+import { cpuEffects, isFrame, readTexture, writeTarget } from './cpu/cpu';
+import { FSPass, H, hasLightEffects, lightEffects, makeRT, W } from './gl';
+import { arr, JpegLight, QC, QL } from './jpeg-light';
 import { lerp } from './util';
-
-const QL = [16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99];
-const QC = [17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99, ...Array<number>(32).fill(99)];
-const arr = (a: number[]) => `float[64](${a.map((v) => v.toFixed(1)).join(',')})`;
 
 const HEAD = /* glsl */ `
 uniform sampler2D tex;
@@ -149,18 +147,18 @@ const uniforms = () => ({
 });
 const PAD = 16;
 
-export class Jpeg {
+/** Each re-save in full: four passes at the size of the frame. */
+class JpegExact {
   private fr = new FSPass(FWD_ROW, uniforms());
   private fc = new FSPass(FWD_COL, uniforms());
   private ic = new FSPass(INV_COL, uniforms());
   private ir = new FSPass(INV_ROW, uniforms());
+  readonly all = [this.fr, this.fc, this.ic, this.ir];
   private a = makeRT(W + 2 * PAD, H + 2 * PAD, { depthBuffer: false });
   private b = makeRT(W + 2 * PAD, H + 2 * PAD, { depthBuffer: false });
   private r = makeRT(W + 2 * PAD, H + 2 * PAD, { depthBuffer: false });
 
-  /** Re-save `src` (a 1920x1080 frame) `o.passes` times into `out`. */
-  render(renderer: THREE.WebGLRenderer, src: THREE.Texture, out: THREE.WebGLRenderTarget, o: JpegOpts) {
-    const q = qualityScale(o.quality);
+  render(renderer: THREE.WebGLRenderer, src: THREE.Texture, out: THREE.WebGLRenderTarget, o: JpegOpts, q: number) {
     const n = Math.max(1, Math.round(o.passes));
     const [sx, sy] = o.shift ?? [3, 5];
     let input = src;
@@ -183,19 +181,44 @@ export class Jpeg {
     }
   }
 
-  /** Make the programs of the four passes ready now (`FSPass.warm`). */
+  dispose() {
+    for (const p of this.all) p.dispose();
+    for (const t of [this.a, this.b, this.r]) t.dispose();
+  }
+}
+
+/** The JPEG effect. While `lightEffects()` is true it is the one re-save of jpeg-light.ts. */
+export class Jpeg {
+  private readonly full = new JpegExact();
+  private readonly light = hasLightEffects() ? new JpegLight() : null;
+  private readonly all = [...this.full.all, ...(this.light?.all ?? [])];
+
+  /** Re-save `src` (a 1920x1080 frame) `o.passes` times into `out`. */
+  render(renderer: THREE.WebGLRenderer, src: THREE.Texture, out: THREE.WebGLRenderTarget, o: JpegOpts) {
+    const cpu = cpuEffects('jpeg');
+    if (cpu && isFrame(src) && isFrame(out.texture)) {
+      // (faster than the light form too, and all the re-saves)
+      readTexture(renderer, src, cpu.input);
+      cpu.saveJpeg(qualityScale(o.quality), Math.max(1, Math.round(o.passes)), o.shift ?? [3, 5]);
+      writeTarget(renderer, out, cpu.resaved);
+      return;
+    }
+    (this.light && lightEffects() ? this.light : this.full).render(renderer, src, out, o, qualityScale(o.quality));
+  }
+
+  /** Make the programs of the passes ready now (`FSPass.warm`). */
   warm(renderer: THREE.WebGLRenderer) {
-    for (const p of [this.fr, this.fc, this.ic, this.ir]) p.warm(renderer);
+    for (const p of this.all) p.warm(renderer);
   }
 
   /** As `warm`, but the programs compile in parallel and off the main thread where the browser can (`compileAsync`). */
   async warmAsync(renderer: THREE.WebGLRenderer) {
-    await Promise.all([this.fr, this.fc, this.ic, this.ir].map((p) => renderer.compileAsync(p.scene, p.cam)));
+    await Promise.all(this.all.map((p) => renderer.compileAsync(p.scene, p.cam)));
     this.warm(renderer);
   }
 
   dispose() {
-    for (const p of [this.fr, this.fc, this.ic, this.ir]) p.dispose();
-    for (const t of [this.a, this.b, this.r]) t.dispose();
+    this.full.dispose();
+    this.light?.dispose();
   }
 }

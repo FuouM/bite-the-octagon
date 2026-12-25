@@ -1,7 +1,7 @@
 // The real-time player of the static site: the engine draws each frame in the visitor's browser, the
 // audio clock (Web Audio) sets the song time. Controls: play/pause, seek bar with section ticks, section
 // jumps, volume, loop, speed, video, subtitles (language, word highlight), the options of the project
-// (projects/<id>/video/player.ts), resolution (Auto, 0.5x, 1x, 2x), fullscreen, the Theme menu and keyboard shortcuts. The look
+// (projects/<id>/video/player.ts), effects (Full, Light, Auto), resolution (Auto, 0.5x, 1x, 2x), fullscreen, the Theme menu and keyboard shortcuts. The look
 // is SoulWindow (./player.css); so are the transport and its seek bar (.daw-player, timeSeek).
 // Resolution is the engine's output SCALE, which it reads once from the page URL: a change reloads the page
 // at the same song time. Auto (no scale in the URL) is 1x, and lowers and raises the quality while the song plays
@@ -10,7 +10,7 @@
 import { Assets, type AssetUrl } from '@pve/engine/assets';
 import { Engine, type AdaptiveSampling } from '@pve/engine/engine';
 import type { PlayerOption, SubtitleStyle } from '@pve/engine/options';
-import { PW, PH, SCALE } from '@pve/engine/gl';
+import { PW, PH, SCALE, allowLightEffects, setLightEffects } from '@pve/engine/gl';
 import { DATA, fetchInputs, projectId, siteProjects, type SiteProject } from '../src/inputs';
 import { loadProject, project } from '../src/project';
 import { lineAt, type SubLine, type SubTrack, type Subtitles } from '../src/subtitles';
@@ -18,6 +18,7 @@ import { Loader } from '../src/ui/loader';
 import { StudioAudioEngine } from '../src/ui/audio';
 import { AutoQuality, qualitySteps, type QualityStep } from '../src/ui/auto-quality';
 import { appleAudio, appleTouch } from '../src/ui/apple-audio';
+import { AutoEffects } from '../src/ui/auto-effects';
 import { themeMenu } from '../src/ui/soulwindow';
 import { attachPlayer, formatTime as fmt, TRANSPORT_ICONS as ICON } from 'soulwindow/runtime';
 import { timeSeek } from 'soulwindow/vanilla';
@@ -138,6 +139,13 @@ async function main() {
   // the song downloads while the scenes load
   const inputs = await fetchInputs();
   const startAt = Math.max(0, parseFloat(new URLSearchParams(location.search).get('t') ?? '') || 0);
+  // the heavy effects: as the film has them, in their light form, or light only while the computer is too slow (Auto). Full makes
+  // no light form, so a change of the setting loads the page again; Auto then changes the form with no reload
+  const savedEffects = store.get('effects');
+  const effectsMode = savedEffects === 'light' || savedEffects === 'auto' ? savedEffects : 'full';
+  if (effectsMode !== 'full') allowLightEffects();
+  if (effectsMode === 'light') setLightEffects(true);
+  const autoEffects = effectsMode === 'auto' ? new AutoEffects() : null;
   let engine: Engine;
   try {
     engine = new Engine(canvas, loadProject, { readable: false, liveResolution: AUTO });
@@ -298,6 +306,7 @@ async function main() {
     blur = BLUR[blurSel.value] ?? null;
     store.set('blur', blurSel.value);
     resetQuality();
+    autoEffects?.reset();
     dirty = true;
     blurSel.blur();
   });
@@ -362,13 +371,23 @@ async function main() {
   // resolution: the page reloads at the same song time
   const res = $<HTMLSelectElement>('res');
   res.innerHTML = `<option value="auto"${AUTO ? ' selected' : ''}>Auto</option>` + RESOLUTIONS.map((s) => `<option value="${s}"${!AUTO && s === SCALE ? ' selected' : ''}>${s}\u00d7  ${1920 * s}\u00d7${1080 * s}</option>`).join('');
-  res.addEventListener('change', () => {
+  const reloadAt = (scale: string) => {
     const u = new URL(location.href);
     u.searchParams.set('project', id);
-    if (res.value === 'auto') u.searchParams.delete('scale');
-    else u.searchParams.set('scale', res.value);
+    if (scale === 'auto') u.searchParams.delete('scale');
+    else u.searchParams.set('scale', scale);
     u.searchParams.set('t', t.toFixed(2));
-    location.assign(u);
+    if (u.href === location.href) location.reload();
+    else location.assign(u);
+  };
+  res.addEventListener('change', () => reloadAt(res.value));
+
+  // effects: remembered, and the page reloads at the same song time
+  const effects = $<HTMLSelectElement>('effects');
+  effects.value = effectsMode;
+  effects.addEventListener('change', () => {
+    store.set('effects', effects.value);
+    reloadAt(AUTO ? 'auto' : String(SCALE));
   });
 
   // ---------------------------------------------------------------- subtitles
@@ -498,6 +517,7 @@ async function main() {
   });
 
   // ---------------------------------------------------------------- draw loop
+  document.addEventListener('visibilitychange', () => autoEffects?.pause());
   const timeNow = $('time-now'), sectionEl = $('section'), monFps = $('mon-fps'), monMs = $('mon-ms'), stat = $('stat');
   // a new text makes the browser lay out the bar again, also when it is the same
   const setText = (el: HTMLElement, s: string) => { if (el.textContent !== s) el.textContent = s; };
@@ -526,6 +546,7 @@ async function main() {
     const filmFrame = Math.floor(t * project.fps + 1e-6);
     const wait = live && step.film && filmFrame === lastFilmFrame;
     const want = live && step.film ? filmFrame / project.fps : t;
+    if (!audio.playing || dirty) autoEffects?.pause();
     // (the frame to draw can be a little behind the song when the visitor's computer or network is slow)
     const smear = step.samples > 1 || !live ? blur : null;
     const at = wait || !(audio.playing || dirty || t !== lastDrawn) ? null : smear ? engine.liveTime(want, frameDt, smear, 0.5) : engine.liveTime(want);
@@ -533,6 +554,7 @@ async function main() {
       if (live) setStep(quality.frame(now, clipAt(at)));
       lastFilmFrame = filmFrame;
       drawnAt = now;
+      if (autoEffects) setLightEffects(audio.playing && !dirty ? autoEffects.frame(now, clipAt(at)) : autoEffects.light);
       const t0 = performance.now();
       if (smear) engine.render(at, frameDt, true, smear, 0.5);
       else engine.render(at, 1 / 60);
@@ -560,7 +582,7 @@ async function main() {
     drawSubs(t);
     if (now - lastStats > 500) {
       lastStats = now;
-      const fps = `${(1000 / frameMs).toFixed(0)} FPS`, ms = `${renderMs.toFixed(1)} ms`;
+      const fps = `${(1000 / frameMs).toFixed(0)} FPS`, ms = `${renderMs.toFixed(1)} ms${autoEffects?.light ? ' \u00b7 light effects' : ''}`;
       monFps.textContent = fps;
       monMs.textContent = ms;
       // the group box title is not on the screen in fullscreen: the bar carries the same numbers
